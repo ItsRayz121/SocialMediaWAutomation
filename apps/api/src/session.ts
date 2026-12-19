@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { createAuth } from './auth';
+import { createAuth, createWorkspace } from './auth';
 import type { AppEnv } from './env';
 
 export const requireWorkspace: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -8,8 +8,9 @@ export const requireWorkspace: MiddlewareHandler<AppEnv> = async (c, next) => {
   const ws = await c.env.DB.prepare(
     'SELECT workspace_id FROM workspace_member WHERE user_id = ? ORDER BY rowid LIMIT 1',
   ).bind(session.user.id).first<{ workspace_id: string }>();
-  if (!ws) return c.json({ error: 'No workspace' }, 403);
+  // Self-heal: if the sign-up hook failed, the user still gets a workspace.
+  const workspaceId = ws?.workspace_id ?? (await createWorkspace(c.env, session.user.id));
   c.set('userId', session.user.id);
-  c.set('workspaceId', ws.workspace_id);
+  c.set('workspaceId', workspaceId);
   await next();
 };

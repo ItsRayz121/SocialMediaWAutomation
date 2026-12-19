@@ -15,6 +15,8 @@ let n = 0;
 export async function signUp(email = `u${Date.now()}${n++}@example.com`) {
   const res = await call('/api/auth/sign-up/email', {
     method: 'POST',
+    // Each test user signs up from its own IP so the sign-up rate limit doesn't leak between tests.
+    headers: { 'cf-connecting-ip': `198.51.100.${n % 250}` },
     body: JSON.stringify({ email, password: 'correct-horse-battery', name: 'Test User' }),
   });
   if (res.status !== 200) throw new Error(`sign-up failed ${res.status}: ${await res.text()}`);
