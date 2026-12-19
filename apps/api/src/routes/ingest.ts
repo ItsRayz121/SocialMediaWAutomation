@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { verifyIngest } from '@autopilot/core';
 import type { AppEnv } from '../env';
 import { pruneOldItems, recordResult } from '../data/sources';
+import { pruneOldMedia } from './media';
 import { now } from '../ids';
 
 // Machine-to-machine endpoint for the GitHub Actions fetcher. HMAC-signed, no cookies.
@@ -54,5 +55,6 @@ ingest.post('/', async (c) => {
     });
   }
   await pruneOldItems(c.env);
+  await pruneOldMedia(c.env);
   return c.json({ accepted, added });
 });

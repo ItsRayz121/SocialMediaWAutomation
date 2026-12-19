@@ -2,3 +2,7 @@
 VAULT_KEY=
 BETTER_AUTH_SECRET=
 INGEST_SECRET=
+# Optional app-level stock photo keys (free). Leave empty to offer only Openverse and Wikimedia.
+PEXELS_KEY=
+PIXABAY_KEY=
+UNSPLASH_KEY=

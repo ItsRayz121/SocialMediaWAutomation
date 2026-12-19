@@ -9,17 +9,25 @@ import { models } from './routes/models';
 import { sources } from './routes/sources';
 import { ingest } from './routes/ingest';
 import { studio } from './routes/studio';
+import { media } from './routes/media';
 
 const app = new Hono<AppEnv>();
 
 const tooLarge = (c: Context) => c.json({ error: 'Request too large' }, 413);
 const browserLimit = bodyLimit({ maxSize: 64 * 1024, onError: tooLarge });
 const ingestLimit = bodyLimit({ maxSize: 512 * 1024, onError: tooLarge });
+const uploadLimit = bodyLimit({ maxSize: 1_500_000, onError: tooLarge });
 
 app.use('/api/*', securityHeaders);
 // The fetcher is not a browser: it is authenticated by HMAC, so it skips the origin check.
 app.use('/api/*', (c, next) =>
-  c.req.path.startsWith('/api/ingest') ? ingestLimit(c, next) : originCheck(c, async () => { await browserLimit(c, next); }));
+  c.req.path.startsWith('/api/ingest')
+    ? ingestLimit(c, next)
+    : originCheck(c, async () => {
+      // bodyLimit answers 413 by returning a Response: keep it, or Hono reports an unfinished context (500).
+      const res = await (c.req.path === '/api/media/upload' ? uploadLimit : browserLimit)(c, next);
+      if (res instanceof Response) c.res = res;
+    }));
 
 app.route('/api/ingest', ingest);
 
@@ -38,6 +46,7 @@ api.route('/', keys);
 api.route('/', models);
 api.route('/', sources);
 api.route('/', studio);
+api.route('/', media);
 
 app.route('/api', api);
 

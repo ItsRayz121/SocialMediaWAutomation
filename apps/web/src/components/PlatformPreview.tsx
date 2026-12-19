@@ -6,7 +6,7 @@ import type { PlatformId } from '../lib/api';
 const FOLD: Partial<Record<PlatformId, number>> = { linkedin: 210, instagram: 125, facebook: 480, tiktok: 100, youtube: 160 };
 const CHAT: PlatformId[] = ['telegram', 'whatsapp', 'discord', 'slack'];
 
-export function PlatformPreview({ platform, text, name }: { platform: PlatformId; text: string; name: string }) {
+export function PlatformPreview({ platform, text, name, image }: { platform: PlatformId; text: string; name: string; image?: string }) {
   const [open, setOpen] = useState(false);
   const fold = FOLD[platform];
   const folded = !open && fold !== undefined && text.length > fold;
@@ -30,7 +30,7 @@ export function PlatformPreview({ platform, text, name }: { platform: PlatformId
       ) : (
         <p className="preview-text muted">Your post shows here.</p>
       )}
-      {host && <div className="preview-link"><span className="muted small">{host}</span></div>}
+      {image ? <img className="preview-img" src={image} alt="" referrerPolicy="no-referrer" /> : host && <div className="preview-link"><span className="muted small">{host}</span></div>}
     </figure>
   );
 }

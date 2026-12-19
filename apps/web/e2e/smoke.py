@@ -16,7 +16,9 @@ def no_hscroll(page, where):
 
 with sync_playwright() as p:
     b = p.chromium.launch(headless=True)
-    ctx = b.new_context(viewport={'width': 375, 'height': 812}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    # Local only: a per-run test IP so repeated runs don't hit the sign-up limit (Cloudflare overwrites this header in production).
+    run_ip = {'cf-connecting-ip': f'198.18.{int(time.time()) % 250}.{int(time.time() * 7) % 250}'}
+    ctx = b.new_context(viewport={'width': 375, 'height': 812}, device_scale_factor=2, is_mobile=True, has_touch=True, extra_http_headers=run_ip)
     page = ctx.new_page()
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -137,6 +139,38 @@ with sync_playwright() as p:
     expect(page.get_by_label('X text')).to_have_value(re.compile('^In today'))
     page.get_by_role('tab', name='LinkedIn').click()
     expect(page.get_by_label('LinkedIn text')).to_have_value(re.compile('^In today'))
+    # ---- Images ----
+    page.get_by_role('tab', name='X').click()
+    page.get_by_role('button', name='Image', exact=True).click()
+    page.get_by_role('tab', name='AI').click()
+    expect(page.get_by_role('link', name='Set one in Models')).to_be_visible()
+    page.get_by_role('tab', name='Card').click()
+    page.get_by_role('button', name='Pine').click()
+    page.get_by_role('textbox', name='Top line').fill('Daily brief')
+    page.wait_for_timeout(300)
+    shot(page, 'm-card')
+    page.get_by_role('button', name='Use card').click()
+    page.wait_for_selector('dialog[open]', state='detached')
+    expect(page.locator('.media-thumb')).to_have_count(1)
+    expect(page.locator('.preview-img')).to_be_visible()
+    # Upload: a tiny real PNG from a canvas in the page.
+    png = page.evaluate('''() => { const c = document.createElement('canvas'); c.width = 40; c.height = 30;
+      const x = c.getContext('2d'); x.fillStyle = '#1e6b55'; x.fillRect(0, 0, 40, 30); return c.toDataURL('image/png').split(',')[1]; }''')
+    import base64
+    page.get_by_role('button', name='Image', exact=True).click()
+    page.get_by_role('tab', name='Upload').click()
+    page.locator('input[type=file]').set_input_files(files=[{'name': 'square.png', 'mimeType': 'image/png', 'buffer': base64.b64decode(png)}])
+    page.wait_for_selector('dialog[open]', state='detached')
+    expect(page.locator('.media-thumb')).to_have_count(2)
+    expect(page.locator('.save-state')).to_have_text('Saved', timeout=5000)
+    no_hscroll(page, 'studio images'); shot(page, 'm-studio-images')
+    page.reload(); page.wait_for_load_state('networkidle')
+    expect(page.locator('.media-thumb')).to_have_count(2)
+    page.locator('.media-thumb').first.get_by_role('button', name='Remove image').click()
+    expect(page.locator('.media-thumb')).to_have_count(1)
+    # SVG must be refused by the server, even when posted directly.
+    st = page.evaluate('''async () => (await fetch('/api/media/upload?kind=upload', { method: 'POST', headers: { 'content-type': 'image/svg+xml' }, body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })).status''')
+    assert st == 400, f'svg upload status {st}'
     # ---- Prompts ----
     page.goto(BASE + '/prompts'); page.wait_for_load_state('networkidle')
     page.get_by_role('button', name='Opinion').click()
@@ -154,7 +188,7 @@ with sync_playwright() as p:
     cookies = ctx.cookies()
     # Tablet + desktop
     for w, h, tag in [(768, 1024, 't'), (1440, 900, 'd')]:
-        c2 = b.new_context(viewport={'width': w, 'height': h}); c2.add_cookies(cookies)
+        c2 = b.new_context(viewport={'width': w, 'height': h}, extra_http_headers=run_ip); c2.add_cookies(cookies)
         pg = c2.new_page(); pg.on('pageerror', lambda e: errors.append(str(e)))
         for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox'), (draft_path, 'studio'), ('/prompts', 'prompts')]:
             pg.goto(BASE + path); pg.wait_for_load_state('networkidle'); pg.wait_for_timeout(300)

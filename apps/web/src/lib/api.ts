@@ -48,6 +48,16 @@ export interface Style { houseStyle: string; banned: string[]; tone: string; aud
 export interface Draft {
   id: string; itemId: string | null; title: string; sourceTitle: string | null; sourceUrl: string | null; sourceSummary: string | null;
   promptId: string | null; platforms: PlatformId[]; variants: Partial<Record<PlatformId, string>>; notes: string; revision: number;
-  status: string; createdAt: number; updatedAt: number;
+  status: string; createdAt: number; updatedAt: number; media: string[];
 }
 export interface DraftSummary { id: string; title: string; platforms: PlatformId[]; status: string; updatedAt: number; preview: string }
+export interface Media {
+  id: string; kind: 'stock' | 'upload' | 'card' | 'ai'; mime: string; size: number; alt: string; provider: string | null;
+  attribution: string; licenseUrl: string | null; sourceUrl: string | null; url: string; thumb: string; createdAt: number;
+}
+export interface StockImage {
+  provider: string; id: string; title: string; thumb: string; full: string; width?: number; height?: number; creator?: string;
+  creatorUrl?: string; license: string; licenseUrl?: string; sourceUrl?: string; attributionRequired: boolean; downloadLocation?: string;
+}
+export interface ImageStyle { id: string; name: string; prompt: string; negative: string; aspect?: 'square' | 'landscape' | 'portrait' }
+export interface ImageProviders { stock: { id: string; name: string; terms: string }[]; ai: boolean; prompts: ImageStyle[] }

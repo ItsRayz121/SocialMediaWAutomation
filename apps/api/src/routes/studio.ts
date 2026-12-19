@@ -122,12 +122,12 @@ studio.put('/style', async (c) => {
 
 interface DraftRow {
   id: string; item_id: string | null; title: string; source_title: string | null; source_url: string | null; source_summary: string | null;
-  prompt_id: string | null; platforms_json: string; variants_json: string; notes: string; revision: number; status: string; created_at: number; updated_at: number;
+  prompt_id: string | null; platforms_json: string; variants_json: string; notes: string; revision: number; status: string; created_at: number; updated_at: number; media_json: string;
 }
 const draftOut = (r: DraftRow) => ({
   id: r.id, itemId: r.item_id, title: r.title, sourceTitle: r.source_title, sourceUrl: r.source_url, sourceSummary: r.source_summary,
   promptId: r.prompt_id, platforms: JSON.parse(r.platforms_json) as PlatformId[], variants: JSON.parse(r.variants_json) as Record<string, string>,
-  notes: r.notes, revision: r.revision, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  media: JSON.parse(r.media_json ?? '[]') as string[], notes: r.notes, revision: r.revision, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
 async function getDraft(env: Env, ws: string, id: string) {
@@ -201,12 +201,23 @@ studio.patch('/drafts/:id', async (c) => {
     }
     variants = JSON.stringify(clean);
   }
+  let media = d.media_json;
+  if ('media' in body) {
+    const ids = Array.isArray(body.media) ? [...new Set(body.media)] : null;
+    if (!ids || ids.length > 4 || !ids.every((x) => typeof x === 'string' && x.length <= 40)) return c.json({ error: 'Up to 4 images.' }, 400);
+    if (ids.length) {
+      const { results } = await c.env.DB.prepare(`SELECT id FROM media WHERE workspace_id = ? AND id IN (${ids.map(() => '?').join(',')})`)
+        .bind(c.var.workspaceId, ...ids).all<{ id: string }>();
+      if (results.length !== ids.length) return c.json({ error: 'Image not found.' }, 400);
+    }
+    media = JSON.stringify(ids);
+  }
   const title = 'title' in body ? str(body.title, 200) || 'Untitled' : d.title;
   const notes = 'notes' in body ? str(body.notes, 4000) : d.notes;
   const promptId = 'promptId' in body ? str(body.promptId, 80) || null : d.prompt_id;
   const res = await c.env.DB.prepare(
-    'UPDATE draft SET title = ?, platforms_json = ?, variants_json = ?, notes = ?, prompt_id = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
-  ).bind(title, platforms, variants, notes, promptId, now(), d.id, d.revision).run();
+    'UPDATE draft SET title = ?, platforms_json = ?, variants_json = ?, notes = ?, prompt_id = ?, media_json = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
+  ).bind(title, platforms, variants, notes, promptId, media, now(), d.id, d.revision).run();
   const fresh = (await getDraft(c.env, c.var.workspaceId, d.id))!;
   if (!res.meta.changes) return c.json({ error: 'Changed elsewhere. Reloaded the latest version.', draft: draftOut(fresh) }, 409);
   return c.json(draftOut(fresh));

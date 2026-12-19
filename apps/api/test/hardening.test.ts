@@ -31,3 +31,11 @@ describe('missing workspace', () => {
     expect(me2.workspace.id).not.toBe(me1.workspace.id);
   });
 });
+
+describe('body limits', () => {
+  it('answers 413, not 500, for JSON over 64 KB', async () => {
+    const u = await signUp();
+    const res = await call('/api/drafts', { method: 'POST', cookie: u.cookie, body: JSON.stringify({ pad: 'x'.repeat(70 * 1024) }) });
+    expect(res.status).toBe(413);
+  });
+});

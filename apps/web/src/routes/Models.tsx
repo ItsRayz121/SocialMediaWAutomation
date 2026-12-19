@@ -1,3 +1,4 @@
+import { IMAGE_PROVIDERS } from '@autopilot/core';
 import { ArrowDown, ArrowUp, Plus, Play, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -8,7 +9,10 @@ import { api, type AiKey, type ChainLink } from '../lib/api';
 const STEPS = [
   { id: 'draft', label: 'Write', help: 'Writes the first draft of a post.' },
   { id: 'unslop', label: 'Unslop', help: 'Rewrites drafts so they don’t read like AI. A cheap, fast model is fine.' },
+  { id: 'image', label: 'Images', help: 'Makes pictures in Studio. Works with OpenAI, Gemini, xAI, Together, Cloudflare or a custom endpoint. Try it from a draft.' },
 ] as const;
+
+const IMAGE_OK = new Set<string>(IMAGE_PROVIDERS);
 
 export function Models() {
   const [keys, setKeys] = useState<AiKey[] | null>(null);
@@ -27,7 +31,7 @@ export function Models() {
       ) : keys.length === 0 ? (
         <div className="panel empty"><p>Add an AI key first.</p><Link className="btn btn-primary" to="/keys">Add key</Link></div>
       ) : (
-        STEPS.map((s) => <StepCard key={s.id} step={s} keys={keys} />)
+        STEPS.map((s) => <StepCard key={s.id} step={s} keys={s.id === 'image' ? keys.filter((k) => IMAGE_OK.has(k.provider)) : keys} />)
       )}
     </>
   );
@@ -93,7 +97,7 @@ function StepCard({ step, keys }: { step: (typeof STEPS)[number]; keys: AiKey[] 
         <h2 id={`h-${step.id}`}>{step.label}</h2>
         <HelpTip label={step.label}>{step.help}</HelpTip>
       </div>
-      {chain.length === 0 && <p className="muted small">No model yet.</p>}
+      {chain.length === 0 && <p className="muted small">{keys.length ? 'No model yet.' : 'No key that fits this step yet.'}</p>}
       {chain.map((l, i) => (
         <div className="link-row" key={i}>
           <label className="field">
@@ -119,7 +123,7 @@ function StepCard({ step, keys }: { step: (typeof STEPS)[number]; keys: AiKey[] 
         <span className="spacer" />
         {dirty && <button className="btn btn-primary" onClick={save}>Save</button>}
       </div>
-      {chain.length > 0 && !dirty && (
+      {chain.length > 0 && !dirty && step.id !== 'image' && (
         <div className="stack">
           <label className="field">
             <span className="field-label">Try it</span>

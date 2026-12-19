@@ -4,3 +4,4 @@ export * from './net';
 export * from './ai';
 export * from './sources';
 export * from './studio';
+export * from './images';

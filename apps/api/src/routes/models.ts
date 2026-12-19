@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { ProviderError, runWithFallback } from '@autopilot/core';
+import { IMAGE_PROVIDERS, ProviderError, runWithFallback } from '@autopilot/core';
 import { loadChain, readChain } from '../data/chains';
 import type { AppEnv } from '../env';
 import { keysRepo } from '../data/keys';
@@ -32,7 +32,9 @@ models.put('/model-settings/:step', async (c) => {
     const keyId = typeof l?.keyId === 'string' ? l.keyId : '';
     const model = typeof l?.model === 'string' ? l.model.trim() : '';
     if (!model || model.length > 200) return c.json({ error: 'Model name is required.' }, 400);
-    if (!(await keysRepo.get(c.env, c.var.workspaceId, keyId))) return c.json({ error: 'Unknown key.' }, 400);
+    const key = await keysRepo.get(c.env, c.var.workspaceId, keyId);
+    if (!key) return c.json({ error: 'Unknown key.' }, 400);
+    if (step === 'image' && !IMAGE_PROVIDERS.includes(key.provider)) return c.json({ error: 'That key can’t make images.' }, 400);
     clean.push({ keyId, model });
   }
   await c.env.DB.prepare(

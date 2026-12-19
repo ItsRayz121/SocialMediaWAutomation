@@ -1,13 +1,14 @@
 import { countFor, lintText, PLATFORMS } from '@autopilot/core';
-import { ChevronLeft, Copy, ExternalLink, PenLine, Plus, Sparkles, Trash2, Undo2, Wand2 } from 'lucide-react';
+import { ChevronLeft, Copy, ExternalLink, ImagePlus, PenLine, Plus, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { HelpTip } from '../components/HelpTip';
+import { ImagePicker } from '../components/ImagePicker';
 import { PlatformPreview } from '../components/PlatformPreview';
 import { Sheet } from '../components/Sheet';
 import { SlopMeter } from '../components/SlopMeter';
 import { useToast } from '../components/Toast';
-import { api, ApiError, type Draft, type DraftSummary, type PlatformId, type Prompt, type Style } from '../lib/api';
+import { api, ApiError, type Draft, type DraftSummary, type Media, type PlatformId, type Prompt, type Style } from '../lib/api';
 import { useSession } from '../lib/session';
 import { ago } from '../lib/time';
 
@@ -97,6 +98,8 @@ export function DraftEditor() {
   const [busy, setBusy] = useState<'gen' | 'unslop' | null>(null);
   const [undo, setUndo] = useState<{ platform: PlatformId; text: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [library, setLibrary] = useState<Record<string, Media>>({});
   const revision = useRef(0);
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -113,6 +116,7 @@ export function DraftEditor() {
     }).catch(() => nav('/studio', { replace: true }));
     api<{ library: Prompt[]; mine: Prompt[] }>('/api/prompts').then((r) => setPrompts([...r.mine, ...r.library]));
     api<Style>('/api/style').then(setStyle).catch(() => undefined);
+    api<{ media: Media[] }>('/api/media').then((r) => setLibrary(Object.fromEntries(r.media.map((m) => [m.id, m])))).catch(() => undefined);
   }, [id, nav]);
 
   const flush = useCallback(async () => {
@@ -123,7 +127,7 @@ export function DraftEditor() {
     try {
       const saved = await api<Draft>(`/api/drafts/${d.id}`, {
         method: 'PATCH',
-        json: { revision: revision.current, title: d.title, platforms: d.platforms, variants: d.variants, notes: d.notes, promptId: d.promptId },
+        json: { revision: revision.current, title: d.title, platforms: d.platforms, variants: d.variants, notes: d.notes, promptId: d.promptId, media: d.media },
       });
       revision.current = saved.revision;
       setSave(dirty.current ? 'saving' : 'saved');
@@ -216,6 +220,15 @@ export function DraftEditor() {
     toast(n ? `Copied to ${n} platform${n > 1 ? 's' : ''}.` : 'Other platforms already have text.');
   }
 
+  const attached = (draft?.media ?? []).map((m) => library[m]).filter((m): m is Media => !!m);
+  function addMedia(m: Media) {
+    setLibrary((l) => ({ ...l, [m.id]: m }));
+    const cur = latest.current!.media ?? [];
+    if (cur.length >= 4) { toast('Up to 4 images.', true); return; }
+    change({ media: [...cur, m.id] });
+  }
+  const removeMedia = (mid: string) => change({ media: (latest.current!.media ?? []).filter((x) => x !== mid) });
+
   async function remove() {
     await api(`/api/drafts/${id}`, { method: 'DELETE' });
     dirty.current = false;
@@ -293,12 +306,27 @@ export function DraftEditor() {
             </div>
           </div>
           <SlopMeter lint={lint} />
+
+          <div className="stack-sm" aria-label="Images" role="group">
+            <div className="media-strip">
+              {attached.map((m) => (
+                <div className="media-thumb" key={m.id}>
+                  <img src={m.thumb} alt={m.alt} referrerPolicy="no-referrer" />
+                  <button className="btn btn-ghost btn-icon" onClick={() => removeMedia(m.id)} aria-label="Remove image"><X aria-hidden /></button>
+                </div>
+              ))}
+              {attached.length < 4 && <button className="media-add" onClick={() => setPicking(true)}><ImagePlus aria-hidden />Image</button>}
+            </div>
+            {attached.filter((m) => m.attribution).map((m) => <p className="media-credit" key={m.id}>{m.attribution}</p>)}
+          </div>
         </section>
 
         <section className="studio-preview" aria-label="Preview">
-          <PlatformPreview platform={active} text={text} name={me?.user.name || 'You'} />
+          <PlatformPreview platform={active} text={text} name={me?.user.name || 'You'} image={attached[0]?.url} />
         </section>
       </div>
+
+      <ImagePicker open={picking} onClose={() => setPicking(false)} onPicked={addMedia} platform={active} title={draft.title} />
 
       <Sheet open={deleting} onClose={() => setDeleting(false)} title="Delete draft?">
         <div className="stack">

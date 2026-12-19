@@ -7,6 +7,9 @@ export interface Env {
   BETTER_AUTH_URL: string;
   TRUSTED_ORIGINS: string; // comma separated
   ENVIRONMENT: string;
+  PEXELS_KEY?: string; // app-level stock keys, Worker secrets only
+  PIXABAY_KEY?: string;
+  UNSPLASH_KEY?: string;
   INGEST_SECRET?: string; // HMAC secret shared with the GitHub Actions fetcher. Worker secret only.
 }
 
