@@ -1,9 +1,10 @@
 import { countFor, lintText, PLATFORMS } from '@autopilot/core';
-import { ChevronLeft, Copy, ExternalLink, ImagePlus, PenLine, Plus, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react';
+import { ChevronLeft, Copy, ExternalLink, ImagePlus, PenLine, Plus, Send, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { HelpTip } from '../components/HelpTip';
 import { ImagePicker } from '../components/ImagePicker';
+import { PublishSheet } from '../components/PublishSheet';
 import { PlatformPreview } from '../components/PlatformPreview';
 import { Sheet } from '../components/Sheet';
 import { SlopMeter } from '../components/SlopMeter';
@@ -99,6 +100,7 @@ export function DraftEditor() {
   const [undo, setUndo] = useState<{ platform: PlatformId; text: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [library, setLibrary] = useState<Record<string, Media>>({});
   const revision = useRef(0);
   const dirty = useRef(false);
@@ -244,6 +246,7 @@ export function DraftEditor() {
         <Link to="/studio" className="btn btn-ghost btn-icon" aria-label="All drafts"><ChevronLeft aria-hidden /></Link>
         <input className="title-input" value={draft.title} onChange={(e) => change({ title: e.target.value })} aria-label="Draft title" maxLength={200} />
         <span className={`save-state ${save}`} role="status">{save === 'saving' ? 'Saving…' : save === 'error' ? 'Not saved' : 'Saved'}</span>
+        <button className="btn btn-primary btn-sm" onClick={() => setPublishing(true)}><Send aria-hidden />Publish</button>
         <button className="btn btn-ghost btn-icon" onClick={() => setDeleting(true)} aria-label="Delete draft"><Trash2 aria-hidden /></button>
       </div>
 
@@ -327,6 +330,14 @@ export function DraftEditor() {
       </div>
 
       <ImagePicker open={picking} onClose={() => setPicking(false)} onPicked={addMedia} platform={active} title={draft.title} />
+
+      <Sheet open={publishing} onClose={() => setPublishing(false)} title="Publish">
+        <PublishSheet
+          draft={draft}
+          beforeSend={async () => { clearTimeout(timer.current); await flush(); }}
+          onDone={() => { setPublishing(false); api<Draft>(`/api/drafts/${draft.id}`).then((d) => { revision.current = d.revision; latest.current = d; setDraft(d); }).catch(() => undefined); }}
+        />
+      </Sheet>
 
       <Sheet open={deleting} onClose={() => setDeleting(false)} title="Delete draft?">
         <div className="stack">

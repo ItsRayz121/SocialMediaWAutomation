@@ -9,8 +9,9 @@ Spec: `docs/superpowers/specs/2026-12-19-content-autopilot-design.md`
 | 2 Sources | done | `phase-2` (stacked on `phase-0-1`) | `plans/2026-12-19-phase-2-sources.md` |
 | 3 Studio | done | `phase-3` | `plans/2026-12-19-phase-3-studio.md` |
 | 4 Images | done | `phase-4` | `plans/2026-12-19-phase-4-images.md` |
-| 5 Channels & publishing | next | — | to write |
-| 6–8 | not started | — | — |
+| 5 Channels & publishing | done | `phase-5` | `plans/2026-12-19-phase-5-publishing.md` |
+| 6 Telegram bot & automation | next | — | to write |
+| 7–8 | not started | — | — |
 
 Branches are stacked: each phase branches from the previous one. Nothing is pushed or deployed.
 
@@ -22,7 +23,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    (or `npm run dev:api` + `npm run dev:web` → http://localhost:5173 with hot reload)
 
 ## Checks
-- `npm test` (core 105, api 52, fetcher 7), `npm run typecheck`
+- `npm test` (core 119, api 62, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -57,10 +58,19 @@ Phase 4:
 - Fixed an old bug: requests over the body limit returned 500 instead of 413.
 - Local E2E sends a per-run `cf-connecting-ip` so reruns don't hit the 10-per-hour sign-up limit (Cloudflare replaces this header in production).
 
+Phase 5:
+- Channels: Telegram (bot), Discord and Slack (webhooks), Bluesky (app password), Mastodon (token), X (the user's own app keys, OAuth 1.0a), any webhook (optional HMAC signature), and Postiz as the bridge to LinkedIn, Instagram, TikTok and others. Every channel is checked before it's saved (except Slack and webhooks, where a check would post). Secrets are sealed like AI keys and never returned.
+- X: posts text only for now (no images). Whether X still has a free API tier for new developers is unclear in Dec 2026 (sources disagree), so any cost sits on the user's own developer account.
+- Postiz: uses the public API (`POST /public/v1/posts`, images uploaded first). Built from Postiz's docs; not yet tried against a live Postiz account.
+- Share by hand: every platform with text gets an Open link (X, Threads, Bluesky, Telegram, WhatsApp; LinkedIn, Facebook, Reddit, Pinterest when the post has a link), plus Copy and the phone's Share sheet.
+- Queue: text and images are copied when queued, so later edits don't change a scheduled post. Retries after 2, 10 and 30 min on 429/5xx/network errors, then Failed with the reason; 4xx fails at once. Posts stuck in "sending" for 10 min go back in the queue (Mastodon's idempotency key prevents a double post there; other networks could post twice in that rare case).
+- Cron: a Workers Cron Trigger every 5 min in the same Worker (1 of the 5 the free plan allows). 288 runs/day, about 8,640/month, against 100,000 requests/day. An idle run is 3 small D1 queries with 0 rows written. Each run sends at most 3 posts and refreshes 2 keyed sources, which stays under 50 subrequests and the 10 ms CPU limit (network waits don't count). The project must live on its own Cloudflare account.
+- Webhooks: with no webhook text of their own, they send the first written version.
+
 ## Open items for later phases
-- Keyed sources: add to the Phase 5 cron (a few per tick) so they refresh without a tap.
 - Swipe to dismiss/save in Inbox (buttons work now).
 - Web bundle is one 475 KB chunk: split routes in Phase 8.
+- X images (needs the media upload API) and Telegram/Discord button links.
 - Stock search isn't in the browser E2E (it would hit live APIs); unit and API tests cover it with stubs.
 - Email verification needs an email provider (free tier). Decide in Phase 6/8.
 - Not deployed. Needs a new Cloudflare account, a real D1 id in `wrangler.jsonc`, `wrangler secret put VAULT_KEY / BETTER_AUTH_SECRET / INGEST_SECRET` (and optional stock keys), and on GitHub: variable `INGEST_URL` + secret `INGEST_SECRET`.

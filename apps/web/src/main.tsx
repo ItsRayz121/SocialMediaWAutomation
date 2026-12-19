@@ -11,6 +11,8 @@ import { Inbox } from './routes/Inbox';
 import { Sources } from './routes/Sources';
 import { DraftEditor, Studio } from './routes/Studio';
 import { Prompts } from './routes/Prompts';
+import { Queue } from './routes/Queue';
+import { Channels } from './routes/Channels';
 import { Keys } from './routes/Keys';
 import { Models } from './routes/Models';
 import { Soon } from './routes/Soon';
@@ -38,8 +40,9 @@ const router = createBrowserRouter([
       { path: '/studio', element: <Studio /> },
       { path: '/studio/:id', element: <DraftEditor /> },
       { path: '/prompts', element: <Prompts /> },
-      soon('/queue', 'Queue'),
-      soon('/channels', 'Channels'), soon('/settings', 'Settings'),
+      { path: '/queue', element: <Queue /> },
+      { path: '/channels', element: <Channels /> },
+      soon('/settings', 'Settings'),
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

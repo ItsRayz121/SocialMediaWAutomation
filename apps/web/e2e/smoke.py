@@ -171,6 +171,37 @@ with sync_playwright() as p:
     # SVG must be refused by the server, even when posted directly.
     st = page.evaluate('''async () => (await fetch('/api/media/upload?kind=upload', { method: 'POST', headers: { 'content-type': 'image/svg+xml' }, body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })).status''')
     assert st == 400, f'svg upload status {st}'
+    # ---- Channels + publish ----
+    page.goto(BASE + '/channels'); page.wait_for_load_state('networkidle')
+    page.get_by_role('button', name='Add channel').click()
+    page.get_by_role('button', name='Telegram').click()
+    page.get_by_role('textbox', name='Bot token').fill('not-a-token')
+    page.get_by_role('textbox', name='Channel or chat').fill('@mynews')
+    page.get_by_role('button', name='Check and add').click()
+    expect(page.get_by_role('alert')).to_contain_text('bot token')
+    page.get_by_role('button', name='All types').click()
+    page.get_by_role('button', name='Webhook').click()
+    page.get_by_role('textbox', name='URL', exact=True).fill('https://hooks.example.com/in')
+    page.get_by_role('textbox', name='Name (optional)').fill('My hook')
+    shot(page, 'm-channel-add')
+    page.get_by_role('button', name='Check and add').click()
+    page.wait_for_selector('dialog[open]', state='detached')
+    expect(page.locator('.list-row', has_text='My hook')).to_have_count(1)
+    no_hscroll(page, 'channels'); shot(page, 'm-channels')
+    page.goto(BASE + draft_path); page.wait_for_load_state('networkidle')
+    page.get_by_role('button', name='Publish').click()
+    expect(page.locator('.check-row', has_text='My hook')).to_be_visible()
+    expect(page.get_by_role('link', name='Open').first).to_be_visible()
+    page.locator('.check-row', has_text='My hook').locator('input').check()
+    page.get_by_role('tab', name='Later').click()
+    shot(page, 'm-publish')
+    page.get_by_role('button', name='Schedule').click()
+    page.get_by_text('Scheduled for').wait_for()
+    page.goto(BASE + '/queue'); page.wait_for_load_state('networkidle')
+    expect(page.locator('.q-row', has_text='My hook')).to_have_count(1)
+    no_hscroll(page, 'queue'); shot(page, 'm-queue')
+    page.get_by_role('button', name='Cancel post').click()
+    expect(page.locator('.q-row')).to_have_count(0)
     # ---- Prompts ----
     page.goto(BASE + '/prompts'); page.wait_for_load_state('networkidle')
     page.get_by_role('button', name='Opinion').click()
@@ -190,7 +221,7 @@ with sync_playwright() as p:
     for w, h, tag in [(768, 1024, 't'), (1440, 900, 'd')]:
         c2 = b.new_context(viewport={'width': w, 'height': h}, extra_http_headers=run_ip); c2.add_cookies(cookies)
         pg = c2.new_page(); pg.on('pageerror', lambda e: errors.append(str(e)))
-        for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox'), (draft_path, 'studio'), ('/prompts', 'prompts')]:
+        for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox'), (draft_path, 'studio'), ('/prompts', 'prompts'), ('/channels', 'channels'), ('/queue', 'queue')]:
             pg.goto(BASE + path); pg.wait_for_load_state('networkidle'); pg.wait_for_timeout(300)
             no_hscroll(pg, f'{tag}{path}'); shot(pg, f'{tag}-{name}')
         side = pg.locator('.sidebar').is_visible(); tab = pg.locator('.tabbar').is_visible()

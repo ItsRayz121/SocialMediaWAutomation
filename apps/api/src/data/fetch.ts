@@ -14,12 +14,13 @@ export interface SafeResponse {
   contentType: string;
   etag?: string;
   lastModified?: string;
+  bytes?: Uint8Array; // set when binary: true
 }
 
 const UA = 'ContentAutopilot/1.0 (feed reader)';
 
-async function readCapped(res: Response, maxBytes: number): Promise<string> {
-  if (!res.body) return '';
+async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array(0);
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -39,7 +40,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
     all.set(c, o);
     o += c.byteLength;
   }
-  return new TextDecoder().decode(all);
+  return all;
 }
 
 /**
@@ -48,7 +49,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
  */
 export async function safeFetch(
   url: string,
-  opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number; allowHttp?: boolean } = {},
+  opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number; allowHttp?: boolean; binary?: boolean } = {},
 ): Promise<SafeResponse> {
   let current = url;
   for (let hop = 0; hop <= 3; hop++) {
@@ -78,10 +79,12 @@ export async function safeFetch(
       await res.body?.cancel();
       throw new FetchError(`The site answered ${res.status}.`, res.status);
     }
+    const raw = await readCapped(res, opts.maxBytes ?? 1_500_000);
     return {
       url: current,
       status: res.status,
-      body: await readCapped(res, opts.maxBytes ?? 1_500_000),
+      body: opts.binary ? '' : new TextDecoder().decode(raw),
+      bytes: opts.binary ? raw : undefined,
       contentType: res.headers.get('content-type') ?? '',
       etag: res.headers.get('etag') ?? undefined,
       lastModified: res.headers.get('last-modified') ?? undefined,

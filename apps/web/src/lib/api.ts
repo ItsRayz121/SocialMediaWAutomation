@@ -61,3 +61,15 @@ export interface StockImage {
 }
 export interface ImageStyle { id: string; name: string; prompt: string; negative: string; aspect?: 'square' | 'landscape' | 'portrait' }
 export interface ImageProviders { stock: { id: string; name: string; terms: string }[]; ai: boolean; prompts: ImageStyle[] }
+export type ChannelKind = 'telegram' | 'discord' | 'slack' | 'bluesky' | 'mastodon' | 'x' | 'webhook' | 'postiz';
+export interface ChannelField { name: string; label: string; secret?: boolean; optional?: boolean; placeholder?: string; help?: string }
+export interface ChannelKindInfo { id: ChannelKind; name: string; platform: PlatformId | null; images: 'bytes' | 'url' | 'none'; fields: ChannelField[] }
+export interface Channel {
+  id: string; kind: ChannelKind; label: string; account: string; config: Record<string, string>; masked: string;
+  platform: PlatformId; lastOkAt: number | null; lastError: string | null; createdAt: number;
+}
+export interface QueuedPost {
+  id: string; draftId: string; channelId: string; platform: PlatformId; text: string; scheduledAt: number;
+  status: 'queued' | 'sending' | 'sent' | 'failed' | 'canceled'; attempts: number; resultUrl: string | null; error: string | null;
+  updatedAt: number; channelLabel?: string; channelKind?: ChannelKind; draftTitle?: string;
+}

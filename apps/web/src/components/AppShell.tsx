@@ -13,11 +13,11 @@ const MAIN: Item[] = [
   { to: '/', label: 'Home', icon: Home },
   { to: '/inbox', label: 'Inbox', icon: Inbox },
   { to: '/studio', label: 'Studio', icon: PenLine },
-  { to: '/queue', label: 'Queue', icon: CalendarClock, soon: true },
+  { to: '/queue', label: 'Queue', icon: CalendarClock },
 ];
 const CONTENT: Item[] = [
   { to: '/sources', label: 'Sources', icon: Newspaper },
-  { to: '/channels', label: 'Channels', icon: Radio, soon: true },
+  { to: '/channels', label: 'Channels', icon: Radio },
   { to: '/prompts', label: 'Prompts', icon: Sparkles },
 ];
 const AI: Item[] = [

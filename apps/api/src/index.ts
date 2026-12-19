@@ -10,6 +10,7 @@ import { sources } from './routes/sources';
 import { ingest } from './routes/ingest';
 import { studio } from './routes/studio';
 import { media } from './routes/media';
+import { publish, runScheduled } from './routes/publish';
 
 const app = new Hono<AppEnv>();
 
@@ -47,6 +48,7 @@ api.route('/', models);
 api.route('/', sources);
 api.route('/', studio);
 api.route('/', media);
+api.route('/', publish);
 
 app.route('/api', api);
 
@@ -57,4 +59,9 @@ app.onError((err, c) => {
   return c.json({ error: 'Something went wrong' }, 500);
 });
 
-export default app;
+// Cron (wrangler.jsonc triggers): sends due posts. Logs counts only, never post text or errors with data.
+const scheduled: ExportedHandlerScheduledHandler<AppEnv['Bindings']> = (_event, env, ctx) => {
+  ctx.waitUntil(runScheduled(env).then((t) => { if (t.sent || t.retry || t.failed) console.log('cron', JSON.stringify(t)); }));
+};
+
+export default Object.assign(app, { scheduled });
