@@ -19,6 +19,24 @@
     "ENVIRONMENT": "development",
     "BETTER_AUTH_URL": "http://localhost:8787",
     "TRUSTED_ORIGINS": "http://localhost:8787,http://localhost:5173"
+  },
+  // Production: `npx wrangler deploy --env production`. Add the custom domain's origin to TRUSTED_ORIGINS when it
+  // is connected, and switch BETTER_AUTH_URL / APP_URL to it.
+  "env": {
+    "production": {
+      "name": "quilark",
+      "d1_databases": [
+        { "binding": "DB", "database_name": "quilark", "database_id": "8235df9e-c1a0-4bb1-861a-dd4481cba337", "migrations_dir": "migrations" }
+      ],
+      "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"] },
+      "vars": {
+        "ENVIRONMENT": "production",
+        "BETTER_AUTH_URL": "https://quilark.quilark.workers.dev",
+        "APP_URL": "https://quilark.quilark.workers.dev",
+        "TRUSTED_ORIGINS": "https://quilark.quilark.workers.dev",
+        "TG_BOT_USERNAME": "quilark_Bot"
+      }
+    }
   }
   // Optional var: TG_BOT_USERNAME (companion bot name, for t.me links).
   // Secrets (never here): VAULT_KEY, BETTER_AUTH_SECRET, INGEST_SECRET, TG_BOT_TOKEN, TG_WEBHOOK_SECRET. Local: apps/api/.dev.vars. Prod: `wrangler secret put`.

@@ -341,3 +341,19 @@ describe('review fixes', () => {
     expect((await post(u.cookie, `/api/automations/${rule.id}/enabled`, { enabled: true })).status).toBe(400);
   });
 });
+
+describe('webhook self-registration', () => {
+  it('registers the bot webhook once, then skips Telegram until something changes', async () => {
+    const { ensureWebhook } = await import('../src/data/telegram');
+    await env.DB.prepare("DELETE FROM app_setting WHERE key = 'tg_webhook'").run();
+    const net = stubNet();
+    expect(await ensureWebhook(env)).toBe(true);
+    const set = botCalls(net, 'setWebhook');
+    expect(set).toHaveLength(1);
+    expect(set[0]!.body).toMatchObject({ url: 'http://localhost:8787/api/telegram/webhook', secret_token: env.TG_WEBHOOK_SECRET });
+    expect(await ensureWebhook(env)).toBe(false);
+    expect(botCalls(net, 'setWebhook')).toHaveLength(1);
+    const row: any = await env.DB.prepare("SELECT value FROM app_setting WHERE key = 'tg_webhook'").first();
+    expect(row.value).not.toContain(env.TG_WEBHOOK_SECRET!);
+  });
+});

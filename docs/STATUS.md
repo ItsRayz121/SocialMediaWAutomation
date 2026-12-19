@@ -12,7 +12,7 @@ Spec: `docs/superpowers/specs/2026-12-19-content-autopilot-design.md`
 | 5 Channels & publishing | done | `phase-5` | `plans/2026-12-19-phase-5-publishing.md` |
 | 6 Telegram bot & automation | done (not committed) | `phase-6` | `plans/2026-12-19-phase-6-automations.md` |
 | 7 Gated platforms | done (not committed) | `phase-6` (same working tree) | `plans/2026-12-19-phase-7-gated-platforms.md` |
-| 8 Launch | code done (not committed); deploy waits on you | `phase-6` (same working tree) | this file |
+| 8 Launch | deployed 2026-12-19 | `main` | this file |
 
 Branches are stacked: each phase branches from the previous one. Nothing is pushed or deployed.
 
@@ -93,7 +93,11 @@ Phase 8 (so far):
 - Landing page at `/` for signed-out visitors (static, no API calls). **Provisional:** built lean on the app's own tokens because the product name isn't decided; run the full stir method once it is.
 - Lighthouse mobile (local): landing 100/96/96/92 → 100/100/100/100 (perf/a11y/best/SEO); privacy 100/100/100/100; sign-in 100/100/100/100 after adding a main landmark. Fixes: `--ink-3` darkened to #5e6863 (AA on all surfaces), robots.txt, no 401 for signed-out visitors (session asks `/api/auth/get-session` first).
 - Gitleaks: history clean; files only `apps/api/.dev.vars` (gitignored). npm audit: 0 in production deps; 4 moderate in dev tooling (glob/minimatch), fix needs a breaking upgrade, left.
-- Not done yet: `/security-review` and claude-security full scan (run before the first push/deploy), help docs, break-ui pass.
+- **Live: https://quilark.quilark.workers.dev** (Worker `quilark`, D1 `quilark`, env `production` in `wrangler.jsonc`). Deploy: `npm run build -w apps/web` then `npx wrangler deploy --env production` in `apps/api`; migrations: `npx wrangler d1 migrations apply quilark --env production --remote`.
+- Secrets set in Cloudflare (VAULT_KEY, BETTER_AUTH_SECRET, INGEST_SECRET, TG_BOT_TOKEN, TG_WEBHOOK_SECRET); GitHub has secret INGEST_SECRET and variable INGEST_URL, so the hourly fetcher runs. Values were generated and piped straight in; they exist nowhere else. Rotating VAULT_KEY needs VAULT_KEYS_OLD (see env.ts).
+- Telegram can't be reached from the dev machine's network, so the Worker registers its own webhook (`ensureWebhook`, on the automation cron, only when URL/secret/token change; `scripts/telegram-webhook.mjs` still works elsewhere).
+- Custom domain quilark.xyz: when bought, add it to the Worker (Workers → quilark → Domains), then set BETTER_AUTH_URL, APP_URL and TRUSTED_ORIGINS in `env.production` to it, deploy, and update INGEST_URL on GitHub. OAuth redirect URLs change with it.
+- Not done yet: help docs, break-ui pass, claude-security full scan.
 
 ## Open items for later phases
 - Swipe to dismiss/save in Inbox (buttons work now).

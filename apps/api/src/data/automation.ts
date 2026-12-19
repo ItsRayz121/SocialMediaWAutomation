@@ -7,7 +7,7 @@ import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
 import { loadChain } from './chains';
 import { channelPlatform, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
-import { appUrl, closeMessage, linkedChat, notify } from './telegram';
+import { appUrl, closeMessage, ensureWebhook, linkedChat, notify } from './telegram';
 
 // Free plan: 50 subrequests per invocation, D1 queries included. One tick scans up to 3 rules (~3 each) and drafts
 // one item (~12 D1 + up to 6 AI calls + 3 for Telegram), which stays under ~35.
@@ -291,6 +291,7 @@ export const AUTOMATION_CRON = '2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
 
 /** Automation cron, every 5 minutes (offset from the publisher). */
 export async function runAutomation(env: Env) {
+  await ensureWebhook(env);
   const t = now();
   await env.DB.prepare(
     `UPDATE automation_run SET status = CASE WHEN draft_id IS NOT NULL THEN 'awaiting' ELSE 'failed' END,
