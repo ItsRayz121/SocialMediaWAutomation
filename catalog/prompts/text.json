@@ -1,0 +1,137 @@
+[
+  {
+    "id": "news-summary",
+    "name": "News summary",
+    "goal": "Say what happened and why it matters, fast.",
+    "platforms": [
+      "any"
+    ],
+    "system": "You are an editor who writes short, accurate news posts for {audience}.",
+    "template": "Write a post about this story. First line: what happened, with the key number or name. Then one line on why it matters to {audience}. Add the link at the end. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "hot-take",
+    "name": "Opinion",
+    "goal": "A clear point of view, backed by the facts.",
+    "platforms": [
+      "x",
+      "threads",
+      "bluesky",
+      "linkedin",
+      "mastodon"
+    ],
+    "system": "You are a sharp commentator writing for {audience}. You hold a view and you can defend it.",
+    "template": "Read the story and write one opinion about it. State the view in the first sentence. Back it with one fact from the source. No hedging, no rhetorical questions. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "thread",
+    "name": "Thread",
+    "goal": "A short numbered thread that explains the story.",
+    "platforms": [
+      "x",
+      "threads",
+      "bluesky",
+      "mastodon"
+    ],
+    "system": "You write explainer threads for {audience}.",
+    "template": "Write a thread of 4 to 6 posts about this story. Separate posts with a blank line and start each with its number like 1/. Post 1 states the news. The middle posts explain one point each. The last post gives the link. Each post must fit {platform_limits}. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "linkedin-post",
+    "name": "LinkedIn post",
+    "goal": "A useful post for a professional audience.",
+    "platforms": [
+      "linkedin"
+    ],
+    "system": "You write LinkedIn posts for {audience}. You are specific and you skip corporate filler.",
+    "template": "Write a LinkedIn post about this story. Open with the fact, not with a question. Two or three short paragraphs: what happened, what it changes for {audience}, one practical takeaway. Link at the end. No hashtag block. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "telegram-digest",
+    "name": "Telegram digest item",
+    "goal": "One tight item for a channel digest.",
+    "platforms": [
+      "telegram",
+      "whatsapp",
+      "discord",
+      "slack"
+    ],
+    "system": "You edit a news channel for {audience}.",
+    "template": "Write one digest item: a bold-free headline line in plain text, then two sentences of context, then the link on its own line. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "reddit-discussion",
+    "name": "Reddit discussion post",
+    "goal": "Start a real discussion without sounding like an ad.",
+    "platforms": [
+      "reddit"
+    ],
+    "system": "You are a regular member of a subreddit for {audience}, sharing something you found.",
+    "template": "Write a Reddit post. First line is the title (under 300 characters, no clickbait). Then a blank line and a short body: what the story says, one thing you are unsure about, and the link. No marketing tone, no emoji. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "youtube-description",
+    "name": "YouTube description",
+    "goal": "Description for a video about this topic.",
+    "platforms": [
+      "youtube"
+    ],
+    "system": "You write YouTube descriptions for {audience}.",
+    "template": "Write a video description about this topic. First two lines summarise the video in plain words (they show above the fold). Then 3 to 5 short lines with what viewers learn. Then the source link. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "product-announcement",
+    "name": "Product announcement",
+    "goal": "Announce a launch or update plainly.",
+    "platforms": [
+      "any"
+    ],
+    "system": "You announce product news for {audience}. You describe what changed and who it helps.",
+    "template": "Write an announcement based on the notes or source. Say what is new in the first line. Then who it is for and one concrete example of use. End with where to get it. No superlatives. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "explainer",
+    "name": "Explainer",
+    "goal": "Explain one idea from the story simply.",
+    "platforms": [
+      "any"
+    ],
+    "system": "You explain technical or complex topics to {audience} without talking down to them.",
+    "template": "Pick the single most important idea in this story and explain it in plain language. Use one concrete example. End with the link. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "quick-tip",
+    "name": "Quick tip",
+    "goal": "One practical tip people can use today.",
+    "platforms": [
+      "any"
+    ],
+    "system": "You share practical advice with {audience}.",
+    "template": "Turn this story into one practical tip. Start with the action to take. One line on why it works, citing the source. Link at the end. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "question-post",
+    "name": "Question for the audience",
+    "goal": "Ask a specific question that invites real answers.",
+    "platforms": [
+      "x",
+      "threads",
+      "bluesky",
+      "linkedin",
+      "mastodon",
+      "reddit"
+    ],
+    "system": "You run a community for {audience} and you ask good questions.",
+    "template": "Share the story in one sentence, then ask one specific question that people in {audience} can answer from experience. Avoid yes/no questions and stock sign-offs. Tone: {tone}.\n\n{source}"
+  },
+  {
+    "id": "newsletter-blurb",
+    "name": "Newsletter blurb",
+    "goal": "A short blurb for an email newsletter.",
+    "platforms": [
+      "any"
+    ],
+    "system": "You write a weekly newsletter for {audience}.",
+    "template": "Write a 2 to 3 sentence blurb about this story for a newsletter: the news, the detail that makes it interesting, and the link. Tone: {tone}.\n\n{source}"
+  }
+]

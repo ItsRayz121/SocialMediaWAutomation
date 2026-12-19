@@ -12,13 +12,13 @@ type Item = { to: string; label: string; icon: typeof Home; soon?: boolean };
 const MAIN: Item[] = [
   { to: '/', label: 'Home', icon: Home },
   { to: '/inbox', label: 'Inbox', icon: Inbox },
-  { to: '/studio', label: 'Studio', icon: PenLine, soon: true },
+  { to: '/studio', label: 'Studio', icon: PenLine },
   { to: '/queue', label: 'Queue', icon: CalendarClock, soon: true },
 ];
 const CONTENT: Item[] = [
   { to: '/sources', label: 'Sources', icon: Newspaper },
   { to: '/channels', label: 'Channels', icon: Radio, soon: true },
-  { to: '/prompts', label: 'Prompts', icon: Sparkles, soon: true },
+  { to: '/prompts', label: 'Prompts', icon: Sparkles },
 ];
 const AI: Item[] = [
   { to: '/keys', label: 'AI keys', icon: KeyRound },

@@ -40,3 +40,14 @@ export interface InboxItem {
   id: string; title: string; url: string; summary: string; imageUrl: string | null; author: string | null;
   publishedAt: number | null; sortAt: number; source: { id: string; label: string }; state: 'saved' | 'dismissed' | 'drafted' | null;
 }
+
+export type PlatformId = 'x' | 'threads' | 'bluesky' | 'mastodon' | 'linkedin' | 'facebook' | 'instagram' | 'telegram'
+  | 'discord' | 'slack' | 'reddit' | 'youtube' | 'tiktok' | 'pinterest' | 'whatsapp' | 'webhook';
+export interface Prompt { id: string; name: string; goal: string; platforms: (PlatformId | 'any')[]; system: string; template: string; builtIn?: boolean; baseId?: string | null }
+export interface Style { houseStyle: string; banned: string[]; tone: string; audience: string }
+export interface Draft {
+  id: string; itemId: string | null; title: string; sourceTitle: string | null; sourceUrl: string | null; sourceSummary: string | null;
+  promptId: string | null; platforms: PlatformId[]; variants: Partial<Record<PlatformId, string>>; notes: string; revision: number;
+  status: string; createdAt: number; updatedAt: number;
+}
+export interface DraftSummary { id: string; title: string; platforms: PlatformId[]; status: string; updatedAt: number; preview: string }

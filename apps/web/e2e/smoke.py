@@ -119,12 +119,44 @@ with sync_playwright() as p:
     page.get_by_role('tab', name='Saved').click()
     expect(page.locator('.feed-item')).to_have_count(1)
     shot(page, 'm-inbox-saved')
+    # ---- Studio ----
+    page.locator('.feed-item').first.get_by_role('link', name='Draft').click()
+    page.wait_for_url('**/studio/dr_*')
+    draft_path = '/' + page.url.split('/', 3)[3]
+    page.get_by_label('X text').fill("In today's fast-paced world we delve into a game-changer!! " + 'x' * 250)
+    expect(page.locator('.slop-list mark').first).to_be_visible()
+    assert page.locator('.editor-foot .over').count() == 1, 'over-limit counter not shown'
+    page.get_by_role('button', name='LinkedIn', exact=True).click()
+    page.get_by_role('tab', name='X').click()
+    page.get_by_role('button', name='Copy to empty').click()
+    expect(page.locator('.save-state')).to_have_text('Saved', timeout=5000)
+    no_hscroll(page, 'studio'); shot(page, 'm-studio')
+    page.get_by_role('button', name='Write').click()
+    page.locator('.toast-bad').wait_for(timeout=30000)  # fake Groq key: clear error, no crash
+    page.reload(); page.wait_for_load_state('networkidle')
+    expect(page.get_by_label('X text')).to_have_value(re.compile('^In today'))
+    page.get_by_role('tab', name='LinkedIn').click()
+    expect(page.get_by_label('LinkedIn text')).to_have_value(re.compile('^In today'))
+    # ---- Prompts ----
+    page.goto(BASE + '/prompts'); page.wait_for_load_state('networkidle')
+    page.get_by_role('button', name='Opinion').click()
+    page.get_by_role('button', name='Copy and edit').click()
+    page.get_by_role('textbox', name='Name').fill('My opinion')
+    shot(page, 'm-prompt-edit')
+    page.get_by_role('button', name='Save prompt').click()
+    page.wait_for_selector('dialog[open]', state='detached')
+    expect(page.locator('.list-row', has_text='My opinion')).to_have_count(1)
+    page.get_by_role('tab', name='Style').click()
+    page.get_by_role('textbox', name='Tone').fill('dry')
+    page.get_by_role('button', name='Save style').click()
+    page.get_by_text('Style saved.').wait_for()
+    no_hscroll(page, 'prompts'); shot(page, 'm-style')
     cookies = ctx.cookies()
     # Tablet + desktop
     for w, h, tag in [(768, 1024, 't'), (1440, 900, 'd')]:
         c2 = b.new_context(viewport={'width': w, 'height': h}); c2.add_cookies(cookies)
         pg = c2.new_page(); pg.on('pageerror', lambda e: errors.append(str(e)))
-        for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox')]:
+        for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox'), (draft_path, 'studio'), ('/prompts', 'prompts')]:
             pg.goto(BASE + path); pg.wait_for_load_state('networkidle'); pg.wait_for_timeout(300)
             no_hscroll(pg, f'{tag}{path}'); shot(pg, f'{tag}-{name}')
         side = pg.locator('.sidebar').is_visible(); tab = pg.locator('.tabbar').is_visible()

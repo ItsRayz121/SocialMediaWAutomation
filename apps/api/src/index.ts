@@ -8,6 +8,7 @@ import { keys } from './routes/keys';
 import { models } from './routes/models';
 import { sources } from './routes/sources';
 import { ingest } from './routes/ingest';
+import { studio } from './routes/studio';
 
 const app = new Hono<AppEnv>();
 
@@ -36,6 +37,7 @@ api.get('/me', async (c) => {
 api.route('/', keys);
 api.route('/', models);
 api.route('/', sources);
+api.route('/', studio);
 
 app.route('/api', api);
 

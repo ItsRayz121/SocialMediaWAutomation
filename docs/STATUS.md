@@ -7,8 +7,9 @@ Spec: `docs/superpowers/specs/2026-12-19-content-autopilot-design.md`
 | 0 Foundation | done | `phase-0-1` | `plans/2026-12-19-phase-0-1-foundation-ai-keys.md` |
 | 1 AI & Keys | done | `phase-0-1` | same |
 | 2 Sources | done | `phase-2` (stacked on `phase-0-1`) | `plans/2026-12-19-phase-2-sources.md` |
-| 3 Studio | next | — | to write |
-| 4–8 | not started | — | — |
+| 3 Studio | done | `phase-3` | `plans/2026-12-19-phase-3-studio.md` |
+| 4 Images | next | — | to write |
+| 5–8 | not started | — | — |
 
 Branches are stacked: each phase branches from the previous one. Nothing is pushed or deployed.
 
@@ -20,7 +21,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    (or `npm run dev:api` + `npm run dev:web` → http://localhost:5173 with hot reload)
 
 ## Checks
-- `npm test` (core 76, api 30, fetcher 7), `npm run typecheck`
+- `npm test` (core 90, api 38, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -37,6 +38,14 @@ Phase 2:
 - Inbox scans 150 newest rows and filters keywords in JS (≤30 per page). Cost: a very strict filter can need "Load more" to find matches.
 - Items pruned after 30 days unless saved.
 - Fixed a real race on Models: editing before the saved chain loaded got overwritten.
+
+Phase 3:
+- Lint (slop score) runs in the browser from `@autopilot/core`, so it's instant and free. The server runs the same lint for rewrite before/after scores.
+- Rewrite uses the `unslop` model chain and falls back to `draft` if none is set.
+- Feed text goes into the AI inside a `<source>` block that third-party text can't close; the system prompt says never to follow instructions inside it. Cost if wrong: a crafted feed could still nudge tone (it can't reach keys; keys never enter prompts).
+- Autosave sends a revision number; a stale tab gets 409 and reloads the latest version instead of overwriting.
+- One draft per inbox item: "Draft" on an item that already has a draft opens it.
+- Platform limits (X 280 weighted, Bluesky 300 graphemes, LinkedIn 3000…) are as of Dec 2026; check before relying on edge cases.
 
 ## Open items for later phases
 - Keyed sources: add to the Phase 5 cron (a few per tick) so they refresh without a tap.

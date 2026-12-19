@@ -9,6 +9,8 @@ import { Auth } from './routes/Auth';
 import { Home } from './routes/Home';
 import { Inbox } from './routes/Inbox';
 import { Sources } from './routes/Sources';
+import { DraftEditor, Studio } from './routes/Studio';
+import { Prompts } from './routes/Prompts';
 import { Keys } from './routes/Keys';
 import { Models } from './routes/Models';
 import { Soon } from './routes/Soon';
@@ -33,8 +35,11 @@ const router = createBrowserRouter([
       { path: '/models', element: <Models /> },
       { path: '/inbox', element: <Inbox /> },
       { path: '/sources', element: <Sources /> },
-      soon('/studio', 'Studio'), soon('/queue', 'Queue'),
-      soon('/channels', 'Channels'), soon('/prompts', 'Prompts'), soon('/settings', 'Settings'),
+      { path: '/studio', element: <Studio /> },
+      { path: '/studio/:id', element: <DraftEditor /> },
+      { path: '/prompts', element: <Prompts /> },
+      soon('/queue', 'Queue'),
+      soon('/channels', 'Channels'), soon('/settings', 'Settings'),
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

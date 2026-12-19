@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { ProviderError, runWithFallback, type ChainLink } from '@autopilot/core';
+import { ProviderError, runWithFallback } from '@autopilot/core';
+import { loadChain, readChain } from '../data/chains';
 import type { AppEnv } from '../env';
 import { keysRepo } from '../data/keys';
 import { allow } from '../data/rate-limit';
@@ -14,16 +15,10 @@ const MAX_CHAIN = 4;
 
 interface Link { keyId: string; model: string }
 
-async function readChain(c: any, step: Step): Promise<Link[]> {
-  const row = await c.env.DB.prepare('SELECT chain_json FROM model_setting WHERE workspace_id = ? AND step = ?')
-    .bind(c.var.workspaceId, step).first();
-  return row ? JSON.parse(row.chain_json) : [];
-}
-
 models.get('/model-settings/:step', async (c) => {
   const step = c.req.param('step');
   if (!isStep(step)) return c.json({ error: 'Unknown step.' }, 400);
-  return c.json({ step, chain: await readChain(c, step) });
+  return c.json({ step, chain: await readChain(c.env, c.var.workspaceId, step) });
 });
 
 models.put('/model-settings/:step', async (c) => {
@@ -54,11 +49,7 @@ models.post('/generate-test', async (c) => {
   if (!isStep(step) || step === 'image') return c.json({ error: 'Pick a text step.' }, 400);
   if (!prompt || prompt.length > 4000) return c.json({ error: 'Prompt is required (max 4000).' }, 400);
   if (!(await allow(c.env, `gen:${c.var.workspaceId}`, 20, 60_000))) return c.json({ error: 'Too many requests. Try again in a minute.' }, 429);
-  const links: ChainLink[] = [];
-  for (const l of await readChain(c, step)) {
-    const cfg = await keysRepo.config(c.env, c.var.workspaceId, l.keyId);
-    if (cfg) links.push({ cfg, model: l.model });
-  }
+  const links = await loadChain(c.env, c.var.workspaceId, step);
   try {
     const out = await runWithFallback(links, { prompt, maxTokens: 400 });
     return c.json({ text: out.text, used: out.used, failures: out.failures.map(({ provider, model, status, error }) => ({ provider, model, status, error })) });
