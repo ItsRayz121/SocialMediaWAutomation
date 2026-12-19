@@ -1,0 +1,4 @@
+# Copy to .dev.vars (gitignored). Generate values with: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+VAULT_KEY=
+BETTER_AUTH_SECRET=
+INGEST_SECRET=

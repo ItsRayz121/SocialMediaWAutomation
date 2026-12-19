@@ -1,0 +1,28 @@
+# Fetches public sources (never user secrets) and posts them to the Worker's signed /api/ingest.
+# Budget: public repo = free minutes. Private repo: ~1 min/run x 24 x 30 = ~720 of 2,000 free min/month.
+# Skipped entirely until the repo variable INGEST_URL and secret INGEST_SECRET are set.
+name: fetch-sources
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fetch-sources
+  cancel-in-progress: false
+jobs:
+  fetch:
+    if: ${{ vars.INGEST_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w apps/fetcher
+      - run: node apps/fetcher/dist/main.mjs
+        env:
+          INGEST_URL: ${{ vars.INGEST_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}

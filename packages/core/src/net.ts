@@ -57,3 +57,9 @@ export function assertPublicUrl(raw: string, opts: { allowHttp?: boolean } = {})
   if (v4) throw new UnsafeUrlError('Private address not allowed.');
   if (v4 === null && BLOCKED_HOSTS.some((re) => re.test(host))) throw new UnsafeUrlError('Private host not allowed.');
 }
+
+/** For an address a hostname resolved to (Node fetcher). Anything unparseable counts as private. */
+export function isPrivateIp(ip: string): boolean {
+  if (ip.includes(':')) return ipv6Blocked(`[${ip}]`) ?? true;
+  return ipv4Blocked(ip) ?? true;
+}

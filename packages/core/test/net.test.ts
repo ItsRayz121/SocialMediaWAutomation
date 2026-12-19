@@ -30,3 +30,15 @@ describe('assertPublicUrl', () => {
     expect(() => assertPublicUrl('http://example.com/feed', { allowHttp: true })).not.toThrow();
   });
 });
+
+import { isPrivateIp } from '../src/net';
+describe('isPrivateIp (resolved addresses)', () => {
+  it('blocks private, loopback, link-local, mapped and unparseable addresses', () => {
+    for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.0.1', '172.16.5.5', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', 'garbage']) {
+      expect(isPrivateIp(ip), ip).toBe(true);
+    }
+  });
+  it('allows public addresses', () => {
+    for (const ip of ['93.184.216.34', '1.1.1.1', '2606:4700:4700::1111']) expect(isPrivateIp(ip), ip).toBe(false);
+  });
+});
