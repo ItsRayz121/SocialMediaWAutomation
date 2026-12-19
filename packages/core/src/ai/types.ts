@@ -1,0 +1,50 @@
+export type ProviderId =
+  | 'openai' | 'anthropic' | 'gemini' | 'groq' | 'mistral' | 'xai' | 'deepseek'
+  | 'openrouter' | 'together' | 'fireworks' | 'cloudflare' | 'custom';
+
+export type ProviderKind = 'openai' | 'anthropic' | 'gemini';
+export type CostTier = 'free' | 'free_key' | 'paid';
+
+export interface ProviderInfo {
+  id: ProviderId;
+  name: string;
+  kind: ProviderKind;
+  baseUrl?: string;
+  cost: CostTier;
+  freeNote?: string;
+  keyUrl?: string;
+  needsAccountId?: boolean;
+  needsBaseUrl?: boolean;
+}
+
+export interface ProviderConfig {
+  provider: ProviderId;
+  apiKey: string;
+  baseUrl?: string;
+  accountId?: string;
+}
+
+export interface GenerateRequest {
+  model: string;
+  system?: string;
+  prompt: string;
+  maxTokens?: number;
+  temperature?: number;
+}
+
+export interface GenerateResult {
+  text: string;
+  usage?: { input: number; output: number };
+}
+
+export interface ModelInfo {
+  id: string;
+  label: string;
+}
+
+export class ProviderError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+    this.name = 'ProviderError';
+  }
+}
