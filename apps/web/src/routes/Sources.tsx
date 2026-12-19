@@ -1,0 +1,351 @@
+import { Check, Globe, Newspaper, Pencil, Plus, RotateCw, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { CostChip } from '../components/CostChip';
+import { Field } from '../components/Field';
+import { HelpTip } from '../components/HelpTip';
+import { Sheet } from '../components/Sheet';
+import { useToast } from '../components/Toast';
+import { api, type CatalogSource, type Discovered, type MySource } from '../lib/api';
+import { ago, keywords } from '../lib/time';
+
+type Tab = 'mine' | 'catalogue';
+
+function Health({ s }: { s: MySource }) {
+  const h = s.health;
+  if (h.ok === null) return <span className="row"><span className="dot" aria-hidden />Waiting for first check</span>;
+  if (h.ok) return <span className="row"><span className="dot dot-ok" aria-hidden />Checked {ago(h.lastFetchedAt)}</span>;
+  return <span className="row"><span className="dot dot-bad" aria-hidden />{h.error ?? 'Failed'}</span>;
+}
+
+const KEYWORD_HELP = 'Only items with at least one of these words reach your Inbox. Leave empty to get everything.';
+const EXCLUDE_HELP = 'Items with any of these words are hidden.';
+
+export function Sources() {
+  const toast = useToast();
+  const [mine, setMine] = useState<MySource[] | null>(null);
+  const [tab, setTab] = useState<Tab | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [connecting, setConnecting] = useState<CatalogSource | null>(null);
+  const [editing, setEditing] = useState<MySource | null>(null);
+  const [deleting, setDeleting] = useState<MySource | null>(null);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const r = await api<{ sources: MySource[] }>('/api/sources');
+    setMine(r.sources);
+    setTab((t) => t ?? (r.sources.length ? 'mine' : 'catalogue'));
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function refresh(s: MySource) {
+    setRefreshing(s.id);
+    try {
+      const r = await api<{ ok: boolean; added: number; error?: string }>(`/api/sources/${s.id}/refresh`, { method: 'POST', json: {} });
+      toast(r.ok ? (r.added ? `${r.added} new items.` : 'No new items.') : r.error ?? 'Check failed.', !r.ok);
+      await load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Check failed.', true);
+    } finally {
+      setRefreshing(null);
+    }
+  }
+
+  async function remove(s: MySource) {
+    await api(`/api/sources/${s.id}`, { method: 'DELETE' });
+    setDeleting(null);
+    toast('Source removed.');
+    await load();
+  }
+
+  const done = async (msg: string) => {
+    setAdding(false);
+    setConnecting(null);
+    setEditing(null);
+    toast(msg);
+    await load();
+  };
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>
+          Sources
+          <HelpTip label="About sources">News sites, blogs, feeds and search alerts. New items land in your Inbox. Public sources are checked every hour.</HelpTip>
+        </h1>
+        <button className="btn btn-quiet" onClick={() => setAdding(true)}><Plus aria-hidden />Add URL</button>
+      </div>
+
+      <div className="seg" role="tablist" aria-label="Sources view">
+        <button role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>Mine{mine ? <span className="num"> {mine.length}</span> : null}</button>
+        <button role="tab" aria-selected={tab === 'catalogue'} onClick={() => setTab('catalogue')}>Catalogue</button>
+      </div>
+
+      {tab === 'catalogue' && <Catalogue onConnect={setConnecting} onAdded={() => done('Added. New items appear within the hour.')} />}
+
+      {tab === 'mine' && mine && (mine.length === 0 ? (
+        <div className="panel empty">
+          <Newspaper aria-hidden />
+          <h2>No sources yet</h2>
+          <button className="btn btn-primary" onClick={() => setTab('catalogue')}><Search aria-hidden />Browse catalogue</button>
+        </div>
+      ) : (
+        <ul className="list panel">
+          {mine.map((s) => (
+            <li key={s.id} className="list-row">
+              <div className="list-main">
+                <div className="list-title">{s.label}</div>
+                <div className="list-sub">
+                  <Health s={s} />
+                  <span>{s.include.length ? s.include.join(', ') : 'All items'}</span>
+                  {!s.enabled && <span className="chip">Paused</span>}
+                </div>
+              </div>
+              <button className="btn btn-ghost btn-icon" onClick={() => refresh(s)} disabled={refreshing === s.id} aria-label={`Check ${s.label} now`}>
+                <RotateCw aria-hidden className={refreshing === s.id ? 'spin' : undefined} />
+              </button>
+              <button className="btn btn-ghost btn-icon" onClick={() => setEditing(s)} aria-label={`Edit ${s.label}`}><Pencil aria-hidden /></button>
+              <button className="btn btn-ghost btn-icon" onClick={() => setDeleting(s)} aria-label={`Remove ${s.label}`}><Trash2 aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      ))}
+
+      <Sheet open={adding} onClose={() => setAdding(false)} title="Add a URL">
+        <AddUrl onDone={() => done('Source added.')} />
+      </Sheet>
+      <Sheet open={!!connecting} onClose={() => setConnecting(null)} title={connecting?.name ?? 'Connect'}>
+        {connecting && <Connect src={connecting} onDone={() => done('Source connected.')} />}
+      </Sheet>
+      <Sheet open={!!editing} onClose={() => setEditing(null)} title="Edit source">
+        {editing && <Edit s={editing} onDone={() => done('Saved.')} />}
+      </Sheet>
+      <Sheet open={!!deleting} onClose={() => setDeleting(null)} title="Remove source?">
+        {deleting && (
+          <div className="stack">
+            <p><strong>{deleting.label}</strong> stops sending items. Saved items stay.</p>
+            <div className="row">
+              <button className="btn btn-quiet" onClick={() => setDeleting(null)}>Cancel</button>
+              <span className="spacer" />
+              <button className="btn btn-danger" onClick={() => remove(deleting)}>Remove</button>
+            </div>
+          </div>
+        )}
+      </Sheet>
+    </>
+  );
+}
+
+function Catalogue({ onConnect, onAdded }: { onConnect: (s: CatalogSource) => void; onAdded: () => void }) {
+  const toast = useToast();
+  const [q, setQ] = useState('');
+  const [topic, setTopic] = useState('');
+  const [data, setData] = useState<{ topics: string[]; sources: CatalogSource[] } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [shown, setShown] = useState(40);
+
+  useEffect(() => {
+    setShown(40);
+    const t = setTimeout(() => {
+      const qs = new URLSearchParams({ q, ...(topic ? { topic } : {}) });
+      api<{ topics: string[]; sources: CatalogSource[] }>(`/api/catalog?${qs}`).then(setData).catch(() => setData({ topics: [], sources: [] }));
+    }, 200);
+    return () => clearTimeout(t);
+  }, [q, topic]);
+
+  // Searches and templates first, then the rest alphabetically.
+  const list = useMemo(() => [...(data?.sources ?? [])].sort((a, b) => Number(!!b.params) - Number(!!a.params) || a.name.localeCompare(b.name)), [data]);
+
+  async function quickAdd(s: CatalogSource) {
+    setBusy(s.id);
+    try {
+      await api('/api/sources/connect', { method: 'POST', json: { catalogId: s.id } });
+      onAdded();
+      setData((d) => d && { ...d, sources: d.sources.map((x) => (x.id === s.id ? { ...x, connected: true } : x)) });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not add.', true);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <div className="search">
+        <Search aria-hidden />
+        <input className="input" type="search" placeholder="Search sources or topics" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search catalogue" />
+      </div>
+      {data && data.topics.length > 0 && (
+        <div className="chips-scroll" role="group" aria-label="Topics">
+          <button className="chip-btn" aria-pressed={!topic} onClick={() => setTopic('')}>All</button>
+          {data.topics.map((t) => <button key={t} className="chip-btn" aria-pressed={topic === t} onClick={() => setTopic(t === topic ? '' : t)}>{t}</button>)}
+        </div>
+      )}
+      {data === null ? (
+        <div className="panel empty muted" aria-busy="true">Loading…</div>
+      ) : list.length === 0 ? (
+        <div className="panel empty"><p className="muted">No match. Try Add URL.</p></div>
+      ) : (
+        <ul className="list panel">
+          {list.slice(0, shown).map((s) => (
+            <li key={s.id} className="list-row">
+              <div className="list-main">
+                <div className="list-title">{s.name}</div>
+                <div className="list-sub">
+                  <span>{s.topics.filter((t) => t !== 'any').slice(0, 2).join(', ')}</span>
+                  {s.region && <span>{s.region}</span>}
+                  {s.lang !== 'en' && s.lang !== 'any' && <span>{s.lang.toUpperCase()}</span>}
+                  {s.cost !== 'free' && <CostChip cost={s.cost} />}
+                </div>
+              </div>
+              {s.connected ? (
+                <span className="added"><Check aria-hidden />Added</span>
+              ) : s.params?.length || s.cost !== 'free' ? (
+                <button className="btn btn-quiet" onClick={() => onConnect(s)}>Set up</button>
+              ) : (
+                <button className="btn btn-quiet" onClick={() => quickAdd(s)} disabled={busy === s.id} aria-label={`Add ${s.name}`}>{busy === s.id ? 'Adding…' : 'Add'}</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.length > shown && <button className="btn btn-quiet btn-block" onClick={() => setShown((n) => n + 60)}>Show more <span className="muted num">{list.length - shown}</span></button>}
+    </div>
+  );
+}
+
+function KeywordFields({ include = [], exclude = [] }: { include?: string[]; exclude?: string[] }) {
+  return (
+    <>
+      <Field label="Keywords" help={KEYWORD_HELP} hint="Comma separated. Optional.">
+        <input className="input" name="include" defaultValue={include.join(', ')} autoCapitalize="off" />
+      </Field>
+      <Field label="Hide words" help={EXCLUDE_HELP} hint="Comma separated. Optional.">
+        <input className="input" name="exclude" defaultValue={exclude.join(', ')} autoCapitalize="off" />
+      </Field>
+    </>
+  );
+}
+
+function useSubmit(fn: (f: Record<string, string>) => Promise<void>) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await fn(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { error, busy, onSubmit };
+}
+
+function Connect({ src, onDone }: { src: CatalogSource; onDone: () => void }) {
+  const { error, busy, onSubmit } = useSubmit(async (f) => {
+    const params = Object.fromEntries((src.params ?? []).map((p) => [p.name, f[`p_${p.name}`] ?? '']));
+    await api('/api/sources/connect', { method: 'POST', json: { catalogId: src.id, params, apiKey: f.apiKey, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') } });
+    onDone();
+  });
+  return (
+    <form className="stack" onSubmit={onSubmit}>
+      <div className="row">
+        <CostChip cost={src.cost} />
+        {src.note && <HelpTip label="Terms">{src.note}</HelpTip>}
+      </div>
+      {src.params?.map((p) => (
+        <Field key={p.name} label={p.label}>
+          <input className="input" name={`p_${p.name}`} required={!p.default} defaultValue={p.default} placeholder={p.placeholder} autoCapitalize="off" spellCheck={false} />
+        </Field>
+      ))}
+      {src.cost !== 'free' && (
+        <Field label="API key" help={src.keyUrl && <>Get one at <a href={src.keyUrl} target="_blank" rel="noopener noreferrer">{new URL(src.keyUrl).hostname}</a>. It is encrypted and never shown again.</>}>
+          <input className="input" name="apiKey" type="password" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
+        </Field>
+      )}
+      <KeywordFields />
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button>
+    </form>
+  );
+}
+
+function AddUrl({ onDone }: { onDone: () => void }) {
+  const [url, setUrl] = useState('');
+  const [found, setFound] = useState<Discovered | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState('');
+
+  async function check(e: FormEvent) {
+    e.preventDefault();
+    setChecking(true);
+    setCheckError('');
+    setFound(null);
+    try {
+      setFound(await api<Discovered>('/api/sources/discover', { method: 'POST', json: { url } }));
+    } catch (err) {
+      setCheckError(err instanceof Error ? err.message : 'Could not read this address.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  const { error, busy, onSubmit } = useSubmit(async (f) => {
+    await api('/api/sources/custom', { method: 'POST', json: { url: found!.url, kind: found!.kind, label: f.label, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') } });
+    onDone();
+  });
+
+  return (
+    <div className="stack">
+      <form className="stack" onSubmit={check}>
+        <Field label="Website or feed address" help="Paste a site, blog or feed link. We look for its feed, then its sitemap.">
+          <input className="input" type="url" inputMode="url" required placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} autoCapitalize="off" spellCheck={false} />
+        </Field>
+        {checkError && <p className="field-error" role="alert">{checkError}</p>}
+        {!found && <button className="btn btn-primary btn-block" disabled={checking}>{checking ? 'Checking…' : 'Check'}</button>}
+      </form>
+      {found && (
+        <form className="stack" onSubmit={onSubmit}>
+          <div className="found">
+            <div className="row"><Globe aria-hidden /><strong>{found.title || new URL(found.url).hostname}</strong><span className="chip chip-free">{found.kind === 'rss' ? 'Feed' : 'Sitemap'}</span></div>
+            <ul className="found-items">{found.items.map((i) => <li key={i.url}>{i.title}</li>)}</ul>
+          </div>
+          <Field label="Name">
+            <input className="input" name="label" defaultValue={found.title} maxLength={80} required />
+          </Field>
+          <KeywordFields />
+          {error && <p className="field-error" role="alert">{error}</p>}
+          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Saving…' : 'Add source'}</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Edit({ s, onDone }: { s: MySource; onDone: () => void }) {
+  const [enabled, setEnabled] = useState(s.enabled);
+  const { error, busy, onSubmit } = useSubmit(async (f) => {
+    await api(`/api/sources/${s.id}`, { method: 'PATCH', json: { label: f.label, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), enabled, ...(f.apiKey ? { apiKey: f.apiKey } : {}) } });
+    onDone();
+  });
+  return (
+    <form className="stack" onSubmit={onSubmit}>
+      <Field label="Name"><input className="input" name="label" defaultValue={s.label} maxLength={80} required /></Field>
+      <KeywordFields include={s.include} exclude={s.exclude} />
+      {s.masked && (
+        <Field label="Replace API key" hint="Optional.">
+          <input className="input" name="apiKey" type="password" placeholder={s.masked} autoComplete="off" spellCheck={false} />
+        </Field>
+      )}
+      <label className="toggle">
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <span>Send items to Inbox</span>
+      </label>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <button className="btn btn-primary btn-block" disabled={busy}>Save</button>
+    </form>
+  );
+}

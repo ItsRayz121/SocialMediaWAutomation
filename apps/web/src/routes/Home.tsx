@@ -7,10 +7,14 @@ import { api, type AiKey } from '../lib/api';
 
 export function Home() {
   const [keys, setKeys] = useState<AiKey[] | null>(null);
-  useEffect(() => { api<{ keys: AiKey[] }>('/api/keys').then((r) => setKeys(r.keys)).catch(() => setKeys([])); }, []);
+  const [sources, setSources] = useState<number>(0);
+  useEffect(() => {
+    api<{ keys: AiKey[] }>('/api/keys').then((r) => setKeys(r.keys)).catch(() => setKeys([]));
+    api<{ sources: unknown[] }>('/api/sources').then((r) => setSources(r.sources.length)).catch(() => setSources(0));
+  }, []);
   const steps = [
+    { label: 'Connect a source', to: '/sources', done: sources > 0 },
     { label: 'Add an AI key', to: '/keys', done: (keys?.length ?? 0) > 0 },
-    { label: 'Connect a source', soon: true },
     { label: 'Connect a channel', soon: true },
     { label: 'Publish your first post', soon: true },
   ];

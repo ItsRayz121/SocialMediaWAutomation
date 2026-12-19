@@ -7,6 +7,8 @@ import { ToastProvider } from './components/Toast';
 import { SessionProvider, useSession } from './lib/session';
 import { Auth } from './routes/Auth';
 import { Home } from './routes/Home';
+import { Inbox } from './routes/Inbox';
+import { Sources } from './routes/Sources';
 import { Keys } from './routes/Keys';
 import { Models } from './routes/Models';
 import { Soon } from './routes/Soon';
@@ -29,8 +31,10 @@ const router = createBrowserRouter([
       { path: '/', element: <Home /> },
       { path: '/keys', element: <Keys /> },
       { path: '/models', element: <Models /> },
-      soon('/inbox', 'Inbox'), soon('/studio', 'Studio'), soon('/queue', 'Queue'),
-      soon('/sources', 'Sources'), soon('/channels', 'Channels'), soon('/prompts', 'Prompts'), soon('/settings', 'Settings'),
+      { path: '/inbox', element: <Inbox /> },
+      { path: '/sources', element: <Sources /> },
+      soon('/studio', 'Studio'), soon('/queue', 'Queue'),
+      soon('/channels', 'Channels'), soon('/prompts', 'Prompts'), soon('/settings', 'Settings'),
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

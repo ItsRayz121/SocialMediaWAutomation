@@ -1,7 +1,7 @@
 # Browser smoke test at 375/768/1440. Run: build web, `npx wrangler dev` in apps/api, then `python apps/web/e2e/smoke.py <screenshot-dir>`.
 import sys, time, json
 from playwright.sync_api import sync_playwright, expect
-import os
+import os, hmac, hashlib, re
 BASE = os.environ.get('BASE', 'http://localhost:8787')
 OUT = sys.argv[1]
 FAKE = 'gsk_' + 'FAKEFAKE' + '1234567890abcd'
@@ -55,17 +55,76 @@ with sync_playwright() as p:
     page.locator('dialog[open]').wait_for(); shot(page, 'm-more')
     page.locator('dialog[open]').get_by_role('link', name='Models').click()
     page.get_by_role('heading', name='Write').wait_for()
+    expect(page.get_by_role('button', name='Add model').first).to_be_enabled()
     page.get_by_role('button', name='Add model').first.click()
     page.get_by_placeholder('Model').first.fill('llama-3.3-70b-versatile')
     page.get_by_role('button', name='Save').click()
     page.get_by_text('Try it').first.wait_for()
     no_hscroll(page, 'models'); shot(page, 'm-models')
+    # ---- Sources ----
+    page.goto(BASE + '/sources'); page.wait_for_load_state('networkidle')
+    page.get_by_role('tab', name='Catalogue').wait_for()
+    page.get_by_label('Search catalogue').fill('verge')
+    expect(page.locator('.list-row', has_text='The Verge (AI)')).to_have_count(1)
+    page.get_by_role('button', name='Add The Verge', exact=True).click()
+    page.locator('.added').first.wait_for()
+    page.get_by_label('Search catalogue').fill('')
+    page.wait_for_timeout(400); no_hscroll(page, 'catalogue'); shot(page, 'm-catalogue')
+    page.get_by_label('Search catalogue').fill('subreddit')
+    expect(page.locator('.list-row')).to_have_count(1)
+    page.get_by_role('button', name='Set up').click()
+    sub = f'e2e{int(time.time()) % 10**8}'
+    page.get_by_role('textbox', name='Subreddit name').fill(sub)
+    page.get_by_role('textbox', name='Keywords').fill('ai, phone')
+    shot(page, 'm-connect')
+    page.get_by_role('button', name='Connect', exact=True).click()
+    page.wait_for_selector('dialog[open]', state='detached')
+    page.get_by_role('tab', name='Mine').click()
+    expect(page.locator('.list-row')).to_have_count(2)
+    no_hscroll(page, 'mine'); shot(page, 'm-sources-mine')
+    # Add URL: private address refused
+    page.get_by_role('button', name='Add URL').click()
+    page.get_by_role('textbox', name='Website or feed address').fill('http://10.0.0.1/feed')
+    page.locator('dialog[open]').get_by_role('button', name='Check', exact=True).click()
+    page.locator('dialog[open] .field-error').wait_for()
+    assert 'rivate' in page.locator('dialog[open] .field-error').inner_text()
+    shot(page, 'm-addurl-blocked'); page.keyboard.press('Escape')
+    # Seed the inbox through the signed ingest endpoint, like the Actions fetcher does.
+    secret = re.search(r'^INGEST_SECRET=(.+)$', open(os.path.join(os.path.dirname(__file__), '..', '..', 'api', '.dev.vars')).read(), re.M).group(1).strip()
+    def signed(method, path, body=''):
+        ts = str(int(time.time() * 1000))
+        sig = hmac.new(secret.encode(), f'{ts}.{method}.{path}.{body}'.encode(), hashlib.sha256).hexdigest()
+        return {'x-ingest-timestamp': ts, 'x-ingest-signature': sig, 'content-type': 'application/json'}
+    due = page.request.get(BASE + '/api/ingest/due', headers=signed('GET', '/api/ingest/due')).json()
+    target = next(s for s in due['sources'] if f'/r/{sub}/' in s['url'])
+    items = [
+        {'guid': f'g{i}', 'title': t, 'url': f'https://www.theverge.com/e2e/{i}', 'summary': sm, 'publishedAt': int(time.time() * 1000) - i * 3600_000}
+        for i, (t, sm) in enumerate([
+            ('A phone with a week of battery is finally here', '<script>alert(1)</script>Reviewers ran it for nine days on one charge.'),
+            ('<b>Bold</b> claims about chips', '<script>alert(1)</script>Arm and RISC-V compared, again.'),
+            ('Why every app now has an AI button, and who asked for it', 'A long look at the feature nobody can turn off. ' * 4),
+        ])]
+    body = json.dumps({'results': [{'sourceId': target['id'], 'ok': True, 'items': items}]})
+    r = page.request.post(BASE + '/api/ingest', data=body, headers=signed('POST', '/api/ingest', body))
+    assert r.status == 200 and r.json()['added'] == 3, r.text()
+    page.locator('.tabbar').get_by_role('link', name='Inbox').click()
+    page.locator('.feed-item:not(.skeleton)').first.wait_for()
+    mine = page.locator('.feed-item', has_text=f'Subreddit: {sub}')
+    expect(mine).to_have_count(2)  # keywords 'ai, phone' hide the chips story
+    assert '<script>' not in page.locator('.feed').inner_html() and 'alert(1)' not in page.locator('.feed').inner_text()
+    no_hscroll(page, 'inbox'); shot(page, 'm-inbox')
+    mine.nth(1).get_by_role('button', name='Save').click()
+    mine.first.get_by_role('button', name='Dismiss').click()
+    expect(mine).to_have_count(1)
+    page.get_by_role('tab', name='Saved').click()
+    expect(page.locator('.feed-item')).to_have_count(1)
+    shot(page, 'm-inbox-saved')
     cookies = ctx.cookies()
     # Tablet + desktop
     for w, h, tag in [(768, 1024, 't'), (1440, 900, 'd')]:
         c2 = b.new_context(viewport={'width': w, 'height': h}); c2.add_cookies(cookies)
         pg = c2.new_page(); pg.on('pageerror', lambda e: errors.append(str(e)))
-        for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models')]:
+        for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox')]:
             pg.goto(BASE + path); pg.wait_for_load_state('networkidle'); pg.wait_for_timeout(300)
             no_hscroll(pg, f'{tag}{path}'); shot(pg, f'{tag}-{name}')
         side = pg.locator('.sidebar').is_visible(); tab = pg.locator('.tabbar').is_visible()

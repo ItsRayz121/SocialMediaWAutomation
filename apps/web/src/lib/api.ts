@@ -23,3 +23,20 @@ export type Cost = 'free' | 'free_key' | 'paid';
 export interface Provider { id: string; name: string; kind: string; cost: Cost; freeNote?: string; keyUrl?: string; needsAccountId?: boolean; needsBaseUrl?: boolean }
 export interface AiKey { id: string; provider: string; label: string; masked: string; baseUrl: string | null; accountId: string | null; createdAt: number; lastTestedAt: number | null; lastTestOk: boolean | null }
 export interface ChainLink { keyId: string; model: string }
+
+export interface CatalogParam { name: string; label: string; pattern: string; placeholder?: string; default?: string }
+export interface CatalogSource {
+  id: string; name: string; url: string; kind: 'rss' | 'api'; topics: string[]; lang: string; region?: string; cost: Cost;
+  params?: CatalogParam[]; keyUrl?: string; note?: string; connected: boolean;
+}
+export interface MySource {
+  id: string; label: string; title: string; url?: string; kind: 'rss' | 'sitemap' | 'api'; catalogId: string | null;
+  include: string[]; exclude: string[]; enabled: boolean; masked?: string;
+  health: { lastFetchedAt: number | null; ok: boolean | null; error: string | null };
+}
+export interface PreviewItem { title: string; url: string; summary: string; publishedAt?: number }
+export interface Discovered { kind: 'rss' | 'sitemap'; url: string; title: string; items: PreviewItem[] }
+export interface InboxItem {
+  id: string; title: string; url: string; summary: string; imageUrl: string | null; author: string | null;
+  publishedAt: number | null; sortAt: number; source: { id: string; label: string }; state: 'saved' | 'dismissed' | 'drafted' | null;
+}

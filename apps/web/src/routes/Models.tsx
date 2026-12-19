@@ -41,8 +41,10 @@ function StepCard({ step, keys }: { step: (typeof STEPS)[number]; keys: AiKey[] 
   const [prompt, setPrompt] = useState('');
   const [out, setOut] = useState<{ text: string; used: string } | null>(null);
   const [running, setRunning] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => { api<{ chain: ChainLink[] }>(`/api/model-settings/${step.id}`).then((r) => setChain(r.chain)); }, [step.id]);
+  // Edits stay locked until the saved chain arrives, so a late response can't overwrite them.
+  useEffect(() => { api<{ chain: ChainLink[] }>(`/api/model-settings/${step.id}`).then((r) => { setChain(r.chain); setLoaded(true); }); }, [step.id]);
   useEffect(() => {
     for (const l of chain) {
       if (l.keyId && !models[l.keyId]) {
@@ -113,7 +115,7 @@ function StepCard({ step, keys }: { step: (typeof STEPS)[number]; keys: AiKey[] 
         </div>
       ))}
       <div className="row row-wrap">
-        {chain.length < 4 && <button className="btn btn-quiet" onClick={add}><Plus aria-hidden />{chain.length ? 'Add backup' : 'Add model'}</button>}
+        {chain.length < 4 && <button className="btn btn-quiet" onClick={add} disabled={!loaded || keys.length === 0}><Plus aria-hidden />{chain.length ? 'Add backup' : 'Add model'}</button>}
         <span className="spacer" />
         {dirty && <button className="btn btn-primary" onClick={save}>Save</button>}
       </div>
