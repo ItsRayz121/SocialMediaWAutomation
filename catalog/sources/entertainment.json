@@ -1,0 +1,11 @@
+[
+  {"id": "variety", "name": "Variety", "url": "https://variety.com/feed/", "kind": "rss", "topics": ["entertainment", "film"], "lang": "en", "cost": "free"},
+  {"id": "thr", "name": "The Hollywood Reporter", "url": "https://www.hollywoodreporter.com/feed/", "kind": "rss", "topics": ["entertainment", "film"], "lang": "en", "cost": "free"},
+  {"id": "deadline", "name": "Deadline", "url": "https://deadline.com/feed/", "kind": "rss", "topics": ["entertainment", "film"], "lang": "en", "cost": "free"},
+  {"id": "rollingstone", "name": "Rolling Stone", "url": "https://www.rollingstone.com/feed/", "kind": "rss", "topics": ["entertainment", "music"], "lang": "en", "cost": "free"},
+  {"id": "pitchfork", "name": "Pitchfork (News)", "url": "https://pitchfork.com/feed/feed-news/rss", "kind": "rss", "topics": ["entertainment", "music"], "lang": "en", "cost": "free"},
+  {"id": "billboard", "name": "Billboard", "url": "https://www.billboard.com/feed/", "kind": "rss", "topics": ["entertainment", "music"], "lang": "en", "cost": "free"},
+  {"id": "bbc-ent", "name": "BBC News (Entertainment)", "url": "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml", "kind": "rss", "topics": ["entertainment", "culture"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "indiewire", "name": "IndieWire", "url": "https://www.indiewire.com/feed/", "kind": "rss", "topics": ["entertainment", "film"], "lang": "en", "cost": "free"},
+  {"id": "slashfilm", "name": "/Film", "url": "https://www.slashfilm.com/feed/", "kind": "rss", "topics": ["entertainment", "film"], "lang": "en", "cost": "free"}
+]

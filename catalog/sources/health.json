@@ -1,0 +1,9 @@
+[
+  {"id": "who-news", "name": "WHO (News)", "url": "https://www.who.int/rss-feeds/news-english.xml", "kind": "rss", "topics": ["health"], "lang": "en", "cost": "free"},
+  {"id": "nih-news", "name": "NIH (News releases)", "url": "https://www.nih.gov/news-releases/feed.xml", "kind": "rss", "topics": ["health", "science"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "stat", "name": "STAT", "url": "https://www.statnews.com/feed/", "kind": "rss", "topics": ["health"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "sciencedaily-health", "name": "ScienceDaily (Health)", "url": "https://www.sciencedaily.com/rss/health_medicine.xml", "kind": "rss", "topics": ["health", "science"], "lang": "en", "cost": "free"},
+  {"id": "bbc-health", "name": "BBC News (Health)", "url": "https://feeds.bbci.co.uk/news/health/rss.xml", "kind": "rss", "topics": ["health"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "nyt-health", "name": "New York Times (Health)", "url": "https://rss.nytimes.com/services/xml/rss/nyt/Health.xml", "kind": "rss", "topics": ["health"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "kff", "name": "KFF Health News", "url": "https://kffhealthnews.org/feed/", "kind": "rss", "topics": ["health"], "lang": "en", "cost": "free", "region": "US"}
+]

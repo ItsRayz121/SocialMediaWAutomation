@@ -1,0 +1,14 @@
+[
+  {"id": "github-blog", "name": "GitHub Blog", "url": "https://github.blog/feed/", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "devto", "name": "DEV Community", "url": "https://dev.to/feed", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "infoq", "name": "InfoQ", "url": "https://feed.infoq.com/", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "nodejs", "name": "Node.js Blog", "url": "https://nodejs.org/en/feed/blog.xml", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "react", "name": "React Blog", "url": "https://react.dev/rss.xml", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "cloudflare-blog", "name": "Cloudflare Blog", "url": "https://blog.cloudflare.com/rss/", "kind": "rss", "topics": ["dev", "tech"], "lang": "en", "cost": "free"},
+  {"id": "aws-news", "name": "AWS News Blog", "url": "https://aws.amazon.com/blogs/aws/feed/", "kind": "rss", "topics": ["dev", "tech"], "lang": "en", "cost": "free"},
+  {"id": "so-blog", "name": "Stack Overflow Blog", "url": "https://stackoverflow.blog/feed/", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "fowler", "name": "Martin Fowler", "url": "https://martinfowler.com/feed.atom", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "rust-blog", "name": "Rust Blog", "url": "https://blog.rust-lang.org/feed.xml", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "go-blog", "name": "The Go Blog", "url": "https://go.dev/blog/feed.atom", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"},
+  {"id": "mozilla-hacks", "name": "Mozilla Hacks", "url": "https://hacks.mozilla.org/feed/", "kind": "rss", "topics": ["dev"], "lang": "en", "cost": "free"}
+]

@@ -1,0 +1,17 @@
+[
+  {"id": "nasa", "name": "NASA (News releases)", "url": "https://www.nasa.gov/news-release/feed/", "kind": "rss", "topics": ["science", "space"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "sciencedaily", "name": "ScienceDaily (Top science)", "url": "https://www.sciencedaily.com/rss/top/science.xml", "kind": "rss", "topics": ["science"], "lang": "en", "cost": "free"},
+  {"id": "nature", "name": "Nature", "url": "https://www.nature.com/nature.rss", "kind": "rss", "topics": ["science"], "lang": "en", "cost": "free"},
+  {"id": "newscientist", "name": "New Scientist", "url": "https://www.newscientist.com/feed/home/", "kind": "rss", "topics": ["science"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "sciam", "name": "Scientific American", "url": "https://www.scientificamerican.com/platform/syndication/rss/", "kind": "rss", "topics": ["science"], "lang": "en", "cost": "free"},
+  {"id": "physorg", "name": "Phys.org", "url": "https://phys.org/rss-feed/", "kind": "rss", "topics": ["science"], "lang": "en", "cost": "free"},
+  {"id": "space", "name": "Space.com", "url": "https://www.space.com/feeds/all", "kind": "rss", "topics": ["science", "space"], "lang": "en", "cost": "free"},
+  {"id": "quanta", "name": "Quanta Magazine", "url": "https://www.quantamagazine.org/feed/", "kind": "rss", "topics": ["science"], "lang": "en", "cost": "free"},
+  {"id": "bbc-science", "name": "BBC News (Science)", "url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "kind": "rss", "topics": ["science", "climate"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "livescience", "name": "Live Science", "url": "https://www.livescience.com/feeds/all", "kind": "rss", "topics": ["science"], "lang": "en", "cost": "free"},
+  {"id": "smithsonian", "name": "Smithsonian Magazine", "url": "https://www.smithsonianmag.com/rss/latest_articles/", "kind": "rss", "topics": ["science", "culture"], "lang": "en", "cost": "free"},
+  {"id": "guardian-environment", "name": "The Guardian (Environment)", "url": "https://www.theguardian.com/environment/rss", "kind": "rss", "topics": ["climate"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "insideclimate", "name": "Inside Climate News", "url": "https://insideclimatenews.org/feed/", "kind": "rss", "topics": ["climate"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "carbonbrief", "name": "Carbon Brief", "url": "https://www.carbonbrief.org/feed/", "kind": "rss", "topics": ["climate"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "grist", "name": "Grist", "url": "https://grist.org/feed/", "kind": "rss", "topics": ["climate"], "lang": "en", "cost": "free", "region": "US"}
+]

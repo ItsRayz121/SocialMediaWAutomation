@@ -1,0 +1,14 @@
+[
+  {"id": "openai-news", "name": "OpenAI News", "url": "https://openai.com/news/rss.xml", "kind": "rss", "topics": ["ai"], "lang": "en", "cost": "free"},
+  {"id": "google-ai", "name": "Google (AI)", "url": "https://blog.google/technology/ai/rss/", "kind": "rss", "topics": ["ai"], "lang": "en", "cost": "free"},
+  {"id": "huggingface", "name": "Hugging Face Blog", "url": "https://huggingface.co/blog/feed.xml", "kind": "rss", "topics": ["ai", "dev"], "lang": "en", "cost": "free"},
+  {"id": "mit-news-ai", "name": "MIT News (AI)", "url": "https://news.mit.edu/rss/topic/artificial-intelligence2", "kind": "rss", "topics": ["ai", "science"], "lang": "en", "cost": "free"},
+  {"id": "verge-ai", "name": "The Verge (AI)", "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", "kind": "rss", "topics": ["ai", "tech"], "lang": "en", "cost": "free"},
+  {"id": "arxiv-cs-ai", "name": "arXiv (cs.AI)", "url": "https://rss.arxiv.org/rss/cs.AI", "kind": "rss", "topics": ["ai", "science"], "lang": "en", "cost": "free"},
+  {"id": "arxiv-cs-cl", "name": "arXiv (cs.CL (language))", "url": "https://rss.arxiv.org/rss/cs.CL", "kind": "rss", "topics": ["ai", "science"], "lang": "en", "cost": "free"},
+  {"id": "simonwillison", "name": "Simon Willison", "url": "https://simonwillison.net/atom/everything/", "kind": "rss", "topics": ["ai", "dev"], "lang": "en", "cost": "free"},
+  {"id": "deepmind", "name": "Google DeepMind", "url": "https://deepmind.google/blog/rss.xml", "kind": "rss", "topics": ["ai"], "lang": "en", "cost": "free"},
+  {"id": "importai", "name": "Import AI", "url": "https://importai.substack.com/feed", "kind": "rss", "topics": ["ai"], "lang": "en", "cost": "free"},
+  {"id": "ars-ai", "name": "Ars Technica (AI)", "url": "https://arstechnica.com/ai/feed/", "kind": "rss", "topics": ["ai", "tech"], "lang": "en", "cost": "free"},
+  {"id": "techcrunch-ai", "name": "TechCrunch (AI)", "url": "https://techcrunch.com/category/artificial-intelligence/feed/", "kind": "rss", "topics": ["ai", "startups"], "lang": "en", "cost": "free"}
+]

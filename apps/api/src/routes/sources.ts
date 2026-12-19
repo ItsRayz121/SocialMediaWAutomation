@@ -1,0 +1,273 @@
+import { Hono } from 'hono';
+import {
+  assertPublicUrl, discoverSource, fillTemplate, maskSecret, matchesKeywords, parseKeywords, searchCatalog,
+  UnsafeUrlError, type CatalogSource,
+} from '@autopilot/core';
+import type { AppEnv, Env } from '../env';
+import { CATALOG, CATALOG_BY_ID, TOPICS } from '../catalog';
+import { audit } from '../data/audit';
+import { FetchError, safeFetch } from '../data/fetch';
+import { allow } from '../data/rate-limit';
+import { fetchSource, recordResult, type SourceRow } from '../data/sources';
+import { seal } from '../data/vault';
+import { newId, now } from '../ids';
+
+export const sources = new Hono<AppEnv>();
+
+const MAX_SOURCES = 50;
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+interface WsSourceRow extends SourceRow {
+  ws_id: string;
+  label: string;
+  include_json: string;
+  exclude_json: string;
+  enabled: number;
+  created_at: number;
+}
+
+const SELECT_WS = `SELECT s.*, ws.id AS ws_id, ws.label, ws.include_json, ws.exclude_json, ws.enabled, ws.created_at
+  FROM workspace_source ws JOIN source s ON s.id = ws.source_id`;
+
+function toPublic(r: WsSourceRow) {
+  return {
+    id: r.ws_id,
+    label: r.label,
+    title: r.title,
+    url: r.kind === 'api' ? undefined : r.url,
+    kind: r.kind,
+    catalogId: r.catalog_id,
+    include: JSON.parse(r.include_json) as string[],
+    exclude: JSON.parse(r.exclude_json) as string[],
+    enabled: !!r.enabled,
+    masked: r.secret_masked ?? undefined,
+    health: { lastFetchedAt: r.last_fetched_at, ok: r.last_ok === null ? null : !!r.last_ok, error: r.last_error },
+  };
+}
+
+async function getWsSource(env: Env, workspaceId: string, id: string) {
+  return env.DB.prepare(`${SELECT_WS} WHERE ws.id = ? AND ws.workspace_id = ?`).bind(id, workspaceId).first<WsSourceRow>();
+}
+
+async function count(env: Env, workspaceId: string) {
+  const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM workspace_source WHERE workspace_id = ?').bind(workspaceId).first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
+/** Find or create the shared row for a public URL. */
+async function publicSourceId(env: Env, s: { url: string; kind: SourceRow['kind']; api?: string; catalogId?: string; title: string }) {
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO source (id, url, kind, api, catalog_id, title, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(newId('src'), s.url, s.kind, s.api ?? null, s.catalogId ?? null, s.title, now()).run();
+  const row = await env.DB.prepare('SELECT id FROM source WHERE url = ? AND owner_workspace_id IS NULL').bind(s.url).first<{ id: string }>();
+  return row!.id;
+}
+
+async function link(env: Env, workspaceId: string, sourceId: string, label: string, body: any) {
+  const id = newId('ws');
+  try {
+    await env.DB.prepare(
+      'INSERT INTO workspace_source (id, workspace_id, source_id, label, include_json, exclude_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).bind(id, workspaceId, sourceId, label, JSON.stringify(parseKeywords(body?.include)), JSON.stringify(parseKeywords(body?.exclude)), now()).run();
+  } catch (e) {
+    if (String(e).includes('UNIQUE')) return null;
+    throw e;
+  }
+  return id;
+}
+
+sources.get('/catalog', async (c) => {
+  const q = c.req.query('q') ?? '';
+  const topic = c.req.query('topic') || undefined;
+  const { results } = await c.env.DB.prepare(
+    'SELECT s.catalog_id FROM workspace_source ws JOIN source s ON s.id = ws.source_id WHERE ws.workspace_id = ? AND s.catalog_id IS NOT NULL',
+  ).bind(c.var.workspaceId).all<{ catalog_id: string }>();
+  const connected = new Set(results.map((r) => r.catalog_id));
+  const list = searchCatalog(CATALOG, q, topic).map((s) => ({
+    ...s,
+    // Templates can be connected many times with different values.
+    connected: !s.params?.length && connected.has(s.id),
+  }));
+  return c.json({ topics: TOPICS, sources: list });
+});
+
+sources.get('/sources', async (c) => {
+  const { results } = await c.env.DB.prepare(`${SELECT_WS} WHERE ws.workspace_id = ? ORDER BY ws.created_at DESC`).bind(c.var.workspaceId).all<WsSourceRow>();
+  return c.json({ sources: results.map(toPublic) });
+});
+
+sources.post('/sources/connect', async (c) => {
+  const body: any = await c.req.json().catch(() => null);
+  const cat: CatalogSource | undefined = CATALOG_BY_ID.get(str(body?.catalogId));
+  if (!cat) return c.json({ error: 'Unknown source.' }, 400);
+  if ((await count(c.env, c.var.workspaceId)) >= MAX_SOURCES) return c.json({ error: `Limit is ${MAX_SOURCES} sources.` }, 400);
+  let url: string;
+  try {
+    url = fillTemplate(cat, typeof body?.params === 'object' && body.params ? body.params : {});
+    assertPublicUrl(url);
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : 'Check the values.' }, 400);
+  }
+  const paramText = Object.values(body?.params ?? {}).filter((v) => typeof v === 'string').join(' ').slice(0, 40);
+  const label = (str(body?.label) || (cat.params?.length ? `${cat.name}: ${paramText}` : cat.name)).slice(0, 80);
+  const kind = cat.kind === 'api' ? 'api' : 'rss';
+  const keyed = cat.cost !== 'free';
+  let sourceId: string;
+  if (keyed) {
+    const apiKey = str(body?.apiKey);
+    if (!apiKey || apiKey.length > 256) return c.json({ error: 'API key is required.' }, 400);
+    sourceId = newId('src');
+    await c.env.DB.prepare(
+      `INSERT INTO source (id, url, kind, api, catalog_id, title, owner_workspace_id, secret_ciphertext, secret_masked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(sourceId, url, kind, cat.api ?? null, cat.id, cat.name, c.var.workspaceId, await seal(c.env, apiKey), maskSecret(apiKey), now()).run();
+  } else {
+    sourceId = await publicSourceId(c.env, { url, kind, api: cat.api, catalogId: cat.id, title: cat.name });
+  }
+  const id = await link(c.env, c.var.workspaceId, sourceId, label, body);
+  if (!id) return c.json({ error: 'Already connected.' }, 409);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'source.connect', cat.id).run();
+  return c.json(toPublic((await getWsSource(c.env, c.var.workspaceId, id))!), 201);
+});
+
+sources.post('/sources/custom', async (c) => {
+  const body: any = await c.req.json().catch(() => null);
+  const url = str(body?.url);
+  const kind = body?.kind === 'sitemap' ? 'sitemap' : 'rss';
+  try {
+    assertPublicUrl(url, { allowHttp: true });
+  } catch (e) {
+    return c.json({ error: e instanceof UnsafeUrlError ? e.message : 'Not a valid URL.' }, 400);
+  }
+  if (url.length > 2000) return c.json({ error: 'URL is too long.' }, 400);
+  if ((await count(c.env, c.var.workspaceId)) >= MAX_SOURCES) return c.json({ error: `Limit is ${MAX_SOURCES} sources.` }, 400);
+  const label = (str(body?.label) || new URL(url).hostname).slice(0, 80);
+  const sourceId = await publicSourceId(c.env, { url, kind, title: label });
+  const id = await link(c.env, c.var.workspaceId, sourceId, label, body);
+  if (!id) return c.json({ error: 'Already connected.' }, 409);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'source.custom').run();
+  return c.json(toPublic((await getWsSource(c.env, c.var.workspaceId, id))!), 201);
+});
+
+sources.post('/sources/discover', async (c) => {
+  if (!(await allow(c.env, `discover:${c.var.workspaceId}`, 10, 60_000))) return c.json({ error: 'Too many checks. Wait a minute.' }, 429);
+  const body: any = await c.req.json().catch(() => null);
+  let url = str(body?.url);
+  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
+  try {
+    assertPublicUrl(url, { allowHttp: true });
+    const d = await discoverSource(url, async (u) => {
+      const r = await safeFetch(u, { timeoutMs: 8000 });
+      return { url: r.url, body: r.body, contentType: r.contentType };
+    });
+    return c.json({ kind: d.kind, url: d.url, title: d.title, items: d.items.slice(0, 5) });
+  } catch (e) {
+    const msg = e instanceof UnsafeUrlError || e instanceof FetchError ? e.message : e instanceof Error && e.message.startsWith('No feed') ? e.message : 'Could not read this address.';
+    return c.json({ error: msg }, 400);
+  }
+});
+
+sources.patch('/sources/:id', async (c) => {
+  const row = await getWsSource(c.env, c.var.workspaceId, c.req.param('id'));
+  if (!row) return c.json({ error: 'Not found' }, 404);
+  const body: any = await c.req.json().catch(() => ({}));
+  const label = 'label' in body ? str(body.label).slice(0, 80) || row.label : row.label;
+  const include = 'include' in body ? JSON.stringify(parseKeywords(body.include)) : row.include_json;
+  const exclude = 'exclude' in body ? JSON.stringify(parseKeywords(body.exclude)) : row.exclude_json;
+  const enabled = 'enabled' in body ? (body.enabled ? 1 : 0) : row.enabled;
+  const stmts = [c.env.DB.prepare('UPDATE workspace_source SET label = ?, include_json = ?, exclude_json = ?, enabled = ? WHERE id = ?').bind(label, include, exclude, enabled, row.ws_id)];
+  const apiKey = str(body.apiKey);
+  if (apiKey && row.owner_workspace_id === c.var.workspaceId) {
+    if (apiKey.length > 256) return c.json({ error: 'API key is too long.' }, 400);
+    stmts.push(c.env.DB.prepare('UPDATE source SET secret_ciphertext = ?, secret_masked = ?, fail_count = 0 WHERE id = ?').bind(await seal(c.env, apiKey), maskSecret(apiKey), row.id));
+    stmts.push(audit(c.env, c.var.workspaceId, c.var.userId, 'source.rotate', row.ws_id));
+  }
+  await c.env.DB.batch(stmts);
+  return c.json(toPublic((await getWsSource(c.env, c.var.workspaceId, row.ws_id))!));
+});
+
+sources.delete('/sources/:id', async (c) => {
+  const row = await getWsSource(c.env, c.var.workspaceId, c.req.param('id'));
+  if (!row) return c.json({ error: 'Not found' }, 404);
+  const stmts = [
+    c.env.DB.prepare('DELETE FROM item_state WHERE workspace_id = ? AND item_id IN (SELECT id FROM item WHERE source_id = ?)').bind(c.var.workspaceId, row.id),
+    c.env.DB.prepare('DELETE FROM workspace_source WHERE id = ?').bind(row.ws_id),
+    audit(c.env, c.var.workspaceId, c.var.userId, 'source.delete', row.catalog_id ?? undefined),
+  ];
+  // A private source (and its sealed key) belongs to this workspace only: remove it fully.
+  if (row.owner_workspace_id === c.var.workspaceId) stmts.push(c.env.DB.prepare('DELETE FROM source WHERE id = ?').bind(row.id));
+  await c.env.DB.batch(stmts);
+  return c.body(null, 204);
+});
+
+sources.post('/sources/:id/refresh', async (c) => {
+  const row = await getWsSource(c.env, c.var.workspaceId, c.req.param('id'));
+  if (!row) return c.json({ error: 'Not found' }, 404);
+  if (!(await allow(c.env, `refresh:${c.var.workspaceId}`, 6, 10 * 60_000))) return c.json({ error: 'Too many refreshes. Try again in a few minutes.' }, 429);
+  const r = await fetchSource(c.env, row);
+  const added = await recordResult(c.env, row.id, r);
+  return c.json({ ok: r.ok, added, error: r.error });
+});
+
+// ---- Inbox ----
+
+interface InboxRow {
+  id: string; title: string; url: string; summary: string; image_url: string | null; author: string | null;
+  published_at: number | null; sort_at: number; ws_id: string; label: string; include_json: string; exclude_json: string; state: string | null;
+}
+
+sources.get('/inbox', async (c) => {
+  const view = c.req.query('view') === 'saved' ? 'saved' : 'all';
+  const q = (c.req.query('q') ?? '').trim().toLowerCase().slice(0, 100);
+  const before = Number(c.req.query('before')) || Number.MAX_SAFE_INTEGER;
+  const SCAN = 150;
+  const PAGE = 30;
+  const stateCond = view === 'saved' ? `st.state = 'saved'` : `(st.state IS NULL OR st.state != 'dismissed')`;
+  const { results } = await c.env.DB.prepare(
+    `SELECT i.id, i.title, i.url, i.summary, i.image_url, i.author, i.published_at, i.sort_at,
+            ws.id AS ws_id, ws.label, ws.include_json, ws.exclude_json, st.state
+     FROM workspace_source ws
+     JOIN item i ON i.source_id = ws.source_id
+     LEFT JOIN item_state st ON st.workspace_id = ws.workspace_id AND st.item_id = i.id
+     WHERE ws.workspace_id = ? AND ws.enabled = 1 AND i.sort_at < ? AND ${stateCond}
+     ORDER BY i.sort_at DESC LIMIT ${SCAN}`,
+  ).bind(c.var.workspaceId, before).all<InboxRow>();
+  const out: InboxRow[] = [];
+  let next: number | null = results.length === SCAN ? results[results.length - 1]!.sort_at : null;
+  for (const r of results) {
+    const keep = (view === 'saved' || matchesKeywords(r, { include: JSON.parse(r.include_json), exclude: JSON.parse(r.exclude_json) })) &&
+      (!q || r.title.toLowerCase().includes(q) || r.summary.toLowerCase().includes(q));
+    if (!keep) continue;
+    out.push(r);
+    if (out.length === PAGE) {
+      next = r.sort_at;
+      break;
+    }
+  }
+  return c.json({
+    items: out.map((r) => ({
+      id: r.id, title: r.title, url: r.url, summary: r.summary, imageUrl: r.image_url, author: r.author,
+      publishedAt: r.published_at, sortAt: r.sort_at, source: { id: r.ws_id, label: r.label }, state: r.state,
+    })),
+    next,
+  });
+});
+
+sources.put('/inbox/:itemId/state', async (c) => {
+  const body: any = await c.req.json().catch(() => null);
+  const state = body?.state;
+  if (!['saved', 'dismissed', 'drafted', 'none'].includes(state)) return c.json({ error: 'Unknown state.' }, 400);
+  const visible = await c.env.DB.prepare(
+    'SELECT 1 AS ok FROM item i JOIN workspace_source ws ON ws.source_id = i.source_id AND ws.workspace_id = ? WHERE i.id = ?',
+  ).bind(c.var.workspaceId, c.req.param('itemId')).first();
+  if (!visible) return c.json({ error: 'Not found' }, 404);
+  if (state === 'none') {
+    await c.env.DB.prepare('DELETE FROM item_state WHERE workspace_id = ? AND item_id = ?').bind(c.var.workspaceId, c.req.param('itemId')).run();
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO item_state (workspace_id, item_id, state, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(workspace_id, item_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
+    ).bind(c.var.workspaceId, c.req.param('itemId'), state, now()).run();
+  }
+  return c.json({ ok: true, state });
+});

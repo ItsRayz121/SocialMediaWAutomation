@@ -1,0 +1,12 @@
+[
+  {"id": "smashing", "name": "Smashing Magazine", "url": "https://www.smashingmagazine.com/feed/", "kind": "rss", "topics": ["design", "dev"], "lang": "en", "cost": "free"},
+  {"id": "alistapart", "name": "A List Apart", "url": "https://alistapart.com/main/feed/", "kind": "rss", "topics": ["design", "dev"], "lang": "en", "cost": "free"},
+  {"id": "dezeen", "name": "Dezeen", "url": "https://www.dezeen.com/feed/", "kind": "rss", "topics": ["design", "architecture"], "lang": "en", "cost": "free"},
+  {"id": "creativebloq", "name": "Creative Bloq", "url": "https://www.creativebloq.com/feeds/all", "kind": "rss", "topics": ["design"], "lang": "en", "cost": "free"},
+  {"id": "designboom", "name": "designboom", "url": "https://www.designboom.com/feed/", "kind": "rss", "topics": ["design", "architecture"], "lang": "en", "cost": "free"},
+  {"id": "colossal", "name": "Colossal", "url": "https://www.thisiscolossal.com/feed/", "kind": "rss", "topics": ["design", "art"], "lang": "en", "cost": "free"},
+  {"id": "uxcollective", "name": "UX Collective", "url": "https://uxdesign.cc/feed", "kind": "rss", "topics": ["design"], "lang": "en", "cost": "free"},
+  {"id": "nngroup", "name": "Nielsen Norman Group", "url": "https://www.nngroup.com/feed/rss/", "kind": "rss", "topics": ["design"], "lang": "en", "cost": "free"},
+  {"id": "codrops", "name": "Codrops", "url": "https://tympanus.net/codrops/feed/", "kind": "rss", "topics": ["design", "dev"], "lang": "en", "cost": "free"},
+  {"id": "css-tricks", "name": "CSS-Tricks", "url": "https://css-tricks.com/feed/", "kind": "rss", "topics": ["dev", "design"], "lang": "en", "cost": "free"}
+]

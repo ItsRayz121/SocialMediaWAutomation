@@ -1,0 +1,10 @@
+[
+  {"id": "cointelegraph", "name": "Cointelegraph", "url": "https://cointelegraph.com/rss", "kind": "rss", "topics": ["crypto"], "lang": "en", "cost": "free"},
+  {"id": "decrypt", "name": "Decrypt", "url": "https://decrypt.co/feed", "kind": "rss", "topics": ["crypto"], "lang": "en", "cost": "free"},
+  {"id": "theblock", "name": "The Block", "url": "https://www.theblock.co/rss.xml", "kind": "rss", "topics": ["crypto"], "lang": "en", "cost": "free"},
+  {"id": "bitcoinmagazine", "name": "Bitcoin Magazine", "url": "https://bitcoinmagazine.com/feed", "kind": "rss", "topics": ["crypto"], "lang": "en", "cost": "free"},
+  {"id": "cryptoslate", "name": "CryptoSlate", "url": "https://cryptoslate.com/feed/", "kind": "rss", "topics": ["crypto"], "lang": "en", "cost": "free"},
+  {"id": "blockworks", "name": "Blockworks", "url": "https://blockworks.co/feed", "kind": "rss", "topics": ["crypto", "finance"], "lang": "en", "cost": "free"},
+  {"id": "ethereum-blog", "name": "Ethereum Foundation Blog", "url": "https://blog.ethereum.org/feed.xml", "kind": "rss", "topics": ["crypto", "dev"], "lang": "en", "cost": "free"},
+  {"id": "cryptopotato", "name": "CryptoPotato", "url": "https://cryptopotato.com/feed/", "kind": "rss", "topics": ["crypto"], "lang": "en", "cost": "free"}
+]

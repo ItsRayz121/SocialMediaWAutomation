@@ -1,0 +1,10 @@
+[
+  {"id": "hubspot-marketing", "name": "HubSpot (Marketing)", "url": "https://blog.hubspot.com/marketing/rss.xml", "kind": "rss", "topics": ["marketing"], "lang": "en", "cost": "free"},
+  {"id": "sej", "name": "Search Engine Journal", "url": "https://www.searchenginejournal.com/feed/", "kind": "rss", "topics": ["marketing", "seo"], "lang": "en", "cost": "free"},
+  {"id": "moz", "name": "Moz Blog", "url": "https://moz.com/blog/feed", "kind": "rss", "topics": ["marketing", "seo"], "lang": "en", "cost": "free"},
+  {"id": "socialmediatoday", "name": "Social Media Today", "url": "https://www.socialmediatoday.com/feeds/news/", "kind": "rss", "topics": ["marketing", "social"], "lang": "en", "cost": "free"},
+  {"id": "marketingweek", "name": "Marketing Week", "url": "https://www.marketingweek.com/feed/", "kind": "rss", "topics": ["marketing"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "adweek", "name": "Adweek", "url": "https://www.adweek.com/feed/", "kind": "rss", "topics": ["marketing"], "lang": "en", "cost": "free"},
+  {"id": "sethgodin", "name": "Seth Godin", "url": "https://seths.blog/feed/", "kind": "rss", "topics": ["marketing", "business"], "lang": "en", "cost": "free"},
+  {"id": "neilpatel", "name": "Neil Patel", "url": "https://neilpatel.com/blog/feed/", "kind": "rss", "topics": ["marketing", "seo"], "lang": "en", "cost": "free"}
+]

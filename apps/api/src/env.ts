@@ -7,6 +7,7 @@ export interface Env {
   BETTER_AUTH_URL: string;
   TRUSTED_ORIGINS: string; // comma separated
   ENVIRONMENT: string;
+  INGEST_SECRET?: string; // HMAC secret shared with the GitHub Actions fetcher. Worker secret only.
 }
 
 export interface Vars {

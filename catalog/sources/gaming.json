@@ -1,0 +1,10 @@
+[
+  {"id": "ign", "name": "IGN", "url": "https://feeds.feedburner.com/ign/all", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"},
+  {"id": "polygon", "name": "Polygon", "url": "https://www.polygon.com/rss/index.xml", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"},
+  {"id": "pcgamer", "name": "PC Gamer", "url": "https://www.pcgamer.com/rss/", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"},
+  {"id": "eurogamer", "name": "Eurogamer", "url": "https://www.eurogamer.net/feed", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"},
+  {"id": "gamespot", "name": "GameSpot", "url": "https://www.gamespot.com/feeds/mashup/", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"},
+  {"id": "rps", "name": "Rock Paper Shotgun", "url": "https://www.rockpapershotgun.com/feed", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"},
+  {"id": "verge-games", "name": "The Verge (Games)", "url": "https://www.theverge.com/rss/games/index.xml", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"},
+  {"id": "vg247", "name": "VG247", "url": "https://www.vg247.com/feed", "kind": "rss", "topics": ["gaming"], "lang": "en", "cost": "free"}
+]

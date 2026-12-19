@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createAuth } from './auth';
 import type { AppEnv } from './env';
@@ -6,10 +6,21 @@ import { originCheck, securityHeaders } from './security';
 import { requireWorkspace } from './session';
 import { keys } from './routes/keys';
 import { models } from './routes/models';
+import { sources } from './routes/sources';
+import { ingest } from './routes/ingest';
 
 const app = new Hono<AppEnv>();
 
-app.use('/api/*', securityHeaders, originCheck, bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'Request too large' }, 413) }));
+const tooLarge = (c: Context) => c.json({ error: 'Request too large' }, 413);
+const browserLimit = bodyLimit({ maxSize: 64 * 1024, onError: tooLarge });
+const ingestLimit = bodyLimit({ maxSize: 512 * 1024, onError: tooLarge });
+
+app.use('/api/*', securityHeaders);
+// The fetcher is not a browser: it is authenticated by HMAC, so it skips the origin check.
+app.use('/api/*', (c, next) =>
+  c.req.path.startsWith('/api/ingest') ? ingestLimit(c, next) : originCheck(c, async () => { await browserLimit(c, next); }));
+
+app.route('/api/ingest', ingest);
 
 app.on(['GET', 'POST'], '/api/auth/*', (c) => createAuth(c.env).handler(c.req.raw));
 
@@ -24,6 +35,7 @@ api.get('/me', async (c) => {
 
 api.route('/', keys);
 api.route('/', models);
+api.route('/', sources);
 
 app.route('/api', api);
 

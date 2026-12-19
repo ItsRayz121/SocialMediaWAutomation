@@ -1,0 +1,23 @@
+[
+  {"id": "bbc-world", "name": "BBC News (World)", "url": "https://feeds.bbci.co.uk/news/world/rss.xml", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "bbc-top", "name": "BBC News (Top stories)", "url": "https://feeds.bbci.co.uk/news/rss.xml", "kind": "rss", "topics": ["news"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "aljazeera", "name": "Al Jazeera English", "url": "https://www.aljazeera.com/xml/rss/all.xml", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free"},
+  {"id": "guardian-world", "name": "The Guardian (World)", "url": "https://www.theguardian.com/world/rss", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "npr-news", "name": "NPR News", "url": "https://feeds.npr.org/1001/rss.xml", "kind": "rss", "topics": ["news"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "nyt-world", "name": "New York Times (World)", "url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "nyt-home", "name": "New York Times (Home)", "url": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml", "kind": "rss", "topics": ["news"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "dw-en", "name": "DW (All)", "url": "https://rss.dw.com/rdf/rss-en-all", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "DE"},
+  {"id": "france24-en", "name": "France 24", "url": "https://www.france24.com/en/rss", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "FR"},
+  {"id": "cbs-news", "name": "CBS News", "url": "https://www.cbsnews.com/latest/rss/main", "kind": "rss", "topics": ["news"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "sky-world", "name": "Sky News (World)", "url": "https://feeds.skynews.com/feeds/rss/world.xml", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "independent-world", "name": "The Independent (World)", "url": "https://www.independent.co.uk/news/world/rss", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "un-news", "name": "UN News", "url": "https://news.un.org/feed/subscribe/en/news/all/rss.xml", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free"},
+  {"id": "conversation", "name": "The Conversation", "url": "https://theconversation.com/global/articles.atom", "kind": "rss", "topics": ["news", "science"], "lang": "en", "cost": "free"},
+  {"id": "euronews", "name": "Euronews", "url": "https://www.euronews.com/rss", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free"},
+  {"id": "wapo-world", "name": "Washington Post (World)", "url": "https://feeds.washingtonpost.com/rss/world", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "pbs-newshour", "name": "PBS NewsHour", "url": "https://www.pbs.org/newshour/feeds/rss/headlines", "kind": "rss", "topics": ["news"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "cbc-world", "name": "CBC (World)", "url": "https://www.cbc.ca/webfeed/rss/rss-world", "kind": "rss", "topics": ["news", "world"], "lang": "en", "cost": "free", "region": "CA"},
+  {"id": "time", "name": "TIME", "url": "https://time.com/feed/", "kind": "rss", "topics": ["news"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "politico", "name": "Politico (Politics)", "url": "https://rss.politico.com/politics-news.xml", "kind": "rss", "topics": ["news", "politics"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "the-hill", "name": "The Hill", "url": "https://thehill.com/feed/", "kind": "rss", "topics": ["news", "politics"], "lang": "en", "cost": "free", "region": "US"}
+]

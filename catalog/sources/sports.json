@@ -1,0 +1,13 @@
+[
+  {"id": "espn", "name": "ESPN (Top)", "url": "https://www.espn.com/espn/rss/news", "kind": "rss", "topics": ["sports"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "bbc-sport", "name": "BBC Sport", "url": "https://feeds.bbci.co.uk/sport/rss.xml", "kind": "rss", "topics": ["sports"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "skysports", "name": "Sky Sports", "url": "https://www.skysports.com/rss/12040", "kind": "rss", "topics": ["sports"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "cricinfo", "name": "ESPNcricinfo", "url": "https://www.espncricinfo.com/rss/content/story/feeds/0.xml", "kind": "rss", "topics": ["sports", "cricket"], "lang": "en", "cost": "free"},
+  {"id": "guardian-football", "name": "The Guardian (Football)", "url": "https://www.theguardian.com/football/rss", "kind": "rss", "topics": ["sports", "football"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "yahoo-sports", "name": "Yahoo Sports", "url": "https://sports.yahoo.com/rss/", "kind": "rss", "topics": ["sports"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "cbs-sports", "name": "CBS Sports", "url": "https://www.cbssports.com/rss/headlines/", "kind": "rss", "topics": ["sports"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "espn-nba", "name": "ESPN (NBA)", "url": "https://www.espn.com/espn/rss/nba/news", "kind": "rss", "topics": ["sports", "basketball"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "espn-nfl", "name": "ESPN (NFL)", "url": "https://www.espn.com/espn/rss/nfl/news", "kind": "rss", "topics": ["sports"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "f1", "name": "Formula 1", "url": "https://www.formula1.com/en/latest/all.xml", "kind": "rss", "topics": ["sports", "motorsport"], "lang": "en", "cost": "free"},
+  {"id": "autosport-f1", "name": "Autosport (F1)", "url": "https://www.autosport.com/rss/feed/f1", "kind": "rss", "topics": ["sports", "motorsport"], "lang": "en", "cost": "free"}
+]

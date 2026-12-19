@@ -12,6 +12,7 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             // Test-only throwaway values, generated per run.
             VAULT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+            INGEST_SECRET: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
             BETTER_AUTH_SECRET: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
           },
         },

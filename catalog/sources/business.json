@@ -1,0 +1,16 @@
+[
+  {"id": "cnbc-top", "name": "CNBC (Top news)", "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", "kind": "rss", "topics": ["business", "finance"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "marketwatch", "name": "MarketWatch (Top stories)", "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories", "kind": "rss", "topics": ["business", "finance"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "wsj-markets", "name": "WSJ (Markets)", "url": "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain", "kind": "rss", "topics": ["business", "finance"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "ft-home", "name": "Financial Times", "url": "https://www.ft.com/rss/home", "kind": "rss", "topics": ["business", "finance"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "business-insider", "name": "Business Insider", "url": "https://feeds.businessinsider.com/custom/all", "kind": "rss", "topics": ["business"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "economist-business", "name": "The Economist (Business)", "url": "https://www.economist.com/business/rss.xml", "kind": "rss", "topics": ["business"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "hbr", "name": "Harvard Business Review", "url": "https://feeds.hbr.org/harvardbusiness", "kind": "rss", "topics": ["business"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "fortune", "name": "Fortune", "url": "https://fortune.com/feed/", "kind": "rss", "topics": ["business"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "fastcompany", "name": "Fast Company", "url": "https://www.fastcompany.com/latest/rss", "kind": "rss", "topics": ["business", "design"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "entrepreneur", "name": "Entrepreneur", "url": "https://www.entrepreneur.com/latest.rss", "kind": "rss", "topics": ["business", "startups"], "lang": "en", "cost": "free", "region": "US"},
+  {"id": "investing-news", "name": "Investing.com (News)", "url": "https://www.investing.com/rss/news.rss", "kind": "rss", "topics": ["finance"], "lang": "en", "cost": "free"},
+  {"id": "guardian-business", "name": "The Guardian (Business)", "url": "https://www.theguardian.com/uk/business/rss", "kind": "rss", "topics": ["business"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "bbc-business", "name": "BBC News (Business)", "url": "https://feeds.bbci.co.uk/news/business/rss.xml", "kind": "rss", "topics": ["business"], "lang": "en", "cost": "free", "region": "GB"},
+  {"id": "nyt-business", "name": "New York Times (Business)", "url": "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml", "kind": "rss", "topics": ["business"], "lang": "en", "cost": "free", "region": "US"}
+]
