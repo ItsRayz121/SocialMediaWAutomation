@@ -1,0 +1,21 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "content-autopilot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "content-autopilot", "database_id": "local-dev-placeholder", "migrations_dir": "migrations" }
+  ],
+  "vars": {
+    "ENVIRONMENT": "development",
+    "BETTER_AUTH_URL": "http://localhost:8787",
+    "TRUSTED_ORIGINS": "http://localhost:8787,http://localhost:5173"
+  }
+  // Secrets (never here): VAULT_KEY, BETTER_AUTH_SECRET. Local: apps/api/.dev.vars. Prod: `wrangler secret put`.
+}
