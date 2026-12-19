@@ -1,0 +1,314 @@
+import { Check, Clock, Pencil, Plus, RefreshCw, Send, Workflow, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
+import { Field } from '../components/Field';
+import { HelpTip } from '../components/HelpTip';
+import { Sheet } from '../components/Sheet';
+import { SlopChip } from '../components/SlopMeter';
+import { useToast } from '../components/Toast';
+import { api, type AutomationRun, type Channel, type MySource, type Prompt, type Rule, type TelegramStatus } from '../lib/api';
+import { ago, keywords } from '../lib/time';
+
+const STATUS: Record<AutomationRun['status'], { label: string; tone: 'ok' | 'bad' | 'mid' }> = {
+  pending: { label: 'Waiting', tone: 'mid' },
+  drafting: { label: 'Writing', tone: 'mid' },
+  awaiting: { label: 'Needs you', tone: 'mid' },
+  queued: { label: 'Queued', tone: 'ok' },
+  skipped: { label: 'Skipped', tone: 'mid' },
+  capped: { label: 'Daily limit', tone: 'mid' },
+  failed: { label: 'Failed', tone: 'bad' },
+};
+
+export function Automations() {
+  const toast = useToast();
+  const [rules, setRules] = useState<Rule[] | null>(null);
+  const [runs, setRuns] = useState<AutomationRun[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [sources, setSources] = useState<MySource[]>([]);
+  const [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [tg, setTg] = useState<TelegramStatus | null>(null);
+  const [editing, setEditing] = useState<Rule | 'new' | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = () => api<{ rules: Rule[]; runs: AutomationRun[] }>('/api/automations').then((r) => { setRules(r.rules); setRuns(r.runs); });
+  useEffect(() => {
+    void load();
+    api<{ channels: Channel[] }>('/api/channels').then((r) => setChannels(r.channels)).catch(() => {});
+    api<{ sources: MySource[] }>('/api/sources').then((r) => setSources(r.sources)).catch(() => {});
+    api<{ library: Prompt[]; mine: Prompt[] }>('/api/prompts').then((r) => setPrompts([...r.mine, ...r.library])).catch(() => {});
+    api<TelegramStatus>('/api/telegram').then(setTg).catch(() => {});
+  }, []);
+
+  const waiting = runs.filter((r) => r.status === 'awaiting');
+  const recent = runs.filter((r) => r.status !== 'awaiting').slice(0, 20);
+
+  async function act(run: AutomationRun, action: 'approve' | 'later' | 'skip' | 'regenerate') {
+    setBusy(run.id);
+    try {
+      const r = await api<{ text: string }>(`/api/automations/runs/${run.id}/${action}`, { method: 'POST', json: {} });
+      toast(r.text);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    } finally {
+      setBusy(null);
+      void load();
+    }
+  }
+
+  async function toggle(rule: Rule) {
+    try {
+      await api(`/api/automations/${rule.id}/enabled`, { method: 'POST', json: { enabled: !rule.enabled } });
+      toast(rule.enabled ? 'Rule off.' : 'Rule on.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+    void load();
+  }
+
+  const ready = channels.length > 0;
+  return (
+    <>
+      <div className="page-head">
+        <h1>
+          Automations
+          <HelpTip label="About automations">
+            A rule watches your sources. When a new item matches, it writes a draft with your AI key, then asks you or posts on its own.
+          </HelpTip>
+        </h1>
+        {rules && rules.length > 0 && <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus aria-hidden />New rule</button>}
+      </div>
+
+      {tg && tg.ready && !tg.linked && rules && rules.length > 0 && (
+        <Link className="notice" to="/settings"><Send aria-hidden /><span>Get approvals on Telegram</span></Link>
+      )}
+
+      {waiting.length > 0 && (
+        <section aria-labelledby="needs-you" className="section-block">
+          <h2 id="needs-you" className="day-head">Needs you <span className="count-badge num">{waiting.length}</span></h2>
+          <ul className="list panel">
+            {waiting.map((r) => (
+              <li key={r.id} className="list-row run-row">
+                <div className="list-main">
+                  <div className="list-title">{r.itemTitle}</div>
+                  <div className="list-sub">
+                    <span>{r.ruleName}</span>
+                    {r.slop !== null && <SlopChip score={r.slop} />}
+                    <span>{ago(r.createdAt)}</span>
+                  </div>
+                  {r.reason && <p className="small muted">{r.reason}</p>}
+                  <div className="row row-wrap run-actions">
+                    <button className="btn btn-primary btn-sm" disabled={busy === r.id} onClick={() => act(r, 'approve')}><Check aria-hidden />Approve</button>
+                    <button className="btn btn-quiet btn-sm" disabled={busy === r.id} onClick={() => act(r, 'later')}><Clock aria-hidden />In 1 hour</button>
+                    {r.draftId && <Link className="btn btn-quiet btn-sm" to={`/studio/${r.draftId}`}><Pencil aria-hidden />Edit</Link>}
+                    <span className="spacer" />
+                    <button className="btn btn-ghost btn-icon" disabled={busy === r.id || r.regen >= 3} onClick={() => act(r, 'regenerate')} aria-label="Write again"><RefreshCw aria-hidden /></button>
+                    <button className="btn btn-ghost btn-icon" disabled={busy === r.id} onClick={() => act(r, 'skip')} aria-label="Skip"><X aria-hidden /></button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {rules === null ? (
+        <div className="panel empty muted" aria-busy="true">Loading…</div>
+      ) : rules.length === 0 ? (
+        <div className="panel empty">
+          <Workflow aria-hidden />
+          <h2>No rules yet</h2>
+          <p className="muted">New items in, drafts out</p>
+          {ready
+            ? <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus aria-hidden />New rule</button>
+            : <Link className="btn btn-primary" to="/channels">Add a channel first</Link>}
+        </div>
+      ) : (
+        <section aria-labelledby="rules-head" className="section-block">
+          <h2 id="rules-head" className="day-head">Rules</h2>
+          <ul className="list panel">
+            {rules.map((r) => (
+              <li key={r.id} className="list-row">
+                <button className="list-main linkrow" onClick={() => setEditing(r)}>
+                  <div className="list-title">{r.name}</div>
+                  <div className="list-sub">
+                    <span>{r.mode === 'auto' ? 'Autopilot' : 'Ask me'}</span>
+                    <span className="num">{r.dailyCap}/day</span>
+                    <span>{r.include.length ? r.include.slice(0, 3).join(', ') : 'Any item'}</span>
+                  </div>
+                  {r.pausedReason && <p className="field-error">Paused: {r.pausedReason}</p>}
+                </button>
+                <label className="switch">
+                  <input type="checkbox" role="switch" checked={r.enabled} onChange={() => toggle(r)} aria-label={`${r.name} on`} />
+                  <span aria-hidden />
+                </label>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {recent.length > 0 && (
+        <section aria-labelledby="recent-head" className="section-block">
+          <h2 id="recent-head" className="day-head">Recent</h2>
+          <ul className="list panel">
+            {recent.map((r) => (
+              <li key={r.id} className="list-row">
+                <div className="list-main">
+                  <div className="list-title">{r.draftId ? <Link to={`/studio/${r.draftId}`}>{r.itemTitle}</Link> : r.itemTitle}</div>
+                  <div className="list-sub">
+                    <span className="row"><span className={`dot dot-${STATUS[r.status].tone}`} aria-hidden />{STATUS[r.status].label}</span>
+                    <span>{r.ruleName}</span>
+                    <span>{ago(r.updatedAt)}</span>
+                  </div>
+                  {r.status === 'failed' && r.reason && <p className="field-error">{r.reason}</p>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <Sheet open={editing !== null} onClose={() => setEditing(null)} title={editing === 'new' ? 'New rule' : 'Edit rule'}>
+        {editing !== null && (
+          <RuleForm
+            rule={editing === 'new' ? null : editing} channels={channels} sources={sources} prompts={prompts}
+            onDone={async (msg) => { setEditing(null); toast(msg); await load(); }}
+          />
+        )}
+      </Sheet>
+    </>
+  );
+}
+
+const toTime = (m: number | undefined) => (m === undefined ? '' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+const fromTime = (s: string) => {
+  const m = /^(\d{2}):(\d{2})$/.exec(s);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+const localTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const zones = (() => {
+  try { return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone'); } catch { return ['UTC']; }
+})();
+
+function RuleForm({ rule, channels, sources, prompts, onDone }: {
+  rule: Rule | null; channels: Channel[]; sources: MySource[]; prompts: Prompt[]; onDone: (msg: string) => void;
+}) {
+  const [mode, setMode] = useState<Rule['mode']>(rule?.mode ?? 'approve');
+  const [picked, setPicked] = useState<string[]>(rule?.channelIds ?? (channels[0] ? [channels[0].id] : []));
+  const [srcs, setSrcs] = useState<string[]>(rule?.sourceIds ?? []);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const textPrompts = useMemo(() => prompts.filter((p) => p.template), [prompts]);
+  const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const qs = fromTime(f.quietStart ?? '');
+    const qe = fromTime(f.quietEnd ?? '');
+    const body = {
+      name: f.name, enabled: rule?.enabled ?? true, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), promptId: f.promptId,
+      channelIds: picked, sourceIds: srcs, mode, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC',
+      quietStart: qs, quietEnd: qe, maxSlop: mode === 'auto' ? Number(f.maxSlop) : rule?.maxSlop ?? 30,
+    };
+    setBusy(true);
+    setError('');
+    try {
+      if (rule) await api(`/api/automations/${rule.id}`, { method: 'PUT', json: body });
+      else await api('/api/automations', { method: 'POST', json: body });
+      onDone(rule ? 'Rule saved.' : 'Rule added. It reacts to new items from now on.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!rule) return;
+    await api(`/api/automations/${rule.id}`, { method: 'DELETE' });
+    onDone('Rule deleted.');
+  }
+
+  return (
+    <form className="stack" onSubmit={submit}>
+      <Field label="Name"><input className="input" name="name" required maxLength={60} defaultValue={rule?.name ?? ''} placeholder="AI news" /></Field>
+      <Field label="Match words" help="Comma separated. An item matches if its title or summary has any of them. Empty matches every item.">
+        <input className="input" name="include" defaultValue={rule?.include.join(', ') ?? ''} placeholder="openai, robots" autoCapitalize="off" />
+      </Field>
+      <Field label="Skip words" help="Items with any of these are ignored.">
+        <input className="input" name="exclude" defaultValue={rule?.exclude.join(', ') ?? ''} placeholder="rumor, sponsored" autoCapitalize="off" />
+      </Field>
+
+      <fieldset className="fieldset">
+        <legend className="field-label">Sources <HelpTip label="Sources">None picked = all your sources.</HelpTip></legend>
+        {sources.length === 0 ? <p className="small muted"><Link to="/sources">Connect a source</Link></p> : sources.map((s) => (
+          <label key={s.id} className="check-row">
+            <input type="checkbox" checked={srcs.includes(s.id)} onChange={() => setSrcs(flip(srcs, s.id))} />
+            <span>{s.label}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      <Field label="Prompt">
+        <select className="select" name="promptId" defaultValue={rule?.promptId ?? 'news-summary'} required>
+          {textPrompts.map((p) => <option key={p.id} value={p.id}>{p.name}{p.builtIn ? '' : ' (yours)'}</option>)}
+        </select>
+      </Field>
+
+      <fieldset className="fieldset">
+        <legend className="field-label">Post to</legend>
+        {channels.length === 0 ? <p className="small muted"><Link to="/channels">Add a channel</Link></p> : channels.map((c) => (
+          <label key={c.id} className="check-row">
+            <input type="checkbox" checked={picked.includes(c.id)} onChange={() => setPicked(flip(picked, c.id))} disabled={!picked.includes(c.id) && picked.length >= 5} />
+            <span>{c.label}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      <div className="field">
+        <div className="field-label">
+          <span id="mode-label">When a draft is ready</span>
+          <HelpTip label="Mode">Ask me: you approve in the app or on Telegram. Autopilot: it posts on its own if the slop score passes; otherwise it asks you.</HelpTip>
+        </div>
+        <div className="seg" role="radiogroup" aria-labelledby="mode-label">
+          <button type="button" role="radio" aria-checked={mode === 'approve'} aria-selected={mode === 'approve'} onClick={() => setMode('approve')}>Ask me</button>
+          <button type="button" role="radio" aria-checked={mode === 'auto'} aria-selected={mode === 'auto'} onClick={() => setMode('auto')}>Autopilot</button>
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <Field label="Drafts per day" help="Counts drafts written in the last 24 hours. Saves your AI quota.">
+          <input className="input num" name="dailyCap" type="number" min={1} max={20} defaultValue={rule?.dailyCap ?? 3} required />
+        </Field>
+        {mode === 'auto' && (
+          <Field label="Slop limit" help="0 clean … 100 heavy. Above this, it asks you instead of posting.">
+            <input className="input num" name="maxSlop" type="number" min={0} max={100} defaultValue={rule?.maxSlop ?? 30} required />
+          </Field>
+        )}
+      </div>
+
+      <div className="field">
+        <div className="field-label"><span>Quiet hours</span><HelpTip label="Quiet hours">No posts go out in this window. They wait until it ends.</HelpTip></div>
+        <div className="grid-2">
+          <input className="input num" type="time" name="quietStart" aria-label="Quiet from" defaultValue={toTime(rule?.quiet?.start)} />
+          <input className="input num" type="time" name="quietEnd" aria-label="Quiet until" defaultValue={toTime(rule?.quiet?.end)} />
+        </div>
+      </div>
+      <Field label="Time zone">
+        <select className="select" name="tz" defaultValue={rule?.tz ?? localTz()}>
+          {[...new Set([rule?.tz ?? localTz(), localTz(), 'UTC', ...zones])].map((z) => <option key={z} value={z}>{z}</option>)}
+        </select>
+      </Field>
+
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row">
+        {rule && !confirmDelete && <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}>Delete</button>}
+        {rule && confirmDelete && <button type="button" className="btn btn-danger" onClick={remove}>Delete rule</button>}
+        <span className="spacer" />
+        <button className="btn btn-primary" disabled={busy || !picked.length}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  );
+}

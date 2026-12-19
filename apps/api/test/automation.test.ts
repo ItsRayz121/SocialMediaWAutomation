@@ -1,0 +1,343 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { env } from 'cloudflare:test';
+import app from '../src/index';
+import { call, connectSource, ingestItems, ORIGIN, signUp, sourceIdOf } from './helpers';
+import { runAutomation } from '../src/data/automation';
+import { runScheduled } from '../src/routes/publish';
+
+afterEach(() => vi.unstubAllGlobals());
+// The cron is global and the test database is shared: start each test with no live rules or runs from earlier tests.
+beforeEach(async () => {
+  await env.DB.batch([
+    env.DB.prepare('UPDATE rule SET enabled = 0'),
+    env.DB.prepare("UPDATE automation_run SET status = 'skipped' WHERE status IN ('pending', 'drafting')"),
+    env.DB.prepare("UPDATE post SET status = 'canceled' WHERE status IN ('queued', 'sending')"),
+  ]);
+});
+
+const KEY = ['gsk', 'TESTKEY0123456789'].join('_');
+const CH_TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0';
+const BOT = env.TG_BOT_TOKEN!;
+const post = (cookie: string, path: string, body: unknown = {}) => call(path, { method: 'POST', cookie, body: JSON.stringify(body) });
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+
+interface Net { ai: string; aiStatus: number; channelStatus: number; calls: { url: string; body: any }[] }
+/** One fetch stub for the AI provider, the posting channel and the companion bot. */
+function stubNet(over: Partial<Net> = {}): Net {
+  const net: Net = { ai: 'Clear short update about the story.', aiStatus: 200, channelStatus: 200, calls: [], ...over };
+  vi.stubGlobal('fetch', vi.fn(async (u: string, init: RequestInit = {}) => {
+    const url = String(u);
+    let body: any = null;
+    try { body = JSON.parse(String(init.body)); } catch { /* form data */ }
+    net.calls.push({ url, body });
+    if (url.includes('api.groq.com')) {
+      return net.aiStatus === 200 ? json({ choices: [{ message: { content: net.ai } }] }) : json({ error: { message: 'bad key' } }, net.aiStatus);
+    }
+    if (url.includes(`bot${BOT}/`)) return json({ ok: true, result: url.endsWith('/sendMessage') ? { message_id: 500 + net.calls.length } : true });
+    if (url.includes(`bot${CH_TOKEN}/`)) {
+      if (net.channelStatus !== 200) return json({ ok: false, description: `Forbidden bot${CH_TOKEN}` }, net.channelStatus);
+      return json({ ok: true, result: url.includes('getChat') ? { title: 'My News' } : { message_id: 7 } });
+    }
+    if (url.includes('discord.com/api/webhooks')) return json({ id: '1', name: 'Hook' });
+    if (url.includes('verify_credentials')) return json({ acct: 'me' });
+    if (url.includes('/api/v1/statuses') || url.includes('hooks.slack.com')) return json({ id: '9', url: 'https://m.example/9' });
+    return json({}, 404);
+  }));
+  return net;
+}
+const botCalls = (n: Net, method: string) => n.calls.filter((c) => c.url.endsWith(`bot${BOT}/${method}`));
+
+async function setup() {
+  const u = await signUp();
+  stubNet();
+  const k: any = await (await post(u.cookie, '/api/keys', { provider: 'groq', apiKey: KEY })).json();
+  await call('/api/model-settings/draft', { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ chain: [{ keyId: k.id, model: 'llama-test' }] }) });
+  const channel: any = await (await post(u.cookie, '/api/channels', { kind: 'telegram', label: 'News', fields: { botToken: CH_TOKEN, chatId: '@mynews' } })).json();
+  const src: any = await (await connectSource(u.cookie, { catalogId: 'verge' })).json();
+  vi.unstubAllGlobals();
+  return { ...u, channel, wsSource: src.id as string, sourceId: await sourceIdOf(src.id) };
+}
+
+async function makeRule(u: Awaited<ReturnType<typeof setup>>, over: Record<string, unknown> = {}) {
+  const res = await post(u.cookie, '/api/automations', { name: 'AI news', include: 'robots', channelIds: [u.channel.id], promptId: 'news-summary', mode: 'approve', tz: 'UTC', ...over });
+  expect(res.status).toBe(201);
+  const rule: any = await res.json();
+  // Pretend the rule was made 5 minutes ago so the next tick scans it.
+  await env.DB.prepare('UPDATE rule SET last_scan_at = ? WHERE id = ?').bind(Date.now() - 300_000, rule.id).run();
+  return rule;
+}
+const dueAgain = (ruleId: string) => env.DB.prepare('UPDATE rule SET last_scan_at = ? WHERE id = ?').bind(Date.now() - 300_000, ruleId).run();
+const story = (title: string) => ({ title, url: `https://v.example/${crypto.randomUUID()}`, summary: 'Robots did a thing today.' });
+
+async function linkTelegram(cookie: string, chatId = 4242) {
+  stubNet();
+  const r: any = await (await post(cookie, '/api/telegram/link')).json();
+  const res = await webhook({ update_id: 1, message: { chat: { id: chatId, type: 'private' }, from: { username: 'me' }, text: `/start ${r.code}` } });
+  expect(res.status).toBe(200);
+  vi.unstubAllGlobals();
+  return chatId;
+}
+function webhook(update: unknown, secret = env.TG_WEBHOOK_SECRET!) {
+  return app.request(`${ORIGIN}/api/telegram/webhook`, { method: 'POST', body: JSON.stringify(update), headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret } }, env);
+}
+
+describe('rules', () => {
+  it('creates, lists, updates and deletes a rule', async () => {
+    const u = await setup();
+    const rule = await makeRule(u);
+    expect(rule).toMatchObject({ name: 'AI news', mode: 'approve', dailyCap: 3, include: ['robots'], enabled: true });
+    const list: any = await (await call('/api/automations', { cookie: u.cookie })).json();
+    expect(list.rules).toHaveLength(1);
+    const put = await call(`/api/automations/${rule.id}`, { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ ...rule, mode: 'auto', quietStart: 1320, quietEnd: 420 }) });
+    expect(await put.json()).toMatchObject({ mode: 'auto', quiet: { start: 1320, end: 420 } });
+    expect((await call(`/api/automations/${rule.id}`, { method: 'DELETE', cookie: u.cookie })).status).toBe(204);
+  });
+
+  it('refuses another workspace’s channels and sources, and bad input', async () => {
+    const a = await setup();
+    const b = await setup();
+    const base = { name: 'x', channelIds: [a.channel.id], promptId: 'news-summary' };
+    expect((await post(b.cookie, '/api/automations', base)).status).toBe(400);
+    expect((await post(a.cookie, '/api/automations', { ...base, sourceIds: [b.wsSource] })).status).toBe(400);
+    expect((await post(a.cookie, '/api/automations', { ...base, promptId: 'nope' })).status).toBe(400);
+    expect((await post(a.cookie, '/api/automations', { ...base, tz: 'Mars/Base' })).status).toBe(400);
+    const rule = await makeRule(a);
+    expect((await call(`/api/automations/${rule.id}`, { method: 'DELETE', cookie: b.cookie })).status).toBe(404);
+  });
+});
+
+describe('automation cron', () => {
+  it('drafts a matching new item and asks for approval on Telegram', async () => {
+    const u = await setup();
+    const rule = await makeRule(u);
+    await linkTelegram(u.cookie);
+    await ingestItems(u.sourceId, [story('Robots build a bridge'), { ...story('Cats nap all day'), summary: 'Sleepy cats.' }]);
+    const net = stubNet();
+    const t = await runAutomation(env);
+    expect(t).toMatchObject({ scanned: 1, outcome: 'awaiting' });
+    const list: any = await (await call('/api/automations', { cookie: u.cookie })).json();
+    const run = list.runs[0];
+    expect(run).toMatchObject({ status: 'awaiting', itemTitle: 'Robots build a bridge', ruleName: 'AI news' });
+    const d: any = await (await call(`/api/drafts/${run.draftId}`, { cookie: u.cookie })).json();
+    expect(d.variants.telegram).toBe('Clear short update about the story.');
+    const sent = botCalls(net, 'sendMessage');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body.chat_id).toBe('4242');
+    expect(sent[0]!.body.text).toContain('Robots build a bridge');
+    expect(sent[0]!.body.reply_markup.inline_keyboard.flat().map((b: any) => b.text)).toContain('Approve');
+    expect(sent[0]!.body.parse_mode).toBeUndefined();
+    // The item is marked drafted, and a second tick finds nothing new.
+    await dueAgain(rule.id);
+    expect(await runAutomation(env)).toMatchObject({ scanned: 0, outcome: null });
+  });
+
+  it('approves in the app: queues the posts and the publisher sends them', async () => {
+    const u = await setup();
+    await makeRule(u);
+    await ingestItems(u.sourceId, [story('Robots win award')]);
+    stubNet();
+    await runAutomation(env);
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    const ok = await post(u.cookie, `/api/automations/runs/${run.id}/approve`);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as any).run.status).toBe('queued');
+    expect((await post(u.cookie, `/api/automations/runs/${run.id}/approve`)).status).toBe(400); // only once
+    const net = stubNet();
+    await runScheduled(env);
+    expect(net.calls.some((c) => c.url.includes(`bot${CH_TOKEN}/sendMessage`))).toBe(true);
+  });
+
+  it('autopilot queues clean drafts, after quiet hours', async () => {
+    const u = await setup();
+    const nowMin = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
+    // Quiet from 1 minute ago for 2 hours: the post must wait until the end of the window.
+    const start = (nowMin + 1439) % 1440;
+    const end = (start + 120) % 1440;
+    await makeRule(u, { mode: 'auto', quietStart: start, quietEnd: end });
+    await ingestItems(u.sourceId, [story('Robots plant trees')]);
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('queued');
+    const p: any = await env.DB.prepare("SELECT next_at, status FROM post WHERE workspace_id = (SELECT workspace_id FROM channel WHERE id = ?)").bind(u.channel.id).first();
+    expect(p.status).toBe('queued');
+    expect(p.next_at).toBeGreaterThan(Date.now() + 100 * 60_000);
+  });
+
+  it('autopilot holds a sloppy draft for approval', async () => {
+    const u = await setup();
+    await makeRule(u, { mode: 'auto', maxSlop: 0 });
+    await ingestItems(u.sourceId, [story('Robots delve deeper')]);
+    stubNet({ ai: 'In today’s fast-paced world, robots are a game-changer. Let’s delve in! 🚀🚀🚀 #ai #robots #tech #future' });
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    expect(run.reason).toMatch(/Slop \d+ is over your limit of 0/);
+  });
+
+  it('stops at the daily cap without calling the AI', async () => {
+    const u = await setup();
+    await makeRule(u, { dailyCap: 1 });
+    await ingestItems(u.sourceId, [story('Robots one'), story('Robots two')]);
+    stubNet();
+    await runAutomation(env);
+    const net = stubNet();
+    expect((await runAutomation(env)).outcome).toBe('capped');
+    expect(net.calls.some((c) => c.url.includes('groq'))).toBe(false);
+  });
+
+  it('pauses a rule after three drafting failures and says why', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 10 });
+    await linkTelegram(u.cookie);
+    await ingestItems(u.sourceId, [story('Robots a'), story('Robots b'), story('Robots c')]);
+    const net = stubNet({ aiStatus: 401 });
+    for (let i = 0; i < 3; i++) expect((await runAutomation(env)).outcome).toBe('failed');
+    const r: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).rules.find((x: any) => x.id === rule.id);
+    expect(r.enabled).toBe(false);
+    expect(r.pausedReason).toBeTruthy();
+    expect(botCalls(net, 'sendMessage').some((c) => c.body.text.startsWith('Rule paused'))).toBe(true);
+    expect(JSON.stringify(net.calls.filter((c) => c.url.includes(`bot${BOT}`)))).not.toContain(KEY);
+  });
+});
+
+describe('telegram bot', () => {
+  it('rejects calls without the webhook secret', async () => {
+    expect((await webhook({ message: {} }, 'wrong')).status).toBe(403);
+    expect((await app.request(`${ORIGIN}/api/telegram/webhook`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }, env)).status).toBe(403);
+  });
+
+  it('links with a one-time code, then unlinks with /stop', async () => {
+    const u = await signUp();
+    const net = stubNet();
+    const r: any = await (await post(u.cookie, '/api/telegram/link')).json();
+    expect(r.url).toBe(`https://t.me/quilark_test_bot?start=${r.code}`);
+    await webhook({ message: { chat: { id: 77, type: 'private' }, text: `/start ${r.code}` } });
+    expect(((await (await call('/api/telegram', { cookie: u.cookie })).json()) as any).linked).toBeTruthy();
+    // The code is single use.
+    await webhook({ message: { chat: { id: 78, type: 'private' }, text: `/start ${r.code}` } });
+    expect(botCalls(net, 'sendMessage').at(-1)!.body.text).toMatch(/wrong or expired/);
+    const row: any = await env.DB.prepare('SELECT chat_id FROM tg_link WHERE chat_id = ?').bind('77').first();
+    expect(row.chat_id).toBe('77');
+    // Group chats are ignored.
+    const before = net.calls.length;
+    await webhook({ message: { chat: { id: -5, type: 'group' }, text: '/stop' } });
+    expect(net.calls.length).toBe(before);
+    await webhook({ message: { chat: { id: 77, type: 'private' }, text: '/stop' } });
+    expect(((await (await call('/api/telegram', { cookie: u.cookie })).json()) as any).linked).toBeNull();
+    // Codes are stored hashed.
+    const codes: any = await env.DB.prepare('SELECT code_hash FROM tg_code').all();
+    expect(JSON.stringify(codes.results)).not.toContain(r.code);
+  });
+
+  it('acts on buttons only from the linked chat', async () => {
+    const u = await setup();
+    await makeRule(u);
+    const chat = await linkTelegram(u.cookie, 9001);
+    await ingestItems(u.sourceId, [story('Robots ship it')]);
+    stubNet();
+    await runAutomation(env);
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    const net = stubNet();
+    await webhook({ callback_query: { id: 'cq1', data: `ok:${run.id}`, message: { message_id: 3, chat: { id: 1234 }, text: 'x' } } });
+    expect(botCalls(net, 'answerCallbackQuery').at(-1)!.body.text).toMatch(/Not linked/);
+    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0].status).toBe('awaiting');
+    await webhook({ callback_query: { id: 'cq2', data: `ok:${run.id}`, message: { message_id: 3, chat: { id: chat }, text: 'Draft text' } } });
+    expect(botCalls(net, 'answerCallbackQuery').at(-1)!.body.text).toMatch(/Approved/);
+    expect(botCalls(net, 'editMessageText').at(-1)!.body.text).toContain('— Approved');
+    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0].status).toBe('queued');
+  });
+
+  it('alerts the linked chat when a post fails for good, with a Retry button', async () => {
+    const u = await setup();
+    await linkTelegram(u.cookie, 555);
+    const d: any = await (await post(u.cookie, '/api/drafts', {})).json();
+    await call(`/api/drafts/${d.id}`, { method: 'PATCH', cookie: u.cookie, body: JSON.stringify({ revision: d.revision, platforms: ['telegram'], variants: { telegram: 'Hello' } }) });
+    const net = stubNet({ channelStatus: 403 });
+    const res: any = await (await post(u.cookie, `/api/drafts/${d.id}/publish`, { channelIds: [u.channel.id] })).json();
+    expect(res.posts[0].status).toBe('failed');
+    const alert = botCalls(net, 'sendMessage').at(-1)!;
+    expect(alert.body.chat_id).toBe('555');
+    expect(alert.body.text).toMatch(/^Post failed · News/);
+    expect(alert.body.text).not.toContain(CH_TOKEN);
+    expect(alert.body.reply_markup.inline_keyboard[0][0]).toMatchObject({ text: 'Retry', callback_data: `retry:${res.posts[0].id}` });
+  });
+});
+
+describe('review fixes', () => {
+  it('keeps every match in a big batch, not just the first few', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 20 });
+    const tag = crypto.randomUUID().slice(0, 8);
+    await ingestItems(u.sourceId, Array.from({ length: 8 }, (_, i) => story(`Robots ${tag} ${i}`)));
+    stubNet();
+    await runAutomation(env);
+    const r: any = await env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND item_title LIKE ?').bind(rule.id, `Robots ${tag} %`).first();
+    expect(r.n).toBe(8);
+  });
+
+  it('writes a version for every platform the rule posts to', async () => {
+    const u = await setup();
+    stubNet();
+    const add = async (kind: string, fields: Record<string, string>) => ((await (await post(u.cookie, '/api/channels', { kind, fields })).json()) as any).id;
+    const ids = [
+      u.channel.id,
+      await add('discord', { webhookUrl: 'https://discord.com/api/webhooks/123/abc' }),
+      await add('slack', { webhookUrl: 'https://hooks.slack.com/services/T0/B0/xyz12' }),
+      await add('mastodon', { instance: 'https://mastodon.example', accessToken: 'tok_1234567890' }), // gitleaks:allow (fake test fixture)
+    ];
+    vi.unstubAllGlobals();
+    await makeRule(u, { channelIds: ids });
+    await ingestItems(u.sourceId, [story('Robots everywhere')]);
+    stubNet();
+    await runAutomation(env);
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    const d: any = await (await call(`/api/drafts/${run.draftId}`, { cookie: u.cookie })).json();
+    expect(Object.keys(d.variants).sort()).toEqual(['discord', 'mastodon', 'slack', 'telegram']);
+    expect((await post(u.cookie, `/api/automations/runs/${run.id}/approve`)).status).toBe(200);
+    const n: any = await env.DB.prepare("SELECT COUNT(*) AS n FROM post WHERE draft_id = ? AND status = 'queued'").bind(run.draftId).first();
+    expect(n.n).toBe(4);
+  });
+
+  it('never posts twice when the draft was already published from Studio', async () => {
+    const u = await setup();
+    await makeRule(u);
+    await ingestItems(u.sourceId, [story('Robots publish')]);
+    stubNet();
+    await runAutomation(env);
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    expect((await post(u.cookie, `/api/drafts/${run.draftId}/publish`, { channelIds: [u.channel.id] })).status).toBe(200);
+    expect((await post(u.cookie, `/api/automations/runs/${run.id}/approve`)).status).toBe(400);
+    const n: any = await env.DB.prepare('SELECT COUNT(*) AS n FROM post WHERE draft_id = ?').bind(run.draftId).first();
+    expect(n.n).toBe(1);
+  });
+
+  it('clears a run whose draft was deleted', async () => {
+    const u = await setup();
+    await makeRule(u);
+    await ingestItems(u.sourceId, [story('Robots vanish')]);
+    stubNet();
+    await runAutomation(env);
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    await call(`/api/drafts/${run.draftId}`, { method: 'DELETE', cookie: u.cookie });
+    expect((await post(u.cookie, `/api/automations/runs/${run.id}/approve`)).status).toBe(400);
+    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0].status).toBe('skipped');
+  });
+
+  it('puts a run back in Needs you when a rewrite fails', async () => {
+    const u = await setup();
+    await makeRule(u);
+    await ingestItems(u.sourceId, [story('Robots rewrite')]);
+    stubNet();
+    await runAutomation(env);
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    stubNet({ aiStatus: 500 });
+    expect((await post(u.cookie, `/api/automations/runs/${run.id}/regenerate`)).status).toBe(400);
+    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0].status).toBe('awaiting');
+  });
+
+  it('turns a rule off even after its channel is gone, but not back on', async () => {
+    const u = await setup();
+    const rule = await makeRule(u);
+    await call(`/api/channels/${u.channel.id}`, { method: 'DELETE', cookie: u.cookie });
+    expect((await post(u.cookie, `/api/automations/${rule.id}/enabled`, { enabled: false })).status).toBe(200);
+    expect((await post(u.cookie, `/api/automations/${rule.id}/enabled`, { enabled: true })).status).toBe(400);
+  });
+});

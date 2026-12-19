@@ -33,7 +33,7 @@ export function Auth({ mode }: { mode: 'sign-in' | 'sign-up' }) {
   }
 
   return (
-    <div className="auth">
+    <main className="auth">
       <form className="auth-card" onSubmit={submit} noValidate={false}>
         <img className="auth-mark" src="/icons/icon.svg" alt="" />
         <h1>{up ? 'Create your account' : 'Sign in'}</h1>
@@ -57,7 +57,8 @@ export function Auth({ mode }: { mode: 'sign-in' | 'sign-up' }) {
         <p className="small muted">
           {up ? <>Have an account? <Link to="/sign-in">Sign in</Link></> : <>New here? <Link to="/sign-up">Create an account</Link></>}
         </p>
+        <p className="small muted legal-links"><Link to="/privacy">Privacy</Link> · <Link to="/terms">Terms</Link></p>
       </form>
-    </div>
+    </main>
   );
 }

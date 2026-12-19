@@ -6,3 +6,7 @@ INGEST_SECRET=
 PEXELS_KEY=
 PIXABAY_KEY=
 UNSPLASH_KEY=
+# Optional companion Telegram bot (free): create one with @BotFather. TG_WEBHOOK_SECRET: 32+ letters/digits/_-.
+# Register the webhook after deploy: node scripts/telegram-webhook.mjs https://your-app (see docs/STATUS.md).
+TG_BOT_TOKEN=
+TG_WEBHOOK_SECRET=

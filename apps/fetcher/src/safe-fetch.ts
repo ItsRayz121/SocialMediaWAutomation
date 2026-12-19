@@ -32,7 +32,7 @@ export interface NodeFetched {
   lastModified?: string;
 }
 
-const UA = 'ContentAutopilot/1.0 (feed reader)';
+const UA = 'Quilark/1.0 (feed reader)';
 
 function once(url: string, headers: Record<string, string>, timeoutMs: number, maxBytes: number, lookup: LookupFunction) {
   return new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {

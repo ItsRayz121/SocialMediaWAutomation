@@ -10,8 +10,8 @@ export default defineConfig({
       injectRegister: 'script',
       includeAssets: ['icons/icon.svg', 'icons/apple-touch-icon.png'],
       manifest: {
-        name: 'Autopilot',
-        short_name: 'Autopilot',
+        name: 'Quilark',
+        short_name: 'Quilark',
         description: 'Find content, write it well, post it everywhere.',
         start_url: '/',
         scope: '/',
@@ -29,7 +29,7 @@ export default defineConfig({
         // App shell only. API responses are never cached.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/m\//],
         runtimeCaching: [],
       },
     }),

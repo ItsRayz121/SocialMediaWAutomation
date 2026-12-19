@@ -1,0 +1,206 @@
+import {
+  CHANNEL_KINDS, countFor, PLATFORMS, PublishError, publishTo, retryKeyboard, stockHostAllowed, variantFor,
+  type ChannelKind, type PlatformId, type PublishImage, type StockProviderId,
+} from '@autopilot/core';
+import type { Env } from '../env';
+import { newId, now } from '../ids';
+import { safeFetch } from './fetch';
+import { fetchSource, recordResult, type SourceRow } from './sources';
+import { notify } from './telegram';
+import { freshSecret, signedMediaUrl, watchExpiry } from './oauth';
+
+export const MAX_QUEUED = 500;
+const BACKOFF_MIN = [2, 10, 30];
+const STUCK_MS = 10 * 60_000;
+// Free plan: 50 subrequests per invocation, and D1 queries count. Worst post ≈ 13 (Bluesky with 4 stock images:
+// 2 reads, 4 downloads, session, 4 uploads, post, write) + 2 for a failure alert. 2 posts + claim + draft status +
+// 1 keyed source stays near 40.
+const PER_TICK = 2;
+const KEYED_PER_TICK = 1;
+
+export interface ChannelRow {
+  id: string; workspace_id: string; kind: ChannelKind; label: string; account: string; config_json: string;
+  secret_ciphertext: string; secret_masked: string; last_ok_at: number | null; last_error: string | null; created_at: number;
+  token_expires_at?: number | null;
+}
+export const channelPlatform = (r: Pick<ChannelRow, 'kind' | 'config_json'>) =>
+  (CHANNEL_KINDS[r.kind].platform ?? (JSON.parse(r.config_json) as Record<string, string>).platform) as PlatformId;
+export const channelOut = (r: ChannelRow) => ({
+  id: r.id, kind: r.kind, label: r.label, account: r.account, config: JSON.parse(r.config_json) as Record<string, string>, masked: r.secret_masked,
+  platform: channelPlatform(r), lastOkAt: r.last_ok_at, lastError: r.last_error, createdAt: r.created_at, tokenExpiresAt: r.token_expires_at ?? null,
+});
+
+export interface PostRow {
+  id: string; workspace_id: string; draft_id: string; channel_id: string; platform: PlatformId; text: string; media_json: string;
+  scheduled_at: number; next_at: number; status: string; attempts: number; result_url: string | null; error: string | null;
+  created_at: number; updated_at: number;
+}
+export const postOut = (r: PostRow & { channel_label?: string; channel_kind?: string; draft_title?: string }) => ({
+  id: r.id, draftId: r.draft_id, channelId: r.channel_id, platform: r.platform, text: r.text, scheduledAt: r.scheduled_at,
+  status: r.status, attempts: r.attempts, resultUrl: r.result_url, error: r.error, updatedAt: r.updated_at,
+  channelLabel: r.channel_label, channelKind: r.channel_kind, draftTitle: r.draft_title,
+});
+
+export const errText = (e: unknown) => (e instanceof PublishError ? e.message : 'Could not reach the service.');
+
+interface MediaRow { id: string; kind: string; mime: string; url: string | null; alt: string; provider: string | null; attribution: string }
+
+/** Stock credit goes into the text when the licence asks for it and it fits. */
+function withCredits(text: string, platform: PlatformId, media: MediaRow[]): string {
+  const lines = media
+    .filter((m) => m.kind === 'stock' && ['openverse', 'wikimedia', 'unsplash'].includes(m.provider ?? '') && !/CC0|Public domain/i.test(m.attribution))
+    .map((m) => m.attribution);
+  if (!lines.length) return text;
+  const next = `${text.trimEnd()}\n\n${lines.join('\n')}`;
+  return countFor(platform, next) <= PLATFORMS[platform].limit ? next : text;
+}
+
+export type QueueResult = { ok: true; rows: PostRow[] } | { ok: false; error: string };
+
+/**
+ * Copies a draft's text and images into post rows for each channel. at = null means "send now" (status sending,
+ * the caller sends); otherwise the post waits in the queue for the cron.
+ */
+export async function queueDraft(env: Env, ws: string, draftId: string, channelIds: string[], at: number | null): Promise<QueueResult> {
+  const draft = await env.DB.prepare('SELECT id, variants_json, media_json, platforms_json FROM draft WHERE id = ? AND workspace_id = ?').bind(draftId, ws)
+    .first<{ id: string; variants_json: string; media_json: string; platforms_json: string }>();
+  if (!draft) return { ok: false, error: 'Draft not found.' };
+  const { results: chans } = await env.DB.prepare(`SELECT * FROM channel WHERE workspace_id = ? AND id IN (${channelIds.map(() => '?').join(',')})`).bind(ws, ...channelIds).all<ChannelRow>();
+  if (chans.length !== channelIds.length) return { ok: false, error: 'Channel not found.' };
+  const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM post WHERE workspace_id = ? AND status = 'queued'").bind(ws).first<{ n: number }>();
+  if ((queued?.n ?? 0) + chans.length > MAX_QUEUED) return { ok: false, error: `Limit is ${MAX_QUEUED} queued posts.` };
+
+  const variants = JSON.parse(draft.variants_json) as Record<string, string>;
+  const mediaIds = JSON.parse(draft.media_json) as string[];
+  const media = mediaIds.length
+    ? (await env.DB.prepare(`SELECT id, kind, mime, url, alt, provider, attribution FROM media WHERE workspace_id = ? AND id IN (${mediaIds.map(() => '?').join(',')})`).bind(ws, ...mediaIds).all<MediaRow>()).results
+    : [];
+  const t = now();
+  const rows: PostRow[] = [];
+  for (const ch of chans) {
+    const platform = channelPlatform(ch);
+    if (CHANNEL_KINDS[ch.kind].needsImage && !media.length) return { ok: false, error: `${CHANNEL_KINDS[ch.kind].name} needs an image.` };
+    const text = variantFor(platform, variants, JSON.parse(draft.platforms_json));
+    if (!text) return { ok: false, error: `${PLATFORMS[platform].name} text is empty.` };
+    const limit = PLATFORMS[platform].limit;
+    if (countFor(platform, text) > limit) return { ok: false, error: `${PLATFORMS[platform].name} text is over ${limit}.` };
+    rows.push({
+      id: newId('po'), workspace_id: ws, draft_id: draft.id, channel_id: ch.id, platform,
+      text: withCredits(text, platform, media), media_json: JSON.stringify(mediaIds),
+      scheduled_at: at ?? t, next_at: at ?? t, status: at === null ? 'sending' : 'queued', attempts: 0,
+      result_url: null, error: null, created_at: t, updated_at: t,
+    });
+  }
+  await env.DB.batch(rows.map((r) => env.DB.prepare(
+    'INSERT INTO post (id, workspace_id, draft_id, channel_id, platform, text, media_json, scheduled_at, next_at, status, attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)',
+  ).bind(r.id, r.workspace_id, r.draft_id, r.channel_id, r.platform, r.text, r.media_json, r.scheduled_at, r.next_at, r.status, t, t)));
+  return { ok: true, rows };
+}
+
+async function imagesFor(env: Env, ws: string, kind: ChannelKind, mediaIds: string[]): Promise<PublishImage[]> {
+  const mode = CHANNEL_KINDS[kind].images;
+  if (mode === 'none' || !mediaIds.length) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT m.id, m.kind, m.mime, m.url, m.alt, m.provider, b.data FROM media m LEFT JOIN media_blob b ON b.media_id = m.id
+     WHERE m.workspace_id = ? AND m.id IN (${mediaIds.map(() => '?').join(',')})`,
+  ).bind(ws, ...mediaIds).all<MediaRow & { data: ArrayBuffer | number[] | null }>();
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const out: PublishImage[] = [];
+  for (const id of mediaIds) {
+    const m = byId.get(id);
+    if (!m) continue; // deleted since queueing
+    if (m.kind === 'stock' && m.url) {
+      if (mode === 'url' || mode === 'public' || kind === 'telegram' || kind === 'discord') { out.push({ url: m.url, alt: m.alt }); continue; }
+      if (!stockHostAllowed(m.provider as StockProviderId, m.url)) continue;
+      try {
+        const r = await safeFetch(m.url, { binary: true, maxBytes: 1_500_000, allowHttp: false, timeoutMs: 10_000 });
+        out.push({ bytes: r.bytes, mime: r.contentType.split(';')[0] || 'image/jpeg', alt: m.alt });
+      } catch { /* skip an image we can't fetch rather than fail the post */ }
+    } else if (m.data && mode === 'bytes') {
+      out.push({ bytes: new Uint8Array(m.data as ArrayBuffer), mime: m.mime, alt: m.alt });
+    } else if (m.data && mode === 'public') {
+      out.push({ url: await signedMediaUrl(env, m.id, m.mime), mime: m.mime, alt: m.alt });
+    }
+  }
+  return out;
+}
+
+export async function sendPost(env: Env, p: PostRow): Promise<'sent' | 'retry' | 'failed'> {
+  const t = now();
+  const ch = await env.DB.prepare('SELECT * FROM channel WHERE id = ? AND workspace_id = ?').bind(p.channel_id, p.workspace_id).first<ChannelRow>();
+  if (!ch) {
+    await env.DB.prepare("UPDATE post SET status = 'failed', error = 'Channel removed.', updated_at = ? WHERE id = ?").bind(t, p.id).run();
+    return 'failed';
+  }
+  try {
+    const secret = await freshSecret(env, ch);
+    const images = await imagesFor(env, p.workspace_id, ch.kind, JSON.parse(p.media_json));
+    const r = await publishTo(ch.kind, JSON.parse(ch.config_json), secret, { id: p.id, text: p.text, images });
+    await env.DB.batch([
+      env.DB.prepare("UPDATE post SET status = 'sent', attempts = attempts + 1, result_url = ?, error = NULL, updated_at = ? WHERE id = ?").bind(r.url ?? null, now(), p.id),
+      env.DB.prepare('UPDATE channel SET last_ok_at = ?, last_error = NULL WHERE id = ?').bind(now(), ch.id),
+    ]);
+    return 'sent';
+  } catch (e) {
+    const attempts = p.attempts + 1;
+    const retry = e instanceof PublishError && e.retryable && attempts <= BACKOFF_MIN.length;
+    const msg = errText(e);
+    if (retry) {
+      await env.DB.prepare("UPDATE post SET status = 'queued', attempts = ?, next_at = ?, error = ?, updated_at = ? WHERE id = ?")
+        .bind(attempts, now() + BACKOFF_MIN[attempts - 1]! * 60_000, msg, now(), p.id).run();
+      return 'retry';
+    }
+    await env.DB.batch([
+      env.DB.prepare("UPDATE post SET status = 'failed', attempts = ?, error = ?, updated_at = ? WHERE id = ?").bind(attempts, msg, now(), p.id),
+      env.DB.prepare('UPDATE channel SET last_error = ? WHERE id = ?').bind(msg, ch.id),
+    ]);
+    await notify(env, p.workspace_id, `Post failed · ${ch.label}\n${msg}\n\n${p.text.slice(0, 300)}`, retryKeyboard(p.id));
+    return 'failed';
+  }
+}
+
+export async function refreshDraftStatus(env: Env, draftId: string) {
+  const { results } = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM post WHERE draft_id = ? AND status != 'canceled' GROUP BY status").bind(draftId).all<{ status: string; n: number }>();
+  const has = (s: string) => results.some((r) => r.status === s);
+  const status = has('queued') || has('sending') ? 'scheduled' : has('failed') ? 'failed' : has('sent') ? 'posted' : 'draft';
+  await env.DB.prepare('UPDATE draft SET status = ? WHERE id = ?').bind(status, draftId).run();
+}
+
+/** Puts a failed post back in line and sends it. Shared by the app and the bot's Retry button. */
+export async function retryPost(env: Env, ws: string, postId: string) {
+  const p = await env.DB.prepare(
+    "UPDATE post SET status = 'sending', attempts = 0, next_at = ?, error = NULL, updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'failed' RETURNING *",
+  ).bind(now(), now(), postId, ws).first<PostRow>();
+  if (!p) return null;
+  const outcome = await sendPost(env, p);
+  await refreshDraftStatus(env, p.draft_id);
+  return { post: p, outcome };
+}
+
+/** Refreshes a few private keyed sources whose last fetch is over an hour old. */
+async function refreshKeyedSources(env: Env, limit: number) {
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM source WHERE owner_workspace_id IS NOT NULL AND kind = 'api' AND (last_fetched_at IS NULL OR last_fetched_at < ?)
+     AND (fail_count < 5 OR last_fetched_at < ?) ORDER BY last_fetched_at LIMIT ?`,
+  ).bind(now() - 3_600_000, now() - 6 * 3_600_000, limit).all<SourceRow>();
+  for (const s of results) await recordResult(env, s.id, await fetchSource(env, s));
+  return results.length;
+}
+
+/** Publisher cron, every 5 minutes. Exits after two small queries when nothing is due. */
+export async function runScheduled(env: Env) {
+  const t = now();
+  await env.DB.prepare("UPDATE post SET status = 'queued', updated_at = ? WHERE status = 'sending' AND updated_at < ?").bind(t, t - STUCK_MS).run();
+  const { results } = await env.DB.prepare(
+    `UPDATE post SET status = 'sending', updated_at = ? WHERE id IN (
+       SELECT id FROM post WHERE status = 'queued' AND next_at <= ? ORDER BY next_at LIMIT ${PER_TICK}
+     ) RETURNING *`,
+  ).bind(t, t).all<PostRow>();
+  const tally = { sent: 0, retry: 0, failed: 0, sources: 0, expiry: 0 };
+  for (const p of results) tally[await sendPost(env, p)]++;
+  // Only on idle ticks, so a busy tick keeps its subrequest budget for posts.
+  if (!results.length) tally.expiry = await watchExpiry(env);
+  for (const d of new Set(results.map((p) => p.draft_id))) await refreshDraftStatus(env, d);
+  tally.sources = await refreshKeyedSources(env, KEYED_PER_TICK);
+  return tally;
+}

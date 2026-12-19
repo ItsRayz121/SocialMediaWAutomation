@@ -1,10 +1,20 @@
-import { Plus, Radio, Trash2, Zap } from 'lucide-react';
+import { AlertTriangle, Copy, ExternalLink, LogIn, Plus, Radio, RefreshCw, Trash2, Zap } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import { Field } from '../components/Field';
 import { HelpTip } from '../components/HelpTip';
 import { Sheet } from '../components/Sheet';
 import { useToast } from '../components/Toast';
-import { api, type Channel, type ChannelKindInfo } from '../lib/api';
+import { api, type Channel, type ChannelKindInfo, type OAuthGrant, type OAuthPlatformInfo } from '../lib/api';
+
+const DAY = 86_400_000;
+/** Days until a sign-in channel stops working, when that's within two weeks. */
+const daysLeft = (ch: Channel) => (ch.tokenExpiresAt && ch.tokenExpiresAt - Date.now() < 14 * DAY ? Math.max(0, Math.ceil((ch.tokenExpiresAt - Date.now()) / DAY)) : null);
+
+async function startSignIn(platform: string) {
+  const r = await api<{ url: string }>(`/api/oauth/${platform}/start`, { method: 'POST', json: {} });
+  window.location.assign(r.url);
+}
 
 export function Channels() {
   const toast = useToast();
@@ -13,6 +23,11 @@ export function Channels() {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Channel | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const grantId = params.get('grant');
+  const oauthState = params.get('oauth');
+  const oauthMsg = params.get('msg');
+  const clearParams = () => setParams({}, { replace: true });
 
   const load = () => api<{ channels: Channel[] }>('/api/channels').then((r) => setChannels(r.channels));
   useEffect(() => {
@@ -34,6 +49,10 @@ export function Channels() {
     }
   }
 
+  async function reconnect(ch: Channel) {
+    try { await startSignIn(ch.kind); } catch (e) { toast(e instanceof Error ? e.message : 'Could not start.', true); }
+  }
+
   async function remove(ch: Channel) {
     await api(`/api/channels/${ch.id}`, { method: 'DELETE' });
     setDeleting(null);
@@ -50,6 +69,14 @@ export function Channels() {
         </h1>
         {channels && channels.length > 0 && <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus aria-hidden />Add</button>}
       </div>
+      {oauthState && (
+        <div className="notice notice-bad" role="alert">
+          <AlertTriangle aria-hidden />
+          <span>{oauthState === 'denied' ? 'Sign-in was canceled.' : oauthMsg || 'Sign-in failed.'}</span>
+          <span className="spacer" />
+          <button className="linklike" onClick={clearParams}>Dismiss</button>
+        </div>
+      )}
       {channels === null ? (
         <div className="panel empty muted" aria-busy="true">Loading…</div>
       ) : channels.length === 0 ? (
@@ -72,8 +99,12 @@ export function Channels() {
                   <span>{kindName(ch.kind)}</span>
                   {ch.account && ch.account !== ch.label && <span>{ch.account}</span>}
                   <span className="row">{ch.lastError ? <><span className="dot dot-bad" aria-hidden />Failed</> : <><span className="dot dot-ok" aria-hidden />Works</>}</span>
+                  {daysLeft(ch) !== null && <span className="row warn-text">{daysLeft(ch) ? `Sign-in ends in ${daysLeft(ch)}d` : 'Sign-in ended'}</span>}
                 </div>
               </div>
+              {kinds.find((x) => x.id === ch.kind)?.auth === 'oauth' && (
+                <button className="btn btn-ghost btn-icon" onClick={() => reconnect(ch)} aria-label={`Reconnect ${ch.label}`}><RefreshCw aria-hidden /></button>
+              )}
               <button className="btn btn-ghost btn-icon" onClick={() => check(ch)} disabled={checking === ch.id} aria-label={`Check ${ch.label}`}><Zap aria-hidden /></button>
               <button className="btn btn-ghost btn-icon" onClick={() => setDeleting(ch)} aria-label={`Remove ${ch.label}`}><Trash2 aria-hidden /></button>
             </li>
@@ -83,6 +114,9 @@ export function Channels() {
 
       <Sheet open={adding} onClose={() => setAdding(false)} title="Add channel">
         <AddChannel kinds={kinds} onDone={async () => { setAdding(false); toast('Channel added.'); await load(); }} />
+      </Sheet>
+      <Sheet open={!!grantId} onClose={clearParams} title="Pick an account">
+        {grantId && <PickAccount grantId={grantId} onDone={async (msg) => { clearParams(); if (msg) toast(msg); await load(); }} />}
       </Sheet>
       <Sheet open={!!deleting} onClose={() => setDeleting(null)} title="Remove channel?">
         {deleting && (
@@ -128,6 +162,7 @@ function AddChannel({ kinds, onDone }: { kinds: ChannelKindInfo[]; onDone: () =>
       </div>
     );
   }
+  if (k.auth === 'oauth') return <OAuthSetup kind={k} onBack={() => setKid('')} />;
   return (
     <form className="stack" onSubmit={submit}>
       <div className="row"><button type="button" className="linklike" onClick={() => setKid('')}>All types</button><strong>{k.name}</strong></div>
@@ -142,6 +177,136 @@ function AddChannel({ kinds, onDone }: { kinds: ChannelKindInfo[]; onDone: () =>
       </Field>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="row"><span className="spacer" /><button className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Check and add'}</button></div>
+    </form>
+  );
+}
+
+/** Sign-in channels: the user's own developer app first (once per platform), then the platform's sign-in page. */
+function OAuthSetup({ kind, onBack }: { kind: ChannelKindInfo; onBack: () => void }) {
+  const toast = useToast();
+  const [info, setInfo] = useState<OAuthPlatformInfo | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = () => api<{ platforms: OAuthPlatformInfo[] }>('/api/oauth/apps').then((r) => setInfo(r.platforms.find((p) => p.id === kind.id) ?? null));
+  useEffect(() => { void load(); }, [kind.id]);
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/oauth/apps/${kind.id}`, { method: 'PUT', json: f });
+      setEditing(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function connect() {
+    setBusy(true);
+    setError('');
+    try { await startSignIn(kind.id); } catch (err) { setError(err instanceof Error ? err.message : 'Could not start.'); setBusy(false); }
+  }
+
+  const head = <div className="row"><button type="button" className="linklike" onClick={onBack}>All types</button><strong>{kind.name}</strong></div>;
+  if (!info) return <div className="stack">{head}<p className="muted" aria-busy="true">Loading…</p></div>;
+  if (info.app && !editing) {
+    return (
+      <div className="stack">
+        {head}
+        <p className="muted row">
+          Your app {info.app.clientId}
+          <HelpTip label="Why my own app?">Posting goes through a developer app you own, so no one else's limits or review apply. The secret is encrypted and never shown again.</HelpTip>
+        </p>
+        {kind.needsImage && <p className="muted">Posts here need an image.</p>}
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <div className="row">
+          <button type="button" className="btn btn-quiet" onClick={() => setEditing(true)}>Change app</button>
+          <span className="spacer" />
+          <button type="button" className="btn btn-primary" onClick={connect} disabled={busy}><LogIn aria-hidden />{busy ? 'Opening…' : `Sign in with ${info.name}`}</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <form className="stack" onSubmit={save}>
+      {head}
+      <p className="muted row">
+        Add your own {info.name} app
+        <HelpTip label={`Set up ${info.name}`}>{info.setup}</HelpTip>
+      </p>
+      <a className="notice" href={info.console} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open the developer console</a>
+      <Field label="Redirect URL" help="Paste this into your app's allowed redirect URLs.">
+        <div className="row">
+          <input className="input" readOnly aria-label="Redirect URL" value={info.redirectUri} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="btn btn-ghost btn-icon" aria-label="Copy redirect URL"
+            onClick={() => navigator.clipboard.writeText(info.redirectUri).then(() => toast('Copied.'), () => toast('Copy failed.', true))}><Copy aria-hidden /></button>
+        </div>
+      </Field>
+      <Field label={kind.id === 'tiktok' ? 'Client key' : 'Client ID'}>
+        <input className="input" name="clientId" required autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={200} defaultValue={info.app?.clientId} />
+      </Field>
+      <Field label="Client secret">
+        <input className="input" name="clientSecret" type="password" required autoComplete="off" spellCheck={false} maxLength={300} />
+      </Field>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row">
+        {info.app && <button type="button" className="btn btn-quiet" onClick={() => setEditing(false)}>Cancel</button>}
+        <span className="spacer" />
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save app'}</button>
+      </div>
+    </form>
+  );
+}
+
+function PickAccount({ grantId, onDone }: { grantId: string; onDone: (msg?: string) => void }) {
+  const [grant, setGrant] = useState<OAuthGrant | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<OAuthGrant>(`/api/oauth/grants/${grantId}`).then(setGrant, (e) => setError(e instanceof Error ? e.message : 'That sign-in expired.'));
+  }, [grantId]);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/oauth/grants/${grantId}`, { method: 'POST', json: f });
+      onDone(`${grant?.name ?? 'Channel'} connected.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not connect.');
+      setBusy(false);
+    }
+  }
+
+  if (!grant) return error ? <div className="stack"><p className="field-error" role="alert">{error}</p><div className="row"><span className="spacer" /><button className="btn btn-quiet" onClick={() => onDone()}>Close</button></div></div> : <p className="muted" aria-busy="true">Loading…</p>;
+  return (
+    <form className="stack" onSubmit={submit}>
+      <fieldset className="fieldset">
+        <legend>{grant.name}</legend>
+        {grant.accounts.map((a, i) => (
+          <label key={a.id} className="check-row">
+            <input type="radio" name="accountId" value={a.id} defaultChecked={i === 0} required />
+            <span>{a.name}</span>
+          </label>
+        ))}
+      </fieldset>
+      {grant.target && (
+        <Field label={grant.target.label}>
+          <input className="input" name="target" required placeholder={grant.target.placeholder} autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={30} />
+        </Field>
+      )}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row"><span className="spacer" /><button className="btn btn-primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></div>
     </form>
   );
 }

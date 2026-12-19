@@ -1,0 +1,153 @@
+import { ExternalLink, LogOut, Send, Trash2, Unlink } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { Field } from '../components/Field';
+import { Sheet } from '../components/Sheet';
+import { HelpTip } from '../components/HelpTip';
+import { useToast } from '../components/Toast';
+import { api, type TelegramStatus } from '../lib/api';
+import { useSession } from '../lib/session';
+import { ago } from '../lib/time';
+
+export function Settings() {
+  const { me, signOut } = useSession();
+  const nav = useNavigate();
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <>
+      <div className="page-head"><h1>Settings</h1></div>
+      <div className="stack">
+        <TelegramCard />
+        <section className="panel settings-card" aria-labelledby="acct-head">
+          <h2 id="acct-head">Account</h2>
+          <div className="list-sub"><span>{me?.user.name}</span><span>{me?.user.email}</span></div>
+          <div className="row">
+            <button className="btn btn-quiet" onClick={async () => { await signOut(); nav('/sign-in'); }}><LogOut aria-hidden />Sign out</button>
+            <span className="spacer" />
+            <button className="btn btn-ghost danger-text" onClick={() => setDeleting(true)}><Trash2 aria-hidden />Delete account</button>
+          </div>
+          <div className="list-sub"><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></div>
+        </section>
+      </div>
+      <Sheet open={deleting} onClose={() => setDeleting(false)} title="Delete account?">
+        {deleting && <DeleteAccount email={me?.user.email ?? ''} onCancel={() => setDeleting(false)} onDone={() => { window.location.assign('/sign-in'); }} />}
+      </Sheet>
+    </>
+  );
+}
+
+function TelegramCard() {
+  const toast = useToast();
+  const [st, setSt] = useState<TelegramStatus | null>(null);
+  const [code, setCode] = useState<{ code: string; url: string | null; expiresAt: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+
+  const load = () => api<TelegramStatus>('/api/telegram').then((s) => { setSt(s); return s; });
+  useEffect(() => { void load(); return () => window.clearInterval(timer.current); }, []);
+
+  async function link() {
+    setBusy(true);
+    try {
+      const r = await api<{ code: string; url: string | null; expiresAt: number }>('/api/telegram/link', { method: 'POST', json: {} });
+      setCode(r);
+      // Watch for the link to land (the user taps Start in Telegram), up to the code's lifetime.
+      window.clearInterval(timer.current);
+      timer.current = window.setInterval(async () => {
+        const s = await load().catch(() => null);
+        if (s?.linked || Date.now() > r.expiresAt) {
+          window.clearInterval(timer.current);
+          setCode(null);
+          if (s?.linked) toast('Telegram linked.');
+        }
+      }, 3000);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function test() {
+    try {
+      await api('/api/telegram/test', { method: 'POST', json: {} });
+      toast('Sent. Check Telegram.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+  }
+
+  async function unlink() {
+    await api('/api/telegram/link', { method: 'DELETE' });
+    toast('Unlinked.');
+    void load();
+  }
+
+  return (
+    <section className="panel settings-card" aria-labelledby="tg-head">
+      <h2 id="tg-head">
+        <Send aria-hidden className="muted" />Telegram
+        <HelpTip label="Telegram">Get new drafts with Approve and Skip buttons, and an alert when a post fails.</HelpTip>
+      </h2>
+      {st === null ? <p className="small muted" aria-busy="true">Loading…</p>
+        : !st.ready ? (
+          <p className="small muted row">
+            Not set up on this server
+            <HelpTip label="Server setup">The server owner sets TG_BOT_TOKEN and TG_WEBHOOK_SECRET. See the deploy notes.</HelpTip>
+          </p>
+        ) : st.linked ? (
+          <>
+            <div className="list-sub">
+              <span className="row"><span className="dot dot-ok" aria-hidden />Linked</span>
+              {st.linked.username && <span>{st.linked.username}</span>}
+              <span>{ago(st.linked.linkedAt)}</span>
+            </div>
+            <div className="row">
+              <button className="btn btn-quiet" onClick={test}>Send test</button>
+              <span className="spacer" />
+              <button className="btn btn-ghost" onClick={unlink}><Unlink aria-hidden />Unlink</button>
+            </div>
+          </>
+        ) : code ? (
+          <>
+            <div className="code-box num" aria-label="Link code">{code.code}</div>
+            {code.url && <a className="btn btn-primary btn-block" href={code.url} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open Telegram</a>}
+            <p className="small muted">Or send <span className="num">/start {code.code}</span>{st.bot ? ` to @${st.bot}` : ''}. Expires in 10 min.</p>
+          </>
+        ) : (
+          <div className="row"><button className="btn btn-primary" onClick={link} disabled={busy}>Link Telegram</button></div>
+        )}
+    </section>
+  );
+}
+
+function DeleteAccount({ email, onCancel, onDone }: { email: string; onCancel: () => void; onDone: () => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/account', { method: 'DELETE', json: { confirm: new FormData(e.currentTarget).get('confirm') } });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete.');
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="stack" onSubmit={submit}>
+      <p>Everything goes: channels, keys, drafts, images, rules and the Telegram link. This can't be undone.</p>
+      <Field label={`Type ${email} to confirm`}>
+        <input className="input" name="confirm" type="email" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
+      </Field>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row">
+        <button type="button" className="btn btn-quiet" onClick={onCancel}>Cancel</button>
+        <span className="spacer" />
+        <button className="btn btn-danger" disabled={busy}>{busy ? 'Deleting…' : 'Delete account'}</button>
+      </div>
+    </form>
+  );
+}

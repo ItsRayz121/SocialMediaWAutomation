@@ -11,6 +11,10 @@ export interface Env {
   PIXABAY_KEY?: string;
   UNSPLASH_KEY?: string;
   INGEST_SECRET?: string; // HMAC secret shared with the GitHub Actions fetcher. Worker secret only.
+  TG_BOT_TOKEN?: string; // the app's own companion bot. Worker secret only.
+  TG_WEBHOOK_SECRET?: string; // sent by Telegram in x-telegram-bot-api-secret-token. Worker secret only.
+  TG_BOT_USERNAME?: string; // public bot name for t.me links (var)
+  APP_URL?: string; // public app address for links in messages; defaults to BETTER_AUTH_URL
 }
 
 export interface Vars {

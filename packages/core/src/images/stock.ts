@@ -38,7 +38,7 @@ export interface StockImage {
 
 export function buildStockRequest(p: StockProviderId, q: string, key: string | undefined): { url: string; headers: Record<string, string> } {
   const query = encodeURIComponent(q.trim().slice(0, 100)).replace(/%20/g, '+');
-  const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'ContentAutopilot/1.0 (image search)' };
+  const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'Quilark/1.0 (image search)' };
   switch (p) {
     case 'openverse': return { url: `https://api.openverse.org/v1/images/?q=${query}&page_size=24&mature=false`, headers };
     case 'wikimedia': return {

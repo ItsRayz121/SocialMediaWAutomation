@@ -3,7 +3,7 @@ Prints FAIL lines for feeds that don't answer with a feed. Templates ({param}) a
 import json, sys, re, gzip, glob, os, concurrent.futures as cf, urllib.request
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', 'catalog', 'sources')
-UA = 'Mozilla/5.0 (compatible; ContentAutopilotCatalogCheck/1.0)'
+UA = 'Mozilla/5.0 (compatible; QuilarkCatalogCheck/1.0)'
 
 def check(src):
     req = urllib.request.Request(src['url'], headers={'User-Agent': UA, 'Accept': 'application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8', 'Accept-Encoding': 'gzip'})

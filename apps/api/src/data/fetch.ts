@@ -17,7 +17,7 @@ export interface SafeResponse {
   bytes?: Uint8Array; // set when binary: true
 }
 
-const UA = 'ContentAutopilot/1.0 (feed reader)';
+const UA = 'Quilark/1.0 (feed reader)';
 
 async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
   if (!res.body) return new Uint8Array(0);

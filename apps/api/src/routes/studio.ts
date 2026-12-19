@@ -49,7 +49,7 @@ async function ownPrompt(env: Env, ws: string, id: string) {
   return env.DB.prepare('SELECT * FROM prompt WHERE id = ? AND workspace_id = ?').bind(id, ws).first<PromptRow>();
 }
 
-async function resolvePrompt(env: Env, ws: string, id: string): Promise<PromptTemplate | null> {
+export async function resolvePrompt(env: Env, ws: string, id: string): Promise<PromptTemplate | null> {
   const lib = LIB_BY_ID.get(id);
   if (lib) return lib;
   const row = await ownPrompt(env, ws, id);
@@ -96,7 +96,7 @@ studio.delete('/prompts/:id', async (c) => {
 
 interface Style { houseStyle: string; banned: string[]; tone: string; audience: string }
 
-async function getStyle(env: Env, ws: string): Promise<Style> {
+export async function getStyle(env: Env, ws: string): Promise<Style> {
   const r = await env.DB.prepare('SELECT * FROM style WHERE workspace_id = ?').bind(ws).first<any>();
   return r ? { houseStyle: r.house_style, banned: JSON.parse(r.banned_json), tone: r.tone, audience: r.audience } : { houseStyle: '', banned: [], tone: '', audience: '' };
 }

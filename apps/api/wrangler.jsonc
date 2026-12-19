@@ -1,23 +1,25 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "content-autopilot",
+  "name": "quilark",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "../web/dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/m/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "content-autopilot", "database_id": "local-dev-placeholder", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "quilark", "database_id": "local-dev-placeholder", "migrations_dir": "migrations" }
   ],
-  // Sends due posts. 288 runs/day; each exits after one query when nothing is due.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // 1) Publisher: sends due posts. 2) Automations: scans rules, drafts one item. 288 runs/day each (2 of the 5 free
+  // cron triggers); both exit after a few small queries when there is nothing to do. Keep 2) equal to AUTOMATION_CRON.
+  "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"] },
   "vars": {
     "ENVIRONMENT": "development",
     "BETTER_AUTH_URL": "http://localhost:8787",
     "TRUSTED_ORIGINS": "http://localhost:8787,http://localhost:5173"
   }
-  // Secrets (never here): VAULT_KEY, BETTER_AUTH_SECRET. Local: apps/api/.dev.vars. Prod: `wrangler secret put`.
+  // Optional var: TG_BOT_USERNAME (companion bot name, for t.me links).
+  // Secrets (never here): VAULT_KEY, BETTER_AUTH_SECRET, INGEST_SECRET, TG_BOT_TOKEN, TG_WEBHOOK_SECRET. Local: apps/api/.dev.vars. Prod: `wrangler secret put`.
 }

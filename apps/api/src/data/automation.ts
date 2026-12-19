@@ -1,0 +1,308 @@
+import {
+  CHANNEL_KINDS,  approvalKeyboard, approvalText, buildDraftRequest, countFor, hhmm, lintText, localMinutes, variantFor, matchesKeywords, nextAllowed, PLATFORMS,
+  ProviderError, runWithFallback, type PlatformId, type Quiet, type RuleMode,
+} from '@autopilot/core';
+import type { Env } from '../env';
+import { newId, now } from '../ids';
+import { getStyle, resolvePrompt } from '../routes/studio';
+import { loadChain } from './chains';
+import { channelPlatform, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
+import { appUrl, closeMessage, linkedChat, notify } from './telegram';
+
+// Free plan: 50 subrequests per invocation, D1 queries included. One tick scans up to 3 rules (~3 each) and drafts
+// one item (~12 D1 + up to 6 AI calls + 3 for Telegram), which stays under ~35.
+const RULES_PER_TICK = 3;
+// Rows read per rule per scan. A full window moves the cursor only to its last row, so the rest is read next time.
+const SCAN_WINDOW = 200;
+const SCAN_EVERY_MS = 4 * 60_000;
+const STUCK_MS = 10 * 60_000;
+const MAX_REGEN = 3;
+const PAUSE_AFTER_FAILS = 3;
+// At most 2 links of the fallback chain per version, so a broken chain can't burn the budget.
+const CHAIN_LINKS = 2;
+
+export interface RuleRow {
+  id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
+  prompt_id: string; channel_ids_json: string; mode: RuleMode; daily_cap: number; quiet_start: number | null; quiet_end: number | null;
+  tz: string; max_slop: number; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
+}
+export interface RunRow {
+  id: string; workspace_id: string; rule_id: string; item_id: string; item_title: string; draft_id: string | null; status: string;
+  reason: string | null; slop: number | null; regen: number; tg_message_id: number | null; drafted_at: number | null; created_at: number; updated_at: number;
+}
+
+export const quietOf = (r: RuleRow): Quiet | null =>
+  r.quiet_start === null || r.quiet_end === null || r.quiet_start === r.quiet_end ? null : { start: r.quiet_start, end: r.quiet_end };
+
+export const ruleOut = (r: RuleRow) => ({
+  id: r.id, name: r.name, enabled: r.enabled === 1, sourceIds: JSON.parse(r.source_ids_json) as string[],
+  include: JSON.parse(r.include_json) as string[], exclude: JSON.parse(r.exclude_json) as string[], promptId: r.prompt_id,
+  channelIds: JSON.parse(r.channel_ids_json) as string[], mode: r.mode, dailyCap: r.daily_cap, quiet: quietOf(r), tz: r.tz,
+  maxSlop: r.max_slop, pausedReason: r.paused_reason, createdAt: r.created_at,
+});
+
+export const runOut = (r: RunRow & { rule_name?: string }) => ({
+  id: r.id, ruleId: r.rule_id, ruleName: r.rule_name, itemTitle: r.item_title, draftId: r.draft_id, status: r.status,
+  reason: r.reason, slop: r.slop, regen: r.regen, createdAt: r.created_at, updatedAt: r.updated_at,
+});
+
+const setRun = (env: Env, id: string, fields: Partial<Pick<RunRow, 'status' | 'reason' | 'slop' | 'draft_id' | 'tg_message_id' | 'drafted_at' | 'regen'>>) => {
+  const keys = Object.keys(fields) as (keyof typeof fields)[];
+  return env.DB.prepare(`UPDATE automation_run SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
+    .bind(...keys.map((k) => fields[k] ?? null), now(), id);
+};
+
+// ---------- Scan ----------
+
+interface Hit { id: string; title: string; summary: string; inc: string; exc: string; wsid: string; fetched_at: number }
+
+/** Turns new items into pending runs for a few rules that are due a scan. */
+export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<number> {
+  const t = now();
+  const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE enabled = 1 AND last_scan_at < ? ORDER BY last_scan_at LIMIT ?')
+    .bind(t - SCAN_EVERY_MS, limit).all<RuleRow>();
+  let created = 0;
+  for (const rule of rules) {
+    const { results } = await env.DB.prepare(
+      `SELECT i.id, i.title, i.summary, i.fetched_at, ws.include_json AS inc, ws.exclude_json AS exc, ws.id AS wsid
+       FROM item i JOIN workspace_source ws ON ws.source_id = i.source_id AND ws.workspace_id = ?1 AND ws.enabled = 1
+       LEFT JOIN item_state st ON st.workspace_id = ?1 AND st.item_id = i.id
+       WHERE i.fetched_at > ?2 AND (st.state IS NULL OR st.state = 'saved')
+       ORDER BY i.fetched_at, i.id LIMIT ${SCAN_WINDOW}`,
+    ).bind(rule.workspace_id, rule.last_scan_at).all<Hit>();
+    // Items of one ingest batch share fetched_at. On a full window, stop just before the last timestamp so its
+    // remaining rows are read next time (runs are unique per rule and item, so re-reading is harmless).
+    const last = results.at(-1)?.fetched_at;
+    const cursor = results.length < SCAN_WINDOW || last === undefined ? t : Math.max(rule.last_scan_at, last - 1);
+    const only = new Set(JSON.parse(rule.source_ids_json) as string[]);
+    const filter = { include: JSON.parse(rule.include_json) as string[], exclude: JSON.parse(rule.exclude_json) as string[] };
+    const hits = results
+      .filter((h) => !only.size || only.has(h.wsid))
+      .filter((h) => matchesKeywords(h, { include: JSON.parse(h.inc), exclude: JSON.parse(h.exc) }) && matchesKeywords(h, filter));
+    await env.DB.batch([
+      ...hits.map((h) => env.DB.prepare(
+        `INSERT OR IGNORE INTO automation_run (id, workspace_id, rule_id, item_id, item_title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      ).bind(newId('ar'), rule.workspace_id, rule.id, h.id, h.title.slice(0, 200), t, t)),
+      env.DB.prepare('UPDATE rule SET last_scan_at = ? WHERE id = ?').bind(cursor, rule.id),
+    ]);
+    created += hits.length;
+  }
+  return created;
+}
+
+// ---------- Draft ----------
+
+async function ruleChannels(env: Env, rule: RuleRow) {
+  const ids = JSON.parse(rule.channel_ids_json) as string[];
+  if (!ids.length) return [];
+  const { results } = await env.DB.prepare(`SELECT id, kind, label, config_json FROM channel WHERE workspace_id = ? AND id IN (${ids.map(() => '?').join(',')})`)
+    .bind(rule.workspace_id, ...ids).all<Pick<ChannelRow, 'id' | 'kind' | 'label' | 'config_json'>>();
+  return results;
+}
+
+/** Writes every platform version with the user's own AI chain. Throws ProviderError when the chain fails. */
+async function writeVariants(env: Env, ws: string, rule: RuleRow, platforms: PlatformId[], item: { title: string; summary: string; url: string }) {
+  const prompt = await resolvePrompt(env, ws, rule.prompt_id);
+  if (!prompt) throw new ProviderError(400, 'The rule’s prompt was deleted.');
+  const chain = (await loadChain(env, ws, 'draft')).slice(0, CHAIN_LINKS);
+  if (!chain.length) throw new ProviderError(400, 'Add an AI key and pick a draft model first.');
+  const style = await getStyle(env, ws);
+  const variants: Record<string, string> = {};
+  let slop = 0;
+  for (const platform of platforms) {
+    const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item });
+    const text = (await runWithFallback(chain, req)).text.trim();
+    variants[platform] = text;
+    slop = Math.max(slop, lintText(text, { platform, banned: style.banned }).score);
+  }
+  const over = platforms.find((p) => countFor(p, variants[p] ?? '') > PLATFORMS[p].limit);
+  return { variants, slop, over };
+}
+
+async function noteFailure(env: Env, rule: RuleRow, reason: string) {
+  const fails = rule.fail_count + 1;
+  if (fails >= PAUSE_AFTER_FAILS) {
+    await env.DB.prepare('UPDATE rule SET fail_count = ?, enabled = 0, paused_reason = ?, updated_at = ? WHERE id = ?').bind(fails, reason, now(), rule.id).run();
+    await notify(env, rule.workspace_id, `Rule paused · ${rule.name}\n${reason}\n\nFix it, then turn the rule back on.`);
+  } else {
+    await env.DB.prepare('UPDATE rule SET fail_count = ? WHERE id = ?').bind(fails, rule.id).run();
+  }
+}
+
+async function sendApproval(env: Env, run: RunRow, rule: RuleRow, d: { title: string; text: string; slop: number; platforms: PlatformId[]; url: string | null; note?: string }) {
+  const msgId = await notify(env, rule.workspace_id, approvalText({ rule: rule.name, ...d }), approvalKeyboard(run.id, run.draft_id!, appUrl(env)));
+  if (msgId) await setRun(env, run.id, { tg_message_id: msgId }).run();
+}
+
+/** Drafts one pending run, then asks for approval or queues it, by the rule's mode and limits. */
+export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 'queued' | 'skipped' | 'capped' | 'failed'> {
+  const ws = claimed.workspace_id;
+  const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id).first<RuleRow>();
+  if (!rule || !rule.enabled) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Rule is off.' }).run(); return 'skipped'; }
+  const t = now();
+  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND drafted_at > ?').bind(rule.id, t - 86_400_000).first<{ n: number }>();
+  if ((used?.n ?? 0) >= rule.daily_cap) { await setRun(env, claimed.id, { status: 'capped', reason: `Daily limit of ${rule.daily_cap} reached.` }).run(); return 'capped'; }
+  const item = await env.DB.prepare('SELECT id, title, url, summary FROM item WHERE id = ?').bind(claimed.item_id).first<{ id: string; title: string; url: string; summary: string }>();
+  if (!item) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Item expired.' }).run(); return 'skipped'; }
+  const existing = await env.DB.prepare('SELECT id FROM draft WHERE workspace_id = ? AND item_id = ? LIMIT 1').bind(ws, item.id).first();
+  if (existing) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Already drafted.' }).run(); return 'skipped'; }
+  const chans = await ruleChannels(env, rule);
+  const all = [...new Set(chans.map(channelPlatform))];
+  const platforms = all.length > 1 ? all.filter((p) => p !== 'webhook') : all;
+  if (!platforms.length) { await setRun(env, claimed.id, { status: 'failed', reason: 'The rule’s channels were removed.' }).run(); await noteFailure(env, rule, 'The rule’s channels were removed.'); return 'failed'; }
+
+  await setRun(env, claimed.id, { drafted_at: t }).run();
+  let out: Awaited<ReturnType<typeof writeVariants>>;
+  try {
+    out = await writeVariants(env, ws, rule, platforms, item);
+  } catch (e) {
+    const reason = e instanceof ProviderError ? e.message : 'Drafting failed.';
+    await setRun(env, claimed.id, { status: 'failed', reason }).run();
+    await noteFailure(env, rule, reason);
+    return 'failed';
+  }
+  const draftId = newId('dr');
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO draft (id, workspace_id, item_id, title, source_title, source_url, source_summary, prompt_id, platforms_json, variants_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(draftId, ws, item.id, item.title.slice(0, 200), item.title, item.url, item.summary, rule.prompt_id, JSON.stringify(platforms), JSON.stringify(out.variants), t, t),
+    env.DB.prepare(
+      `INSERT INTO item_state (workspace_id, item_id, state, updated_at) VALUES (?, ?, 'drafted', ?)
+       ON CONFLICT(workspace_id, item_id) DO UPDATE SET state = 'drafted', updated_at = excluded.updated_at`,
+    ).bind(ws, item.id, t),
+    env.DB.prepare('UPDATE rule SET fail_count = 0 WHERE id = ?').bind(rule.id),
+    setRun(env, claimed.id, { draft_id: draftId, slop: out.slop }),
+  ]);
+  const run: RunRow = { ...claimed, draft_id: draftId, slop: out.slop };
+  const first = out.variants[platforms[0]!] ?? '';
+  const msg = { title: item.title, text: first, slop: out.slop, platforms, url: item.url };
+
+  // Autopilot only when every version passes the slop limit and fits; anything else waits for a person.
+  let hold: string | null = null;
+  if (rule.mode === 'approve') { /* always ask */ } else if (out.over) hold = `Over the ${PLATFORMS[out.over].name} limit.`;
+  else if (out.slop > rule.max_slop) hold = `Slop ${out.slop} is over your limit of ${rule.max_slop}.`;
+
+  if (rule.mode === 'auto' && !hold) {
+    const at = nextAllowed(now(), quietOf(rule), rule.tz);
+    const q = await queueDraft(env, ws, draftId, postable(chans, out.variants, platforms, false), at);
+    if (q.ok) {
+      await setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: out.slop, reason: 'Autopilot' }).run();
+      await refreshDraftStatus(env, draftId);
+      await notify(env, ws, `Queued · ${rule.name}\n${item.title.slice(0, 200)}\nPosts at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz}).`);
+      return 'queued';
+    }
+    hold = q.error;
+  }
+  await setRun(env, run.id, { status: 'awaiting', draft_id: draftId, slop: out.slop, reason: hold }).run();
+  await sendApproval(env, run, rule, { ...msg, note: hold ?? undefined });
+  return 'awaiting';
+}
+
+/** Channels whose platform has text in the draft (a channel added to the rule later may have none). */
+/** Channels that can take this draft: they have text for it, and an image if the platform needs one. */
+function postable(chans: Pick<ChannelRow, 'id' | 'kind' | 'config_json'>[], variants: Record<string, string>, order: PlatformId[], hasMedia: boolean) {
+  return chans.filter((c) => variantFor(channelPlatform(c), variants, order) && (hasMedia || !CHANNEL_KINDS[c.kind].needsImage)).map((c) => c.id);
+}
+
+// ---------- Decisions (app and bot) ----------
+
+export type Decision = { ok: true; text: string; at?: number } | { ok: false; error: string };
+
+async function loadRun(env: Env, ws: string, id: string) {
+  return env.DB.prepare('SELECT r.*, u.name AS rule_name FROM automation_run r JOIN rule u ON u.id = r.rule_id WHERE r.id = ? AND r.workspace_id = ?')
+    .bind(id, ws).first<RunRow & { rule_name: string }>();
+}
+
+/** Queues an awaiting draft to the rule's channels, now or after a delay, moved out of quiet hours. */
+export async function approveRun(env: Env, ws: string, id: string, delayMs = 0): Promise<Decision> {
+  const claimed = await env.DB.prepare("UPDATE automation_run SET status = 'queued', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'awaiting' RETURNING *")
+    .bind(now(), id, ws).first<RunRow>();
+  if (!claimed) return { ok: false, error: 'Already handled.' };
+  const close = async (status: 'skipped' | 'queued', reason: string) => { await setRun(env, id, { status, reason }).run(); return { ok: false as const, error: reason }; };
+  const revert = async (error: string) => { await setRun(env, id, { status: 'awaiting', reason: error }).run(); return { ok: false as const, error }; };
+  const draft = claimed.draft_id
+    ? await env.DB.prepare('SELECT variants_json, platforms_json, media_json FROM draft WHERE id = ? AND workspace_id = ?').bind(claimed.draft_id, ws).first<{ variants_json: string; platforms_json: string; media_json: string }>()
+    : null;
+  if (!draft) return close('skipped', 'Draft was deleted.');
+  // Published by hand from Studio already: never post it twice.
+  const posted = await env.DB.prepare("SELECT 1 FROM post WHERE draft_id = ? AND status != 'canceled' LIMIT 1").bind(claimed.draft_id).first();
+  if (posted) return close('queued', 'Already published from Studio.');
+  const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id).first<RuleRow>();
+  const chans = rule ? await ruleChannels(env, rule) : [];
+  const ids = postable(chans, JSON.parse(draft.variants_json), JSON.parse(draft.platforms_json), JSON.parse(draft.media_json).length > 0);
+  if (!rule || !ids.length) return revert('No channel on this rule has text in the draft. Edit it in Studio.');
+  const at = nextAllowed(now() + delayMs, quietOf(rule), rule.tz);
+  const q = await queueDraft(env, ws, claimed.draft_id!, ids, at);
+  if (!q.ok) return revert(q.error);
+  await setRun(env, id, { reason: delayMs ? 'Approved for later' : 'Approved' }).run();
+  await refreshDraftStatus(env, claimed.draft_id!);
+  const when = at - now() < 6 * 60_000 ? 'within 5 min' : `at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz})`;
+  return { ok: true, text: `Approved. Posts ${when}.`, at };
+}
+
+export async function skipRun(env: Env, ws: string, id: string): Promise<Decision> {
+  const r = await env.DB.prepare("UPDATE automation_run SET status = 'skipped', reason = 'Skipped', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'awaiting' RETURNING id")
+    .bind(now(), id, ws).first();
+  return r ? { ok: true, text: 'Skipped.' } : { ok: false, error: 'Already handled.' };
+}
+
+/** Writes the draft again and sends a fresh approval message. */
+export async function regenerateRun(env: Env, ws: string, id: string): Promise<Decision> {
+  const peek = await loadRun(env, ws, id);
+  if (!peek || peek.status !== 'awaiting' || !peek.draft_id) return { ok: false, error: 'Already handled.' };
+  if (peek.regen >= MAX_REGEN) return { ok: false, error: `Limit is ${MAX_REGEN} rewrites. Edit it in the app.` };
+  // Claim it while writing, so Approve or Skip can't act on text that is about to change.
+  const claimed = await env.DB.prepare("UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = ? AND status = 'awaiting' RETURNING id").bind(now(), id).first();
+  if (!claimed) return { ok: false, error: 'Already handled.' };
+  const run = peek;
+  const release = () => setRun(env, id, { status: 'awaiting' }).run();
+  const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(run.rule_id).first<RuleRow>();
+  const draft = await env.DB.prepare('SELECT source_title, source_url, source_summary, platforms_json, revision FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
+    .first<{ source_title: string | null; source_url: string | null; source_summary: string | null; platforms_json: string; revision: number }>();
+  if (!rule || !draft) { await setRun(env, id, { status: 'skipped', reason: 'Draft was deleted.' }).run(); return { ok: false, error: 'Draft was deleted.' }; }
+  const platforms = JSON.parse(draft.platforms_json) as PlatformId[];
+  const item = { title: draft.source_title ?? run.item_title, summary: draft.source_summary ?? '', url: draft.source_url ?? '' };
+  try {
+    const out = await writeVariants(env, ws, rule, platforms, item);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE draft SET variants_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?').bind(JSON.stringify(out.variants), now(), run.draft_id),
+      setRun(env, id, { status: 'awaiting', regen: run.regen + 1, slop: out.slop, tg_message_id: null }),
+    ]);
+    await sendApproval(env, { ...run, regen: run.regen + 1 }, rule, { title: item.title, text: out.variants[platforms[0]!] ?? '', slop: out.slop, platforms, url: item.url || null });
+    return { ok: true, text: 'Rewritten. New version sent.' };
+  } catch (e) {
+    await release();
+    return { ok: false, error: e instanceof ProviderError ? e.message : 'Drafting failed.' };
+  }
+}
+
+/** Edits the Telegram message of a run once it's decided in the app, so stale buttons don't linger. */
+export async function closeRunMessage(env: Env, ws: string, run: Pick<RunRow, 'tg_message_id' | 'item_title'>, outcome: string) {
+  if (!run.tg_message_id) return;
+  const link = await linkedChat(env, ws);
+  if (link) await closeMessage(env, link.chat_id, run.tg_message_id, `${run.item_title}\n\n${outcome}`);
+}
+
+// ---------- Cron ----------
+
+/** Must match the second entry of triggers.crons in wrangler.jsonc. (The Worker entry may only export handlers.) */
+export const AUTOMATION_CRON = '2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
+
+/** Automation cron, every 5 minutes (offset from the publisher). */
+export async function runAutomation(env: Env) {
+  const t = now();
+  await env.DB.prepare(
+    `UPDATE automation_run SET status = CASE WHEN draft_id IS NOT NULL THEN 'awaiting' ELSE 'failed' END,
+       reason = CASE WHEN draft_id IS NOT NULL THEN 'Check this one: it was interrupted.' ELSE 'Timed out.' END, updated_at = ?
+     WHERE status = 'drafting' AND updated_at < ?`,
+  ).bind(t, t - STUCK_MS).run();
+  const scanned = await scanRules(env);
+  const claimed = await env.DB.prepare(
+    `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
+       SELECT id FROM automation_run WHERE status = 'pending' ORDER BY created_at LIMIT 1
+     ) RETURNING *`,
+  ).bind(t).first<RunRow>();
+  const outcome = claimed ? await draftRun(env, claimed) : null;
+  return { scanned, outcome };
+}

@@ -11,6 +11,13 @@ import { ingest } from './routes/ingest';
 import { studio } from './routes/studio';
 import { media } from './routes/media';
 import { publish, runScheduled } from './routes/publish';
+import { automations } from './routes/automations';
+import { telegram, telegramWebhook } from './routes/telegram';
+import { oauth, oauthCallback } from './routes/oauth';
+import { account } from './routes/account';
+import { AUTOMATION_CRON, runAutomation } from './data/automation';
+import { mediaKey } from './data/oauth';
+import { verifyMediaPath } from '@autopilot/core';
 
 const app = new Hono<AppEnv>();
 
@@ -20,10 +27,12 @@ const ingestLimit = bodyLimit({ maxSize: 512 * 1024, onError: tooLarge });
 const uploadLimit = bodyLimit({ maxSize: 1_500_000, onError: tooLarge });
 
 app.use('/api/*', securityHeaders);
-// The fetcher is not a browser: it is authenticated by HMAC, so it skips the origin check.
+// The fetcher (HMAC) and Telegram (secret token header) are not browsers, so they skip the origin check.
 app.use('/api/*', (c, next) =>
   c.req.path.startsWith('/api/ingest')
     ? ingestLimit(c, next)
+    : c.req.path === '/api/telegram/webhook'
+    ? browserLimit(c, next)
     : originCheck(c, async () => {
       // bodyLimit answers 413 by returning a Response: keep it, or Hono reports an unfinished context (500).
       const res = await (c.req.path === '/api/media/upload' ? uploadLimit : browserLimit)(c, next);
@@ -31,6 +40,22 @@ app.use('/api/*', (c, next) =>
     }));
 
 app.route('/api/ingest', ingest);
+app.route('/api/telegram/webhook', telegramWebhook);
+app.route('/api/oauth/callback', oauthCallback);
+
+// Signed one-hour links to uploaded images, for platforms that fetch images themselves. Nothing else is public.
+app.get('/m/:id/:exp/:sig', async (c) => {
+  const { id, exp, sig } = c.req.param();
+  const nope = () => c.body(null, 404, { 'cache-control': 'no-store' });
+  if (!/^md_[a-f0-9]{32}$/.test(id) || !(await verifyMediaPath(mediaKey(c.env), id, exp, sig))) return nope();
+  const row = await c.env.DB.prepare('SELECT m.mime, b.data FROM media m JOIN media_blob b ON b.media_id = m.id WHERE m.id = ?')
+    .bind(id).first<{ mime: string; data: ArrayBuffer | number[] }>();
+  if (!row || !/^image\/(jpeg|png|webp|gif)$/.test(row.mime)) return nope();
+  return c.body(new Uint8Array(row.data as ArrayBuffer), 200, {
+    'content-type': row.mime, 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=3600',
+    'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin',
+  });
+});
 
 app.on(['GET', 'POST'], '/api/auth/*', (c) => createAuth(c.env).handler(c.req.raw));
 
@@ -49,6 +74,10 @@ api.route('/', sources);
 api.route('/', studio);
 api.route('/', media);
 api.route('/', publish);
+api.route('/', automations);
+api.route('/', telegram);
+api.route('/', oauth);
+api.route('/', account);
 
 app.route('/api', api);
 
@@ -59,8 +88,13 @@ app.onError((err, c) => {
   return c.json({ error: 'Something went wrong' }, 500);
 });
 
-// Cron (wrangler.jsonc triggers): sends due posts. Logs counts only, never post text or errors with data.
-const scheduled: ExportedHandlerScheduledHandler<AppEnv['Bindings']> = (_event, env, ctx) => {
+// Crons (wrangler.jsonc): the publisher on */5, automations on the minutes between. Each gets its own subrequest budget.
+// Logs counts only, never post text or errors with data.
+const scheduled: ExportedHandlerScheduledHandler<AppEnv['Bindings']> = (event, env, ctx) => {
+  if (event.cron === AUTOMATION_CRON) {
+    ctx.waitUntil(runAutomation(env).then((t) => { if (t.scanned || t.outcome) console.log('automation', JSON.stringify(t)); }));
+    return;
+  }
   ctx.waitUntil(runScheduled(env).then((t) => { if (t.sent || t.retry || t.failed) console.log('cron', JSON.stringify(t)); }));
 };
 

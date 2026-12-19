@@ -49,7 +49,8 @@ describe('validateChannel', () => {
     expect(x.ok && JSON.parse(x.secret)).toMatchObject({ consumerKey: 'ck12345678' });
     expect(validateChannel('postiz', { apiKey: 'pz_key_123456789', integrationId: 'abc123', platform: 'linkedin' }).ok).toBe(true); // gitleaks:allow (public X docs sample / fake fixture)
     expect(validateChannel('postiz', { apiKey: 'pz_key_123456789', integrationId: 'abc123', platform: 'nope' }).ok).toBe(false); // gitleaks:allow (public X docs sample / fake fixture)
-    expect(Object.keys(CHANNEL_KINDS)).toEqual(['telegram', 'discord', 'slack', 'bluesky', 'mastodon', 'x', 'webhook', 'postiz']);
+    expect(Object.keys(CHANNEL_KINDS)).toEqual(['telegram', 'discord', 'slack', 'bluesky', 'mastodon', 'x', 'webhook', 'postiz',
+      'whatsapp', 'linkedin', 'facebook', 'instagram', 'threads', 'reddit', 'pinterest', 'tiktok']);
   });
 });
 
@@ -130,7 +131,7 @@ describe('publishTo', () => {
     const calls = stub(() => new Response(null, { status: 204 }));
     await publishTo('webhook', { url: 'https://hooks.example.com/in' }, 'abcdefghijklmnop', post({ images: [{ url: 'https://upload.wikimedia.org/a.jpg', alt: '' }, { bytes: PNG, mime: 'image/png', alt: '' }] }));
     const h = calls[0]!.init.headers as Record<string, string>;
-    expect(h['x-autopilot-signature']).toMatch(/^[0-9a-f]{64}$/);
+    expect(h['x-quilark-signature']).toMatch(/^[0-9a-f]{64}$/);
     expect(calls[0]!.init.redirect).toBe('manual');
     expect(JSON.parse(String(calls[0]!.init.body)).images).toHaveLength(1);
     stub(() => new Response(null, { status: 302, headers: { location: 'http://10.0.0.1/' } }));

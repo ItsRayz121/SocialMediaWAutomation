@@ -61,15 +61,34 @@ export interface StockImage {
 }
 export interface ImageStyle { id: string; name: string; prompt: string; negative: string; aspect?: 'square' | 'landscape' | 'portrait' }
 export interface ImageProviders { stock: { id: string; name: string; terms: string }[]; ai: boolean; prompts: ImageStyle[] }
-export type ChannelKind = 'telegram' | 'discord' | 'slack' | 'bluesky' | 'mastodon' | 'x' | 'webhook' | 'postiz';
+export type ChannelKind = 'telegram' | 'discord' | 'slack' | 'bluesky' | 'mastodon' | 'x' | 'webhook' | 'postiz' | 'whatsapp'
+  | 'linkedin' | 'facebook' | 'instagram' | 'threads' | 'reddit' | 'pinterest' | 'tiktok';
 export interface ChannelField { name: string; label: string; secret?: boolean; optional?: boolean; placeholder?: string; help?: string }
-export interface ChannelKindInfo { id: ChannelKind; name: string; platform: PlatformId | null; images: 'bytes' | 'url' | 'none'; fields: ChannelField[] }
+export interface ChannelKindInfo {
+  id: ChannelKind; name: string; platform: PlatformId | null; images: 'bytes' | 'url' | 'public' | 'none'; needsImage?: boolean; auth?: 'oauth'; fields: ChannelField[];
+}
+export interface OAuthPlatformInfo {
+  id: ChannelKind; name: string; console: string; setup: string; redirectUri: string;
+  target: { name: string; label: string; placeholder: string } | null; app: { clientId: string; masked: string } | null;
+}
+export interface OAuthGrant { id: string; platform: ChannelKind; name: string; accounts: { id: string; name: string }[]; target: OAuthPlatformInfo['target'] }
 export interface Channel {
   id: string; kind: ChannelKind; label: string; account: string; config: Record<string, string>; masked: string;
-  platform: PlatformId; lastOkAt: number | null; lastError: string | null; createdAt: number;
+  platform: PlatformId; lastOkAt: number | null; lastError: string | null; createdAt: number; tokenExpiresAt: number | null;
 }
 export interface QueuedPost {
   id: string; draftId: string; channelId: string; platform: PlatformId; text: string; scheduledAt: number;
   status: 'queued' | 'sending' | 'sent' | 'failed' | 'canceled'; attempts: number; resultUrl: string | null; error: string | null;
   updatedAt: number; channelLabel?: string; channelKind?: ChannelKind; draftTitle?: string;
 }
+export interface Rule {
+  id: string; name: string; enabled: boolean; sourceIds: string[]; include: string[]; exclude: string[]; promptId: string;
+  channelIds: string[]; mode: 'approve' | 'auto'; dailyCap: number; quiet: { start: number; end: number } | null; tz: string;
+  maxSlop: number; pausedReason: string | null; createdAt: number;
+}
+export interface AutomationRun {
+  id: string; ruleId: string; ruleName?: string; itemTitle: string; draftId: string | null;
+  status: 'pending' | 'drafting' | 'awaiting' | 'queued' | 'skipped' | 'capped' | 'failed'; reason: string | null; slop: number | null;
+  regen: number; createdAt: number; updatedAt: number;
+}
+export interface TelegramStatus { ready: boolean; bot: string | null; linked: { username: string | null; linkedAt: number } | null }

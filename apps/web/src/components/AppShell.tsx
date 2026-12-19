@@ -1,10 +1,11 @@
 import {
-  Bot, CalendarClock, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, Sparkles,
+  Bot, CalendarClock, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, Sparkles, Workflow,
 } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useSession } from '../lib/session';
 import { InstallButton } from './InstallButton';
+import { SITE } from '../lib/site';
 import { Sheet } from './Sheet';
 
 type Item = { to: string; label: string; icon: typeof Home; soon?: boolean };
@@ -18,13 +19,14 @@ const MAIN: Item[] = [
 const CONTENT: Item[] = [
   { to: '/sources', label: 'Sources', icon: Newspaper },
   { to: '/channels', label: 'Channels', icon: Radio },
+  { to: '/automations', label: 'Automations', icon: Workflow },
   { to: '/prompts', label: 'Prompts', icon: Sparkles },
 ];
 const AI: Item[] = [
   { to: '/keys', label: 'AI keys', icon: KeyRound },
   { to: '/models', label: 'Models', icon: Bot },
 ];
-const MORE: Item[] = [...CONTENT, ...AI, { to: '/settings', label: 'Settings', icon: Settings, soon: true }];
+const MORE: Item[] = [...CONTENT, ...AI, { to: '/settings', label: 'Settings', icon: Settings }];
 
 function NavItem({ item, onClick }: { item: Item; onClick?: () => void }) {
   const Icon = item.icon;
@@ -47,13 +49,13 @@ export function AppShell() {
   return (
     <div className="shell">
       <aside className="sidebar" aria-label="Main">
-        <div className="brand"><img src="/icons/icon.svg" alt="" /> Autopilot</div>
+        <div className="brand"><img src="/icons/icon.svg" alt="" /> {SITE.name}</div>
         <nav className="nav-group">{MAIN.map((i) => <NavItem key={i.to} item={i} />)}</nav>
         <nav className="nav-group" aria-label="Content">{CONTENT.map((i) => <NavItem key={i.to} item={i} />)}</nav>
         <nav className="nav-group" aria-label="AI">{AI.map((i) => <NavItem key={i.to} item={i} />)}</nav>
         <div className="sidebar-foot">
           <InstallButton variant="nav" />
-          <NavItem item={{ to: '/settings', label: 'Settings', icon: Settings, soon: true }} />
+          <NavItem item={{ to: '/settings', label: 'Settings', icon: Settings }} />
           <button className="nav-link" onClick={out}><LogOut aria-hidden /> Sign out</button>
         </div>
       </aside>

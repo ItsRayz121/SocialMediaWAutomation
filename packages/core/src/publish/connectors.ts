@@ -1,9 +1,15 @@
 import { assertPublicUrl } from '../net';
-import { redact } from '../redact';
 import { isPlatform, type PlatformId } from '../studio/platforms';
 import { oauth1Header } from './oauth1';
+import { PublishError, send } from './http';
+import { checkGated, publishGated } from './gated';
+import { OAUTH_PROVIDERS, type OAuthPlatform } from './oauth';
 
-export type ChannelKind = 'telegram' | 'discord' | 'slack' | 'bluesky' | 'mastodon' | 'x' | 'webhook' | 'postiz';
+export { PublishError } from './http';
+
+export type ChannelKind =
+  | 'telegram' | 'discord' | 'slack' | 'bluesky' | 'mastodon' | 'x' | 'webhook' | 'postiz' | 'whatsapp'
+  | OAuthPlatform;
 
 export interface ChannelField { name: string; label: string; secret?: boolean; optional?: boolean; placeholder?: string; help?: string }
 export interface ChannelKindInfo {
@@ -11,8 +17,15 @@ export interface ChannelKindInfo {
   name: string;
   /** Which draft variant this channel posts. Postiz picks it per channel. */
   platform: PlatformId | null;
-  /** 'bytes': needs image bytes; 'url': public image links only; 'none': text only. */
-  images: 'bytes' | 'url' | 'none';
+  /**
+   * 'bytes': image bytes are uploaded; 'url': public image links only (stock); 'public': the platform pulls every
+   * image from a link, so uploads get a short-lived signed link; 'none': text only.
+   */
+  images: 'bytes' | 'url' | 'public' | 'none';
+  /** Can't post without an image. */
+  needsImage?: boolean;
+  /** 'oauth': connected by signing in with the user's own developer app, not by pasting fields. */
+  auth?: 'oauth';
   fields: ChannelField[];
 }
 
@@ -44,7 +57,7 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
   ] },
   webhook: { id: 'webhook', name: 'Webhook', platform: 'webhook', images: 'url', fields: [
     { name: 'url', label: 'URL', placeholder: 'https://…', help: 'We POST JSON with the text and public image links. Use it with Make, n8n, Zapier or your own server.' },
-    { name: 'signingSecret', label: 'Signing secret', secret: true, optional: true, help: 'If set, each request has x-autopilot-signature: HMAC-SHA256 of "timestamp.body".' },
+    { name: 'signingSecret', label: 'Signing secret', secret: true, optional: true, help: 'If set, each request has x-quilark-signature: HMAC-SHA256 of "timestamp.body".' },
   ] },
   postiz: { id: 'postiz', name: 'Postiz', platform: null, images: 'bytes', fields: [
     { name: 'apiKey', label: 'API key', secret: true, help: 'Postiz → Settings → Public API. Postiz then posts to LinkedIn, Instagram, TikTok and more.' },
@@ -52,6 +65,20 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
     { name: 'platform', label: 'Posts as', placeholder: 'linkedin', help: 'Which draft version to send: linkedin, instagram, tiktok…' },
     { name: 'baseUrl', label: 'Postiz API', optional: true, placeholder: 'https://api.postiz.com/public/v1', help: 'Only if you host Postiz yourself.' },
   ] },
+  whatsapp: { id: 'whatsapp', name: 'WhatsApp Business', platform: 'whatsapp', images: 'none', fields: [
+    { name: 'accessToken', label: 'Access token', secret: true, help: 'A permanent System User token from Meta Business Settings with whatsapp_business_messaging.' },
+    { name: 'phoneNumberId', label: 'Phone number ID', placeholder: '1234567890', help: 'WhatsApp Manager → API setup → Phone number ID.' },
+    { name: 'to', label: 'Send to', placeholder: '15551234567', help: 'One number that agreed to get your messages, with country code, digits only.' },
+    { name: 'template', label: 'Template name', placeholder: 'daily_update', help: 'An approved template with one {{1}} in the body. The post text fills it. Messages outside a chat need a template.' },
+    { name: 'language', label: 'Template language', optional: true, placeholder: 'en_US' },
+  ] },
+  linkedin: { id: 'linkedin', name: OAUTH_PROVIDERS.linkedin.name, platform: 'linkedin', images: 'bytes', auth: 'oauth', fields: [] },
+  facebook: { id: 'facebook', name: OAUTH_PROVIDERS.facebook.name, platform: 'facebook', images: 'bytes', auth: 'oauth', fields: [] },
+  instagram: { id: 'instagram', name: OAUTH_PROVIDERS.instagram.name, platform: 'instagram', images: 'public', needsImage: true, auth: 'oauth', fields: [] },
+  threads: { id: 'threads', name: OAUTH_PROVIDERS.threads.name, platform: 'threads', images: 'public', auth: 'oauth', fields: [] },
+  reddit: { id: 'reddit', name: OAUTH_PROVIDERS.reddit.name, platform: 'reddit', images: 'none', auth: 'oauth', fields: [] },
+  pinterest: { id: 'pinterest', name: OAUTH_PROVIDERS.pinterest.name, platform: 'pinterest', images: 'public', needsImage: true, auth: 'oauth', fields: [] },
+  tiktok: { id: 'tiktok', name: OAUTH_PROVIDERS.tiktok.name, platform: 'tiktok', images: 'public', needsImage: true, auth: 'oauth', fields: [] },
 };
 
 export const isChannelKind = (k: unknown): k is ChannelKind => typeof k === 'string' && Object.hasOwn(CHANNEL_KINDS, k);
@@ -59,13 +86,6 @@ export const isChannelKind = (k: unknown): k is ChannelKind => typeof k === 'str
 export interface PublishImage { url?: string; bytes?: Uint8Array; mime?: string; alt: string }
 export interface PublishPost { id: string; text: string; images: PublishImage[] }
 export interface PublishResult { id?: string; url?: string }
-
-export class PublishError extends Error {
-  constructor(public status: number, message: string, public retryable: boolean) {
-    super(message);
-    this.name = 'PublishError';
-  }
-}
 
 type Valid = { ok: true; config: Record<string, string>; secret: string } | { ok: false; error: string };
 const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -126,6 +146,18 @@ export function validateChannel(kind: ChannelKind, input: Record<string, unknown
       if (parts.some(([, v]) => !/^[\w-]{4,200}$/.test(v))) return bad('All four X keys are needed.');
       return { ok: true, config: {}, secret: JSON.stringify(Object.fromEntries(parts)) };
     }
+    case 'whatsapp': {
+      const accessToken = s(input.accessToken); const phoneNumberId = s(input.phoneNumberId);
+      const to = s(input.to).replace(/[\s+()-]/g, ''); const template = s(input.template); const language = s(input.language) || 'en_US';
+      if (!/^[\w-]{20,600}$/.test(accessToken)) return bad('That access token looks wrong.');
+      if (!/^\d{5,25}$/.test(phoneNumberId)) return bad('Phone number ID is digits only.');
+      if (!/^\d{7,15}$/.test(to)) return bad('Use the full number with country code.');
+      if (!/^[a-z0-9_]{1,512}$/.test(template)) return bad('Template names use a-z, 0-9 and _.');
+      if (!/^[a-z]{2,3}(_[A-Z]{2})?$/.test(language)) return bad('Language looks like en_US.');
+      return { ok: true, config: { phoneNumberId, to, template, language }, secret: accessToken };
+    }
+    case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
+      return bad('Connect this one with the Connect button.');
     case 'postiz': {
       const apiKey = s(input.apiKey); const integrationId = s(input.integrationId); const platform = s(input.platform).toLowerCase();
       const baseUrl = s(input.baseUrl) ? publicHttps(s(input.baseUrl)) : 'https://api.postiz.com/public/v1';
@@ -136,31 +168,6 @@ export function validateChannel(kind: ChannelKind, input: Record<string, unknown
       return { ok: true, config: { integrationId, platform, baseUrl }, secret: apiKey };
     }
   }
-}
-
-// ---------- transport ----------
-
-const TIMEOUT_MS = 20_000;
-
-async function send(url: string, init: RequestInit, secrets: string[], opts: { redirect?: boolean } = {}): Promise<any> {
-  let res: Response;
-  try {
-    res = await fetch(url, { ...init, redirect: opts.redirect === false ? 'manual' : init.redirect, signal: AbortSignal.timeout(TIMEOUT_MS) });
-  } catch (e) {
-    throw new PublishError(0, redact(`Could not reach the service: ${e instanceof Error ? e.message : 'network error'}`, secrets), true);
-  }
-  if (res.status >= 300 && res.status < 400) throw new PublishError(res.status, 'The address redirected. Use the final address.', false);
-  const text = await res.text();
-  let data: any = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!res.ok || (data && typeof data === 'object' && data.ok === false)) {
-    const raw = typeof data === 'object' && data
-      ? data.description ?? data.error_description ?? data.error?.message ?? data.message ?? data.detail ?? data.error ?? data.title
-      : data;
-    const msg = redact(String(raw || `HTTP ${res.status}`).slice(0, 300), secrets);
-    throw new PublishError(res.status, msg, res.status === 429 || res.status >= 500);
-  }
-  return data;
 }
 
 const blobOf = (i: PublishImage) => new Blob([i.bytes as unknown as ArrayBuffer], { type: i.mime || 'application/octet-stream' });
@@ -190,6 +197,8 @@ async function hmacHex(secret: string, msg: string) {
 export async function publishTo(kind: ChannelKind, config: Record<string, string>, secret: string, post: PublishPost): Promise<PublishResult> {
   const images = post.images.slice(0, 4);
   switch (kind) {
+    case 'whatsapp': case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
+      return publishGated(kind, config, secret, post);
     case 'telegram': {
       const base = `https://api.telegram.org/bot${secret}`;
       const sec = [secret];
@@ -311,8 +320,8 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
       assertPublicUrl(config.url!, { allowHttp: false });
       const ts = String(Date.now());
       const body = JSON.stringify({ event: 'post', id: post.id, text: post.text, images: images.filter((i) => i.url).map((i) => ({ url: i.url, alt: i.alt })), sentAt: Number(ts) });
-      const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'ContentAutopilot/1.0 (webhook)', 'x-autopilot-timestamp': ts };
-      if (secret) headers['x-autopilot-signature'] = await hmacHex(secret, `${ts}.${body}`);
+      const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'Quilark/1.0 (webhook)', 'x-quilark-timestamp': ts };
+      if (secret) headers['x-quilark-signature'] = await hmacHex(secret, `${ts}.${body}`);
       await send(config.url!, { method: 'POST', headers, body }, [secret], { redirect: false });
       return {};
     }
@@ -340,6 +349,8 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
 /** Confirms the credentials work without posting anything. */
 export async function checkChannel(kind: ChannelKind, config: Record<string, string>, secret: string): Promise<{ ok: true; name?: string }> {
   switch (kind) {
+    case 'whatsapp': case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
+      return checkGated(kind, config, secret);
     case 'telegram': {
       const r = await send(`https://api.telegram.org/bot${secret}/getChat?chat_id=${encodeURIComponent(config.chatId!)}`, {}, [secret]);
       return { ok: true, name: r?.result?.title ?? r?.result?.username };

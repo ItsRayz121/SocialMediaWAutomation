@@ -28,3 +28,10 @@ export function SlopMeter({ lint }: { lint: LintResult }) {
     </div>
   );
 }
+
+/** Small score chip for lists. */
+export function SlopChip({ score }: { score: number }) {
+  const label = slopLabel(score);
+  const tone = label === 'Clean' ? 'ok' : label === 'Light' ? 'mid' : 'bad';
+  return <span className={`slop-chip slop-${tone} num`} title={`Slop ${score} (${label})`}>Slop {score}</span>;
+}

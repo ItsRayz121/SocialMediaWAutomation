@@ -6,3 +6,4 @@ export * from './sources';
 export * from './studio';
 export * from './images';
 export * from './publish';
+export * from './automation';

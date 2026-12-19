@@ -10,20 +10,22 @@ Spec: `docs/superpowers/specs/2026-12-19-content-autopilot-design.md`
 | 3 Studio | done | `phase-3` | `plans/2026-12-19-phase-3-studio.md` |
 | 4 Images | done | `phase-4` | `plans/2026-12-19-phase-4-images.md` |
 | 5 Channels & publishing | done | `phase-5` | `plans/2026-12-19-phase-5-publishing.md` |
-| 6 Telegram bot & automation | next | — | to write |
-| 7–8 | not started | — | — |
+| 6 Telegram bot & automation | done (not committed) | `phase-6` | `plans/2026-12-19-phase-6-automations.md` |
+| 7 Gated platforms | done (not committed) | `phase-6` (same working tree) | `plans/2026-12-19-phase-7-gated-platforms.md` |
+| 8 Launch | code done (not committed); deploy waits on you | `phase-6` (same working tree) | this file |
 
 Branches are stacked: each phase branches from the previous one. Nothing is pushed or deployed.
 
 ## Run locally
 1. `npm install`
-2. `apps/api/.dev.vars` (gitignored) with `VAULT_KEY`, `BETTER_AUTH_SECRET`, `INGEST_SECRET`, optional `PEXELS_KEY` / `PIXABAY_KEY` / `UNSPLASH_KEY` (see `apps/api/.dev.vars.example`)
+2. `apps/api/.dev.vars` (gitignored) with `VAULT_KEY`, `BETTER_AUTH_SECRET`, `INGEST_SECRET`, optional `PEXELS_KEY` / `PIXABAY_KEY` / `UNSPLASH_KEY`, optional `TG_BOT_TOKEN` / `TG_WEBHOOK_SECRET` (see `apps/api/.dev.vars.example`)
 3. `npx wrangler d1 migrations apply DB --local` in `apps/api`
 4. `npm run build -w apps/web`, then `npx wrangler dev` in `apps/api` → http://localhost:8787
    (or `npm run dev:api` + `npm run dev:web` → http://localhost:5173 with hot reload)
+   Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 119, api 62, fetcher 7), `npm run typecheck`
+- `npm test` (core 157, api 93, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -67,11 +69,40 @@ Phase 5:
 - Cron: a Workers Cron Trigger every 5 min in the same Worker (1 of the 5 the free plan allows). 288 runs/day, about 8,640/month, against 100,000 requests/day. An idle run is 3 small D1 queries with 0 rows written. Each run sends at most 3 posts and refreshes 2 keyed sources, which stays under 50 subrequests and the 10 ms CPU limit (network waits don't count). The project must live on its own Cloudflare account.
 - Webhooks: with no webhook text of their own, they send the first written version.
 
+Phase 6:
+- Companion bot is owned by the app (one bot, Worker secrets), linked per workspace with a one-time code. Plain-text messages only. Buttons work only from the linked chat. Register with `scripts/telegram-webhook.mjs` after deploy.
+- Rules react only to items that arrive after the rule is created or turned back on. Every match becomes a run; the daily cap (rolling 24 h) is checked before any AI call, so capped runs cost nothing.
+- Autopilot posts only when every version is under the slop limit and the platform limit; otherwise it asks, with the reason. Quiet hours delay posts to the end of the window (time-zone aware; a DST change can shift it by an hour).
+- 3 drafting failures in a row pause a rule with one alert. A failed post alerts with a Retry button.
+- **Cloudflare free plan: D1 queries count toward the 50 subrequests per invocation** (docs, checked 2026-12-19). The publisher now sends 2 posts and refreshes 1 keyed source per tick. Automations have their own cron (minutes 2, 7, 12…), drafting 1 item per tick. 576 cron runs/day total. Limits: ~288 automated drafts and ~576 posts per day across all users.
+- Code review found 8 issues (lost matches in big batches, double posting after a Studio publish, a regenerate/approve race, time zone fallback, interrupted runs, deleted drafts, platforms past the 3rd, turning off a broken rule). All fixed, with tests.
+
+Phase 7:
+- Sign-in channels (LinkedIn, Facebook Page, Instagram, Threads, Reddit, Pinterest, TikTok) use **the user's own developer app** (client id + secret, sealed). No platform review is needed to post to your own accounts; TikTok posts stay private until TikTok audits the app.
+- Flow: Add → platform → save app (copy the redirect URL `<APP_URL>/api/oauth/callback/<platform>` into the app) → Sign in → pick page/board/account (Reddit also asks for a subreddit) → channel. Reconnecting the same account renews the channel.
+- State is single-use, hashed and bound to the signed-in user; tokens wait in a sealed 15-minute grant until you pick; nothing token-like reaches the browser.
+- Tokens are refreshed before posting (Reddit/TikTok/Pinterest; Instagram/Threads in their last 10 days). LinkedIn (60 days) can't be refreshed: the publisher cron warns on Telegram 7 days before any sign-in ends, once, on idle ticks only.
+- Instagram, Pinterest and TikTok need an image; Instagram needs JPEG. Uploaded images reach them through signed one-hour links `/m/<id>/<exp>/<sig>` (HMAC from the vault key). TikTok also needs the app domain verified in its console.
+- WhatsApp Business: pasted fields (system-user token, phone number id, one recipient, approved template with one {{1}}). Text becomes one line.
+- YouTube stays share-only (no API for community posts).
+- **Connectors are built from current docs and tested against stubs only.** The first real post on each platform is the real test. LinkedIn commentary escaping and the `Linkedin-Version: 202611` header are the likeliest to need a tweak.
+- Public pages: /privacy, /terms, /data-deletion (fill `SITE.contact` in `apps/web/src/lib/site.ts` before launch; Meta requires it). Settings → Delete account (type email) removes the user and their workspaces.
+
+Phase 8 (so far):
+- Routes load on demand (react-router `lazy`). First-load JS 158 → 133 KB gzip; screens add 1–9 KB each. The rest of the main chunk is React, react-router and Radix.
+- Landing page at `/` for signed-out visitors (static, no API calls). **Provisional:** built lean on the app's own tokens because the product name isn't decided; run the full stir method once it is.
+- Lighthouse mobile (local): landing 100/96/96/92 → 100/100/100/100 (perf/a11y/best/SEO); privacy 100/100/100/100; sign-in 100/100/100/100 after adding a main landmark. Fixes: `--ink-3` darkened to #5e6863 (AA on all surfaces), robots.txt, no 401 for signed-out visitors (session asks `/api/auth/get-session` first).
+- Gitleaks: history clean; files only `apps/api/.dev.vars` (gitignored). npm audit: 0 in production deps; 4 moderate in dev tooling (glob/minimatch), fix needs a breaking upgrade, left.
+- Not done yet: `/security-review` and claude-security full scan (run before the first push/deploy), help docs, break-ui pass.
+
 ## Open items for later phases
 - Swipe to dismiss/save in Inbox (buttons work now).
-- Web bundle is one 475 KB chunk: split routes in Phase 8.
-- X images (needs the media upload API) and Telegram/Discord button links.
+- X images (needs the media upload API).
+- Activity page (audit log view) is not built; Automations → Recent and Queue → Failed cover the main cases.
 - Stock search isn't in the browser E2E (it would hit live APIs); unit and API tests cover it with stubs.
-- Email verification needs an email provider (free tier). Decide in Phase 6/8.
-- Not deployed. Needs a new Cloudflare account, a real D1 id in `wrangler.jsonc`, `wrangler secret put VAULT_KEY / BETTER_AUTH_SECRET / INGEST_SECRET` (and optional stock keys), and on GitHub: variable `INGEST_URL` + secret `INGEST_SECRET`.
+- Email verification needs an email provider (free tier). Still undecided; sign-up works without it.
+- Name decided 2026-12-19: **Quilark** (relaylark.com/quilark.com checked unregistered at the .com registry that day; trademark not checked). Brand strings renamed; internal package scope stays `@autopilot/*`; the auto-posting rule mode keeps the name "Autopilot". Webhook headers are now `x-quilark-signature` / `x-quilark-timestamp`.
+- Repo: `ItsRayz121/SocialMediaWAutomation` (public, empty until the first push). Cloudflare: a dedicated account with nothing else on it (checked 2026-12-19); it has no workers.dev subdomain yet.
+- Before launch: `SITE.contact`, then a full stir pass on the landing page with the Quilark name.
+- Not deployed. Needs a new Cloudflare account, a real D1 id in `wrangler.jsonc`, `wrangler secret put VAULT_KEY / BETTER_AUTH_SECRET / INGEST_SECRET` (and optional stock keys, `APP_URL` if the public address differs from `BETTER_AUTH_URL`, `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET`; var `TG_BOT_USERNAME`), and on GitHub: variable `INGEST_URL` + secret `INGEST_SECRET`.
 - Git author is set locally to the ItsRayz121 noreply address; confirm the GitHub account before the first push.
