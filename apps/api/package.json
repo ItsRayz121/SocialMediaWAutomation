@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "better-auth": "^1.7.31",
-    "hono": "^5.0.3"
+    "hono": "^5.0.3",
+    "@autopilot/core": "*"
   }
 }

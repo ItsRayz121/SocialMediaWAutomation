@@ -4,6 +4,8 @@ import { createAuth } from './auth';
 import type { AppEnv } from './env';
 import { originCheck, securityHeaders } from './security';
 import { requireWorkspace } from './session';
+import { keys } from './routes/keys';
+import { models } from './routes/models';
 
 const app = new Hono<AppEnv>();
 
@@ -19,6 +21,9 @@ api.get('/me', async (c) => {
   const workspace = await c.env.DB.prepare('SELECT id, name FROM workspace WHERE id = ?').bind(c.var.workspaceId).first();
   return c.json({ user, workspace });
 });
+
+api.route('/', keys);
+api.route('/', models);
 
 app.route('/api', api);
 
