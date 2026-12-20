@@ -48,9 +48,9 @@ automations.post('/automations', async (c) => {
   // last_scan_at = now: a new rule only reacts to items that arrive from here on, never to the backlog.
   await c.env.DB.prepare(
     `INSERT INTO rule (id, workspace_id, name, enabled, source_ids_json, include_json, exclude_json, prompt_id, channel_ids_json, mode, daily_cap,
-       quiet_start, quiet_end, tz, max_slop, last_scan_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       quiet_start, quiet_end, tz, max_slop, unslop, image, last_scan_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, ws, r.name, r.enabled ? 1 : 0, JSON.stringify(r.sourceIds), JSON.stringify(r.include), JSON.stringify(r.exclude), r.promptId,
-    JSON.stringify(r.channelIds), r.mode, r.dailyCap, r.quiet?.start ?? null, r.quiet?.end ?? null, r.tz, r.maxSlop, t, t, t).run();
+    JSON.stringify(r.channelIds), r.mode, r.dailyCap, r.quiet?.start ?? null, r.quiet?.end ?? null, r.tz, r.maxSlop, r.unslop ? 1 : 0, r.image ? 1 : 0, t, t, t).run();
   return c.json(ruleOut((await getRule(c.env, ws, id))!), 201);
 });
 
@@ -67,11 +67,11 @@ automations.put('/automations/:id', async (c) => {
   const turningOn = r.enabled && !row.enabled;
   await c.env.DB.prepare(
     `UPDATE rule SET name = ?, enabled = ?, source_ids_json = ?, include_json = ?, exclude_json = ?, prompt_id = ?, channel_ids_json = ?, mode = ?,
-       daily_cap = ?, quiet_start = ?, quiet_end = ?, tz = ?, max_slop = ?, fail_count = CASE WHEN ? THEN 0 ELSE fail_count END,
+       daily_cap = ?, quiet_start = ?, quiet_end = ?, tz = ?, max_slop = ?, unslop = ?, image = ?, fail_count = CASE WHEN ? THEN 0 ELSE fail_count END,
        paused_reason = CASE WHEN ? THEN NULL ELSE paused_reason END, last_scan_at = CASE WHEN ? THEN ? ELSE last_scan_at END, updated_at = ?
      WHERE id = ?`,
   ).bind(r.name, r.enabled ? 1 : 0, JSON.stringify(r.sourceIds), JSON.stringify(r.include), JSON.stringify(r.exclude), r.promptId, JSON.stringify(r.channelIds),
-    r.mode, r.dailyCap, r.quiet?.start ?? null, r.quiet?.end ?? null, r.tz, r.maxSlop, turningOn ? 1 : 0, turningOn ? 1 : 0, turningOn ? 1 : 0, t, t, row.id).run();
+    r.mode, r.dailyCap, r.quiet?.start ?? null, r.quiet?.end ?? null, r.tz, r.maxSlop, r.unslop ? 1 : 0, r.image ? 1 : 0, turningOn ? 1 : 0, turningOn ? 1 : 0, turningOn ? 1 : 0, t, t, row.id).run();
   return c.json(ruleOut((await getRule(c.env, ws, row.id))!));
 });
 

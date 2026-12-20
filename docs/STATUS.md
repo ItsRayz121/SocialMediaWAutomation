@@ -25,7 +25,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 164, api 142, fetcher 7), `npm run typecheck`
+- `npm test` (core 164, api 146, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -147,6 +147,11 @@ Phase 8 (so far):
   - Review fixes: (1) the free model's shared allowance running out, or the admin pausing it, no longer auto-pauses rules (only the per-workspace cap was handled); (2) a chain with a broken own key plus a capped free model now fails and pauses as it should, instead of looking capped forever (`ProviderError.failures` carries each link's error); (3) two refreshes at once (cron + Check) no longer kill a channel whose platform rotates refresh tokens: the loser uses what the winner saved; (4) Activity names "Admin: changed a plan".
   - Telegram channels (Dec 20): Add channel › Telegram has three choices: Bot inbox (your chat with @quilark_Bot), Channel (a channel/group you run, via @quilark_Bot), Own bot (Pro only: free plans get 403; own-bot channels made before keep posting). Linking Telegram adds a "Telegram inbox" channel on its own (`ensureInboxChannel`); a relink moves it to the new chat, and a second inbox is refused (409). Own bots add no load (one sendMessage a post, no webhook), so Pro-only is a product choice.
   - Facebook page pick: the person-id lookup (for Meta deletion) now times out after 5 s; its test is stubbed (it was flaky, hitting the network).
+  - Models page: each step folds to a one-line summary; saved steps start folded; Save folds.
+  - **Automation switches (Dec 20).** Each rule has "Unslop the text" (on by default, existing rules too: migration 0013) and "Add an image" (off). Unslop rewrites a draft only when the lint finds something, keeps the rewrite only if it scores no worse, and does at most 3 platforms per item; a failed rewrite keeps the draft and notes it. With images on, the run goes back to `pending` with its draft attached and the **next** tick draws the image (style `editorial-photo`), then asks or posts; a failed image never fails the run. Image posts reach Instagram/Pinterest/TikTok on autopilot.
+  - Subrequest budget (free plan, 50 per run, D1 counts): measured in tests with own keys, one platform: 22 (draft + Unslop) and 21 (image tick); a test fails above 45. Free-model calls cache the pause switch and plan per chain, so each costs 1 D1 + the AI call; 5 platforms on the free model with 3 rewrites is ~40 by estimate (not measured: tests have no AI binding).
+  - Cost: Unslop adds up to one AI call per platform, so free-model users get about half as many automatic posts a day; an image is ~58 Neurons.
+  - Home: "Create an automation" is now a required step; Telegram comes before channels (linking adds the inbox).
 
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).

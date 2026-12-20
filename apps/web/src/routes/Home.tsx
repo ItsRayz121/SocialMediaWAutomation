@@ -32,10 +32,11 @@ export function Home() {
   const steps = [
     { label: 'Connect a source', to: '/sources', done: sources > 0 },
     { label: freeAi ? 'Pick an AI (free one built in)' : 'Add an AI key', to: freeAi ? '/models' : '/keys', done: (keys?.length ?? 0) > 0 || freeAi },
+    // Linking Telegram adds a "Telegram inbox" channel, so it comes before channels.
+    { label: 'Link Telegram for drafts', to: '/settings', done: telegram, optional: true },
     { label: 'Connect a channel', to: '/channels', done: channels > 0 },
+    { label: 'Create an automation', to: '/automations', done: rules > 0 },
     { label: 'Publish your first post', to: '/studio', done: sent.length > 0 },
-    { label: 'Link Telegram for approvals', to: '/settings', done: telegram, optional: true },
-    { label: 'Create an automation', to: '/automations', done: rules > 0, optional: true },
   ];
   const done = steps.filter((s) => s.done).length;
   const allDone = loaded && done === steps.length;
@@ -46,7 +47,7 @@ export function Home() {
       <div className="page-head">
         <h1>
           {allDone ? 'Home' : 'Get set up'}
-          {!allDone && <HelpTip label="Setup">The first four get you posting. Telegram and automations let Quilark draft for you. Free options exist for every step.</HelpTip>}
+          {!allDone && <HelpTip label="Setup">An automation drafts new stories for you and sends them to Telegram or your channels. Free options exist for every step.</HelpTip>}
         </h1>
       </div>
       {waiting > 0 && (

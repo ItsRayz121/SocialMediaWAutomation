@@ -1,10 +1,11 @@
 import {
-  CHANNEL_KINDS,  approvalKeyboard, approvalText, buildDraftRequest, countFor, hhmm, lintText, localMinutes, variantFor, matchesKeywords, nextAllowed, PLATFORMS,
+  CHANNEL_KINDS,  approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, countFor, hhmm, lintText, localMinutes, variantFor, matchesKeywords, nextAllowed, PLATFORMS,
   ProviderError, runWithFallback, type PlatformId, type Quiet, type RuleMode,
 } from '@autopilot/core';
 import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
+import { AUTO_IMAGE_STYLE, makeAiImage } from '../routes/media';
 import { loadChain } from './chains';
 import { recordUsage } from './usage';
 import { isFreeLimit } from './platform-ai';
@@ -26,7 +27,7 @@ const CHAIN_LINKS = 2;
 export interface RuleRow {
   id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
   prompt_id: string; channel_ids_json: string; mode: RuleMode; daily_cap: number; quiet_start: number | null; quiet_end: number | null;
-  tz: string; max_slop: number; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
+  tz: string; max_slop: number; unslop: number; image: number; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
 }
 export interface RunRow {
   id: string; workspace_id: string; rule_id: string; item_id: string; item_title: string; draft_id: string | null; status: string;
@@ -40,7 +41,7 @@ export const ruleOut = (r: RuleRow) => ({
   id: r.id, name: r.name, enabled: r.enabled === 1, sourceIds: JSON.parse(r.source_ids_json) as string[],
   include: JSON.parse(r.include_json) as string[], exclude: JSON.parse(r.exclude_json) as string[], promptId: r.prompt_id,
   channelIds: JSON.parse(r.channel_ids_json) as string[], mode: r.mode, dailyCap: r.daily_cap, quiet: quietOf(r), tz: r.tz,
-  maxSlop: r.max_slop, pausedReason: r.paused_reason, createdAt: r.created_at,
+  maxSlop: r.max_slop, unslop: r.unslop !== 0, image: r.image === 1, pausedReason: r.paused_reason, createdAt: r.created_at,
 });
 
 export const runOut = (r: RunRow & { rule_name?: string }) => ({
@@ -109,27 +110,50 @@ async function writeVariants(env: Env, ws: string, rule: RuleRow, platforms: Pla
   const chain = (await loadChain(env, ws, 'draft')).slice(0, CHAIN_LINKS);
   if (!chain.length) throw new ProviderError(400, 'Add an AI key and pick a Write model first.');
   const style = await getStyle(env, ws);
+  // Unslop falls back to Write's chain when it has none of its own (loadChain).
+  const unslopChain = rule.unslop ? (await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS) : [];
   const variants: Record<string, string> = {};
   let slop = 0;
+  let unslopNote: string | null = null;
+  // At most 3 rewrites per item: with the free model each AI call also costs D1 queries, and a cron run has 50
+  // subrequests in all. Platforms past the third keep their draft as written.
+  let rewrites = 0;
   // Usage is summed and written once per key at the end: D1 writes count toward the cron's subrequest budget.
   const usage = new Map<string, { input: number; output: number; calls: number }>();
   try {
     for (const platform of platforms) {
       const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item });
       const out = await runWithFallback(chain, req);
-      const text = out.text.trim();
-      if (out.used.keyId) {
-        const u = usage.get(out.used.keyId) ?? { input: 0, output: 0, calls: 0 };
-        usage.set(out.used.keyId, { input: u.input + (out.usage?.input ?? 0), output: u.output + (out.usage?.output ?? 0), calls: u.calls + 1 });
+      let text = out.text.trim();
+      const count = (o: { used: { keyId?: string }; usage?: { input?: number; output?: number } }) => {
+        if (!o.used.keyId) return;
+        const u = usage.get(o.used.keyId) ?? { input: 0, output: 0, calls: 0 };
+        usage.set(o.used.keyId, { input: u.input + (o.usage?.input ?? 0), output: u.output + (o.usage?.output ?? 0), calls: u.calls + 1 });
+      };
+      count(out);
+      let lint = lintText(text, { platform, banned: style.banned });
+      // Unslop: only when the lint finds something, and kept only if it scores no worse. A failed rewrite keeps the
+      // draft (the rule doesn't fail for it) and says so in the approval message.
+      if (unslopChain.length && lint.score > 0 && rewrites < 3) {
+        rewrites++;
+        try {
+          const re = await runWithFallback(unslopChain, buildRewriteRequest({ text, lint, platform, houseStyle: style.houseStyle }));
+          count(re);
+          const rewritten = re.text.trim();
+          const after = rewritten ? lintText(rewritten, { platform, banned: style.banned }) : null;
+          if (after && after.score <= lint.score) { text = rewritten; lint = after; }
+        } catch (e) {
+          unslopNote = `Unslop skipped: ${(e instanceof ProviderError ? e.message : 'failed').slice(0, 160)}`;
+        }
       }
       variants[platform] = text;
-      slop = Math.max(slop, lintText(text, { platform, banned: style.banned }).score);
+      slop = Math.max(slop, lint.score);
     }
   } finally {
     for (const [keyId, u] of usage) await recordUsage(env, ws, keyId, u, u.calls);
   }
   const over = platforms.find((p) => countFor(p, variants[p] ?? '') > PLATFORMS[p].limit);
-  return { variants, slop, over };
+  return { variants, slop, over, unslopNote };
 }
 
 async function noteFailure(env: Env, rule: RuleRow, reason: string) {
@@ -148,7 +172,8 @@ async function sendApproval(env: Env, run: RunRow, rule: RuleRow, d: { title: st
 }
 
 /** Drafts one pending run, then asks for approval or queues it, by the rule's mode and limits. */
-export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 'queued' | 'skipped' | 'capped' | 'failed'> {
+export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 'queued' | 'skipped' | 'capped' | 'failed' | 'imaging'> {
+  if (claimed.draft_id) return finishWithImage(env, claimed);
   const ws = claimed.workspace_id;
   const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id).first<RuleRow>();
   if (!rule || !rule.enabled) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Rule is off.' }).run(); return 'skipped'; }
@@ -193,30 +218,68 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 
        ON CONFLICT(workspace_id, item_id) DO UPDATE SET state = 'drafted', updated_at = excluded.updated_at`,
     ).bind(ws, item.id, t),
     env.DB.prepare('UPDATE rule SET fail_count = 0 WHERE id = ?').bind(rule.id),
-    setRun(env, claimed.id, { draft_id: draftId, slop: out.slop }),
+    // With images on, the run goes back to "pending" with its draft attached and the next tick makes the image, so
+    // drafting and drawing never share one cron run's subrequest budget (50 on the free plan).
+    setRun(env, claimed.id, { draft_id: draftId, slop: out.slop, ...(rule.image ? { status: 'pending' as const, reason: out.unslopNote } : {}) }),
   ]);
-  const run: RunRow = { ...claimed, draft_id: draftId, slop: out.slop };
-  const first = out.variants[platforms[0]!] ?? '';
-  const msg = { title: item.title, text: first, slop: out.slop, platforms, url: item.url };
+  if (rule.image) return 'imaging';
+  return decide(env, { run: { ...claimed, draft_id: draftId, slop: out.slop }, rule, chans, platforms, variants: out.variants, slop: out.slop, over: out.over, title: item.title, url: item.url, notes: [out.unslopNote], hasImage: false });
+}
+
+/** Second tick of a rule with images on: make the image, then ask or post like any other run. */
+async function finishWithImage(env: Env, run: RunRow): Promise<'awaiting' | 'queued' | 'skipped'> {
+  const ws = run.workspace_id;
+  const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(run.rule_id).first<RuleRow>();
+  const draft = await env.DB.prepare('SELECT variants_json, platforms_json, source_title, source_url FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
+    .first<{ variants_json: string; platforms_json: string; source_title: string | null; source_url: string | null }>();
+  if (!rule || !draft) { await setRun(env, run.id, { status: 'skipped', reason: rule ? 'Draft was deleted.' : 'Rule was deleted.' }).run(); return 'skipped'; }
+  // A failed image never fails the run: the draft goes on without one and the message says why.
+  let hasImage = false;
+  let imageNote: string | null = null;
+  const title = draft.source_title ?? run.item_title;
+  const img = await makeAiImage(env, ws, AUTO_IMAGE_STYLE, title.slice(0, 300)).catch(() => ({ error: 'failed' }));
+  if ('row' in img) {
+    await env.DB.prepare('UPDATE draft SET media_json = ? WHERE id = ?').bind(JSON.stringify([img.row.id]), run.draft_id).run();
+    hasImage = true;
+  } else {
+    imageNote = `No image: ${img.error.slice(0, 160)}`;
+  }
+  const variants = JSON.parse(draft.variants_json) as Record<string, string>;
+  const platforms = JSON.parse(draft.platforms_json) as PlatformId[];
+  const over = platforms.find((p) => countFor(p, variants[p] ?? '') > PLATFORMS[p].limit);
+  const chans = await ruleChannels(env, rule);
+  return decide(env, { run, rule, chans, platforms, variants, slop: run.slop ?? 0, over, title, url: draft.source_url ?? '', notes: [run.reason, hasImage ? 'Image attached (see it in the app).' : imageNote], hasImage });
+}
+
+/** Asks on Telegram / in the app, or queues on autopilot, by the rule's mode and limits. */
+async function decide(env: Env, d: {
+  run: RunRow; rule: RuleRow; chans: Awaited<ReturnType<typeof ruleChannels>>; platforms: PlatformId[]; variants: Record<string, string>;
+  slop: number; over: PlatformId | undefined; title: string; url: string; notes: (string | null)[]; hasImage: boolean;
+}): Promise<'awaiting' | 'queued'> {
+  const { run, rule, platforms } = d;
+  const ws = run.workspace_id;
+  const draftId = run.draft_id!;
+  const extra = d.notes.filter(Boolean).join('\n') || null;
+  const msg = { title: d.title, text: d.variants[platforms[0]!] ?? '', slop: d.slop, platforms, url: d.url };
 
   // Autopilot only when every version passes the slop limit and fits; anything else waits for a person.
   let hold: string | null = null;
-  if (rule.mode === 'approve') { /* always ask */ } else if (out.over) hold = `Over the ${PLATFORMS[out.over].name} limit.`;
-  else if (out.slop > rule.max_slop) hold = `Slop ${out.slop} is over your limit of ${rule.max_slop}.`;
+  if (rule.mode === 'approve') { /* always ask */ } else if (d.over) hold = `Over the ${PLATFORMS[d.over].name} limit.`;
+  else if (d.slop > rule.max_slop) hold = `Slop ${d.slop} is over your limit of ${rule.max_slop}.`;
 
   if (rule.mode === 'auto' && !hold) {
     const at = nextAllowed(now(), quietOf(rule), rule.tz);
-    const q = await queueDraft(env, ws, draftId, postable(chans, out.variants, platforms, false), at);
+    const q = await queueDraft(env, ws, draftId, postable(d.chans, d.variants, platforms, d.hasImage), at);
     if (q.ok) {
-      await setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: out.slop, reason: 'Autopilot' }).run();
+      await setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: d.slop, reason: 'Autopilot' }).run();
       await refreshDraftStatus(env, draftId);
-      await notify(env, ws, `Queued · ${rule.name}\n${item.title.slice(0, 200)}\nPosts at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz}).`);
+      await notify(env, ws, `Queued · ${rule.name}\n${d.title.slice(0, 200)}\nPosts at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz}).${extra ? `\n${extra}` : ''}`);
       return 'queued';
     }
     hold = q.error;
   }
-  await setRun(env, run.id, { status: 'awaiting', draft_id: draftId, slop: out.slop, reason: hold }).run();
-  await sendApproval(env, run, rule, { ...msg, note: hold ?? undefined });
+  await setRun(env, run.id, { status: 'awaiting', draft_id: draftId, slop: d.slop, reason: hold }).run();
+  await sendApproval(env, run, rule, { ...msg, note: [hold, extra].filter(Boolean).join('\n') || undefined });
   return 'awaiting';
 }
 

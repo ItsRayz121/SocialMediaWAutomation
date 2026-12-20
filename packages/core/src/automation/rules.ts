@@ -51,6 +51,10 @@ export interface RuleInput {
   tz: string;
   /** Autopilot posts only when every version scores at or under this. */
   maxSlop: number;
+  /** Rewrite each draft with the Unslop step before asking or posting. */
+  unslop: boolean;
+  /** Make an image with the Images step and attach it. */
+  image: boolean;
 }
 
 const ids = (v: unknown, max: number) =>
@@ -88,7 +92,7 @@ export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: fals
     ok: true,
     rule: {
       name, enabled: b?.enabled !== false, sourceIds, include: parseKeywords(b?.include), exclude: parseKeywords(b?.exclude),
-      promptId, channelIds, mode, dailyCap, quiet, tz, maxSlop,
+      promptId, channelIds, mode, dailyCap, quiet, tz, maxSlop, unslop: b?.unslop !== false, image: b?.image === true,
     },
   };
 }

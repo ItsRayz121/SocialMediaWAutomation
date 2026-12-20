@@ -90,7 +90,7 @@ export interface QueuedPost {
 export interface Rule {
   id: string; name: string; enabled: boolean; sourceIds: string[]; include: string[]; exclude: string[]; promptId: string;
   channelIds: string[]; mode: 'approve' | 'auto'; dailyCap: number; quiet: { start: number; end: number } | null; tz: string;
-  maxSlop: number; pausedReason: string | null; createdAt: number;
+  maxSlop: number; unslop: boolean; image: boolean; pausedReason: string | null; createdAt: number;
 }
 export interface AutomationRun {
   id: string; ruleId: string; ruleName?: string; itemTitle: string; draftId: string | null;

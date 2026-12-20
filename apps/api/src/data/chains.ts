@@ -1,7 +1,7 @@
 import type { Aspect, ChainLink } from '@autopilot/core';
 import type { Env } from '../env';
 import { keysRepo } from './keys';
-import { PLATFORM_IMAGE, PLATFORM_KEY, PLATFORM_TEXT, platformImage, platformOn, platformReady, platformText } from './platform-ai';
+import { PLATFORM_IMAGE, PLATFORM_KEY, PLATFORM_TEXT, platformImage, platformOn, platformReady, platformText, type PlatformMemo } from './platform-ai';
 
 export type Step = 'draft' | 'unslop' | 'image';
 
@@ -15,12 +15,13 @@ export async function readChain(env: Env, workspaceId: string, step: Step): Prom
 }
 
 function platformLink(env: Env, ws: string, step: Step, model: string): AppChainLink {
+  const memo: PlatformMemo = {};
   return {
     cfg: { provider: 'cloudflare', apiKey: '' }, // label only: `run` / `image` replace the provider call
     model,
     keyId: PLATFORM_KEY,
     label: PLATFORM_KEY,
-    run: (req) => platformText(env, ws, req),
+    run: (req) => platformText(env, ws, req, memo),
     ...(step === 'image' && { image: (prompt: string) => platformImage(env, ws, model, prompt) }),
   };
 }

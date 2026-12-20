@@ -36,7 +36,7 @@ function stockKey(env: Env, p: StockProviderId): string | undefined {
 const isStock = (p: unknown): p is StockProviderId => typeof p === 'string' && Object.hasOwn(STOCK_PROVIDERS, p);
 const available = (env: Env, p: StockProviderId) => !STOCK_PROVIDERS[p].needsKey || !!stockKey(env, p);
 
-interface MediaRow {
+export interface MediaRow {
   id: string; kind: string; mime: string; size: number; url: string | null; thumb: string | null; alt: string;
   provider: string | null; attribution: string; license_url: string | null; source_url: string | null; created_at: number;
 }
@@ -150,27 +150,42 @@ media.post('/media/generate', async (c) => {
   const aspect: Aspect = ASPECTS.has(body?.aspect) ? body.aspect : prompt?.aspect ?? 'square';
   if (!prompt) return c.json({ error: 'Pick a style.' }, 400);
   if (subject.length < 2) return c.json({ error: 'Say what the image should show.' }, 400);
-  const chain = await loadChain(c.env, c.var.workspaceId, 'image');
-  if (!chain.length) return c.json({ error: 'Set an image model in Models first.' }, 400);
-  const quota = await checkQuota(c.env, c.var.workspaceId, MAX_FILE);
-  if (quota) return c.json({ error: quota }, 400);
-  if (!(await allow(c.env, `img:${c.var.workspaceId}`, 10, 600_000))) return c.json({ error: 'Too many images. Try again in a few minutes.' }, 429);
-  const text = buildImagePrompt(prompt, subject);
+  const r = await makeAiImage(c.env, c.var.workspaceId, prompt, subject, aspect);
+  return 'error' in r ? c.json({ error: r.error }, r.status) : c.json(mediaOut(r.row), 201);
+});
+
+/** The style automations use when a rule asks for an image. */
+export const AUTO_IMAGE_STYLE = 'editorial-photo';
+
+/**
+ * Draws one image with the workspace's Images chain and stores it. Used by Studio and by automation rules.
+ * Errors come back as a value (status + message), never thrown.
+ */
+export async function makeAiImage(env: Env, ws: string, prompt: ImagePrompt | string, subject: string, aspect?: Aspect):
+  Promise<{ row: MediaRow } | { error: string; status: 400 | 429 | 502 }> {
+  const style = typeof prompt === 'string' ? PROMPT_BY_ID.get(prompt) : prompt;
+  if (!style) return { error: 'Pick a style.', status: 400 };
+  const chain = await loadChain(env, ws, 'image');
+  if (!chain.length) return { error: 'Set an image model in Models first.', status: 400 };
+  const quota = await checkQuota(env, ws, MAX_FILE);
+  if (quota) return { error: quota, status: 400 };
+  if (!(await allow(env, `img:${ws}`, 10, 600_000))) return { error: 'Too many images. Try again in a few minutes.', status: 429 };
+  const text = buildImagePrompt(style, subject);
+  const shape: Aspect = aspect ?? style.aspect ?? 'square';
   const failures: string[] = [];
   for (const link of chain) {
     try {
-      const out = link.image ? await link.image(text, aspect) : await generateImage(link.cfg, { model: link.model, prompt: text, aspect });
-      await recordUsage(c.env, c.var.workspaceId, link.keyId);
+      const out = link.image ? await link.image(text, shape) : await generateImage(link.cfg, { model: link.model, prompt: text, aspect: shape });
+      await recordUsage(env, ws, link.keyId);
       if (out.bytes.byteLength > MAX_FILE) { failures.push(`${link.label ?? link.cfg.provider}: image too large`); continue; }
-      const row = await storeBlob(c.env, c.var.workspaceId, 'ai', out.bytes, out.mime, subject.slice(0, 200));
-      return c.json(mediaOut(row), 201);
+      return { row: await storeBlob(env, ws, 'ai', out.bytes, out.mime, subject.slice(0, 200)) };
     } catch (e) {
       // ProviderError messages are already redacted against the key.
       failures.push(`${link.label ?? link.cfg.provider}/${link.model}: ${e instanceof ProviderError ? e.message : 'failed'}`);
     }
   }
-  return c.json({ error: `All image models failed. ${failures.join('; ')}`.slice(0, 600) }, 502);
-});
+  return { error: `All image models failed. ${failures.join('; ')}`.slice(0, 600), status: 502 };
+}
 
 media.get('/media/:id/file', async (c) => {
   const row = await c.env.DB.prepare(

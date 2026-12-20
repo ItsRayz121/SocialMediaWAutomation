@@ -211,6 +211,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       name: f.name, enabled: rule?.enabled ?? true, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), promptId: f.promptId,
       channelIds: picked, sourceIds: srcs, mode, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC',
       quietStart: qs, quietEnd: qe, maxSlop: mode === 'auto' ? Number(f.maxSlop) : rule?.maxSlop ?? 30,
+      unslop: f.unslop === 'on', image: f.image === 'on',
     };
     setBusy(true);
     setError('');
@@ -288,6 +289,20 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
           </Field>
         )}
       </div>
+
+      <fieldset className="fieldset">
+        <legend className="field-label">Before it reaches you</legend>
+        <label className="check-row">
+          <input type="checkbox" name="unslop" defaultChecked={rule?.unslop ?? true} />
+          <span>Unslop the text</span>
+          <HelpTip label="Unslop">Rewrites drafts that read like AI, with your Unslop models. Uses one more AI call per post.</HelpTip>
+        </label>
+        <label className="check-row">
+          <input type="checkbox" name="image" defaultChecked={rule?.image ?? false} />
+          <span>Add an image</span>
+          <HelpTip label="Image">Draws a picture of the story with your Images models. Needed for Instagram, Pinterest and TikTok. If it fails, the post goes without one.</HelpTip>
+        </label>
+      </fieldset>
 
       <div className="field">
         <div className="field-label"><span>Quiet hours</span><HelpTip label="Quiet hours">No posts go out in this window. They wait until it ends.</HelpTip></div>

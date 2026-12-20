@@ -59,11 +59,16 @@ export async function platformUsedToday(env: Env, ws: string): Promise<{ text: n
 
 const busy = () => new ProviderError(503, `${BUSY_MARK} or has used today’s allowance. Try again later, or add your own key in AI keys.`);
 
-export async function platformText(env: Env, ws: string, req: GenerateRequest): Promise<GenerateResult> {
+/** Per-chain cache of the pause switch and plan, so a cron run drafting several platforms reads them once. */
+export type PlatformMemo = { paused?: boolean; textCap?: number };
+
+export async function platformText(env: Env, ws: string, req: GenerateRequest, memo: PlatformMemo = {}): Promise<GenerateResult> {
   if (!env.AI) throw new ProviderError(400, 'The free model isn’t available here.');
   if (!isPlatformModel('text', req.model)) throw new ProviderError(400, 'Pick one of the free models.');
-  if (await getSwitch(env, 'free_ai_paused')) throw paused();
-  const { text: textCap } = await platformLimits(env, ws);
+  memo.paused ??= await getSwitch(env, 'free_ai_paused');
+  if (memo.paused) throw paused();
+  memo.textCap ??= (await platformLimits(env, ws)).text;
+  const textCap = memo.textCap;
   if (!(await allow(env, `pf:text:${ws}`, textCap, DAY))) {
     throw new ProviderError(429, `You’ve used today’s ${textCap} free drafts. They reset at 00:00 UTC, or add your own key in AI keys.`);
   }

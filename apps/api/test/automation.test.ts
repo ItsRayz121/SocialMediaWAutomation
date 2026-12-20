@@ -3,6 +3,7 @@ import { env } from 'cloudflare:test';
 import app from '../src/index';
 import { call, connectSource, ingestItems, makePro, ORIGIN, signUp, sourceIdOf } from './helpers';
 import { runAutomation } from '../src/data/automation';
+import { ensureWebhook } from '../src/data/telegram';
 import { runScheduled } from '../src/routes/publish';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -21,7 +22,7 @@ const BOT = env.TG_BOT_TOKEN!;
 const post = (cookie: string, path: string, body: unknown = {}) => call(path, { method: 'POST', cookie, body: JSON.stringify(body) });
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 
-interface Net { ai: string; aiStatus: number; aiMsg?: string; aiMsgFor?: (model: string) => string; channelStatus: number; calls: { url: string; body: any }[] }
+interface Net { ai: string; aiStatus: number; aiMsg?: string; aiMsgFor?: (model: string) => string; aiRewrite?: string; channelStatus: number; calls: { url: string; body: any }[] }
 /** One fetch stub for the AI provider, the posting channel and the companion bot. */
 function stubNet(over: Partial<Net> = {}): Net {
   const net: Net = { ai: 'Clear short update about the story.', aiStatus: 200, channelStatus: 200, calls: [], ...over };
@@ -32,8 +33,11 @@ function stubNet(over: Partial<Net> = {}): Net {
     net.calls.push({ url, body });
     if (url.includes('api.groq.com')) {
       const msg = net.aiMsgFor?.(String(body?.model)) ?? net.aiMsg ?? 'bad key';
-      return net.aiStatus === 200 ? json({ choices: [{ message: { content: net.ai } }] }) : json({ error: { message: msg } }, net.aiStatus);
+      const isRewrite = JSON.stringify(body?.messages ?? '').includes('You rewrite social posts');
+      const content = isRewrite && net.aiRewrite !== undefined ? net.aiRewrite : net.ai;
+      return net.aiStatus === 200 ? json({ choices: [{ message: { content } }] }) : json({ error: { message: msg } }, net.aiStatus);
     }
+    if (url.includes('api.openai.com/v1/images')) return json({ data: [{ b64_json: btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4)) }] });
     if (url.includes(`bot${BOT}/`)) return json({ ok: true, result: url.endsWith('/sendMessage') ? { message_id: 500 + net.calls.length } : true });
     if (url.includes(`bot${CH_TOKEN}/`)) {
       if (net.channelStatus !== 200) return json({ ok: false, description: `Forbidden bot${CH_TOKEN}` }, net.channelStatus);
@@ -47,6 +51,24 @@ function stubNet(over: Partial<Net> = {}): Net {
   return net;
 }
 const botCalls = (n: Net, method: string) => n.calls.filter((c) => c.url.endsWith(`bot${BOT}/${method}`));
+
+/** Runs fn with D1 queries and fetches counted: both count toward a Worker invocation's subrequest limit. */
+async function counted<T>(net: Net, fn: () => Promise<T>) {
+  let d1 = 0;
+  const db = env.DB as any;
+  const proto = Object.getPrototypeOf(db.prepare('SELECT 1'));
+  const orig = { first: proto.first, all: proto.all, run: proto.run, raw: proto.raw, batch: db.batch };
+  for (const k of ['first', 'all', 'run', 'raw'] as const) proto[k] = function (this: unknown, ...a: unknown[]) { d1++; return orig[k].apply(this, a); };
+  db.batch = (x: unknown[]) => { d1++; return orig.batch.call(db, x); };
+  const before = net.calls.length;
+  try {
+    const result = await fn();
+    return { result, used: d1 + net.calls.length - before };
+  } finally {
+    Object.assign(proto, { first: orig.first, all: orig.all, run: orig.run, raw: orig.raw });
+    db.batch = orig.batch;
+  }
+}
 
 async function setup() {
   const u = await signUp();
@@ -197,6 +219,73 @@ describe('automation cron', () => {
     expect(r.pausedReason).toBeTruthy();
     expect(botCalls(net, 'sendMessage').some((c) => c.body.text.startsWith('Rule paused'))).toBe(true);
     expect(JSON.stringify(net.calls.filter((c) => c.url.includes(`bot${BOT}`)))).not.toContain(KEY);
+  });
+});
+
+describe('unslop and image switches', () => {
+  const SLOPPY = 'In today’s fast-paced world, robots delve into a rich tapestry of bridges.';
+  const CLEAN = 'Robots built a footbridge in Leeds this week.';
+  const draftText = async (cookie: string) => {
+    const runs: any = ((await (await call('/api/automations', { cookie })).json()) as any).runs;
+    const d: any = await (await call(`/api/drafts/${runs[0].draftId}`, { cookie })).json();
+    return Object.values(d.variants)[0] as string;
+  };
+
+  it('rewrites a sloppy draft with the Unslop step by default', async () => {
+    const u = await setup();
+    const rule = await makeRule(u);
+    expect(rule).toMatchObject({ unslop: true, image: false });
+    await ingestItems(u.sourceId, [story('Robots build a bridge')]);
+    const net = stubNet({ ai: SLOPPY, aiRewrite: CLEAN });
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect(await draftText(u.cookie)).toBe(CLEAN);
+    expect(net.calls.filter((c) => c.url.includes('api.groq.com')).length).toBe(2);
+  });
+
+  it('keeps the draft as written when Unslop is off', async () => {
+    const u = await setup();
+    await makeRule(u, { unslop: false });
+    await ingestItems(u.sourceId, [story('Robots build a bridge')]);
+    const net = stubNet({ ai: SLOPPY, aiRewrite: CLEAN });
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect(await draftText(u.cookie)).toBe(SLOPPY);
+    expect(net.calls.filter((c) => c.url.includes('api.groq.com')).length).toBe(1);
+  });
+
+  it('attaches an image on the next tick, and each tick stays inside the subrequest budget', async () => {
+    const u = await setup();
+    await linkTelegram(u.cookie);
+    const k: any = await (await post(u.cookie, '/api/keys', { provider: 'openai', apiKey: ['sk', 'proj', 'IMAGETEST0123456789abcdef'].join('-') })).json();
+    await call('/api/model-settings/image', { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ chain: [{ keyId: k.id, model: 'gpt-image-1' }] }) });
+    await makeRule(u, { image: true });
+    await ingestItems(u.sourceId, [story('Robots build a bridge')]);
+    const net = stubNet({ ai: 'In today’s fast-paced world, robots delve into bridges.', aiRewrite: 'Robots built a bridge.' });
+    await ensureWebhook(env); // registered once in production; keep it out of the count
+    // Free plan: 50 subrequests per invocation, and D1 queries count. Keep headroom for more platforms.
+    const t1 = await counted(net, () => runAutomation(env));
+    expect(t1.result.outcome).toBe('imaging');
+    expect(t1.used).toBeLessThan(45);
+    const t2 = await counted(net, () => runAutomation(env));
+    expect(t2.result.outcome).toBe('awaiting');
+    expect(t2.used).toBeLessThan(45);
+    const runs: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs;
+    const d: any = await (await call(`/api/drafts/${runs[0].draftId}`, { cookie: u.cookie })).json();
+    expect(d.media).toHaveLength(1);
+    expect(Object.values(d.variants)[0]).toBe('Robots built a bridge.');
+    expect(botCalls(net, 'sendMessage').at(-1)!.body.text).toContain('Image attached');
+  });
+
+  it('still asks when the image fails, and says why', async () => {
+    const u = await setup();
+    await linkTelegram(u.cookie);
+    await makeRule(u, { image: true });
+    await ingestItems(u.sourceId, [story('Robots build a bridge')]);
+    // Groq can't draw and there's no built-in model in tests: the image step has no model.
+    const net = stubNet();
+    expect((await runAutomation(env)).outcome).toBe('imaging');
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    const msg = botCalls(net, 'sendMessage').at(-1)!.body.text as string;
+    expect(msg).toContain('No image: Set an image model in Models first.');
   });
 });
 
