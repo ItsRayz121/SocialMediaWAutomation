@@ -112,9 +112,20 @@ Phase 8 (so far):
   - Lighthouse mobile (local, 5 runs): landing 97/96/100/99/100 performance (median 99, was 93–95), 100/100/100 for the rest; TBT 20–230 ms. What's left is the first layout of the page (~400 ms at 4× CPU), spread across all sections; removing any one section or the fonts, filters, 3D or text-wrap changed nothing measurable.
 - Prebuilt landing deployed 2026-12-20 12:22 UTC (Worker version 05e7e2a3); live `/` returns landing.html with the CSP headers.
 - Telegram checked 2026-12-20: the Worker registered the webhook itself (`app_setting.tg_webhook` is written only after `setWebhook` succeeds), unsigned webhook calls get 403, bot is @quilark_Bot. No chat linked yet: Settings → Telegram → send the code to the bot.
+- **Models, free model, words, prompts, Telegram (Dec 20, fourth pass).**
+  - Model lists are sorted by what a model makes (OpenRouter `output_modalities`, Together `type`, Gemini methods, else the name) and each step lists only what fits: Write/Unslop text, Images image models. Free marks: OpenRouter pricing 0 or `:free`; Groq, Mistral and Cloudflare (except the 3 paid-only models) as free tiers; Gemini flash/gemma as a guess. An OpenRouter key on the free tier (`GET /key` → `is_free_tier`) starts filtered to free models. Searchable picker (ARIA combobox); a typed name not in the list still works.
+  - Test per model: text models get a 64-token request; image models are only looked up in the key's list (a test picture can cost money).
+  - **Quilark free** (built-in model, `src/data/platform-ai.ts`): the Worker's own Workers AI binding (`ai` in `env.production` only; local dev and tests have none). Text: Gemma 4 26B (default) or Llama 3.1 8B fast; images: FLUX.1 schnell. Used when a step has no saved models, or picked as key `quilark`. Only those models can be saved for it. Caps: 25 texts and 4 images per workspace per UTC day. Budget (Cloudflare docs, 2026-12-20): Workers Free has 10,000 Neurons/day per account and further calls fail (no bill); ~27 Neurons per draft → ~370 drafts/day across all users, ~58 per image → ~170 images/day. When the shared allowance runs out, users see "busy, try later or add your own key".
+  - Usage: `ai_usage` (migration 0010) counts calls and reported tokens per key per month; AI keys shows it. Automations sum per key and write once per item (cron subrequest budget).
+  - Keywords / Hide words are word chips with tap-to-add suggestions: common words from the source's latest 200 headlines (`GET /api/sources/terms`, own or public sources only) plus starter words per catalogue topic; Hide words suggests common filler (sponsored, podcast…).
+  - Prompts: "Write your own" / New starts from a blank template.
+  - Telegram channels can post with @quilark_Bot instead of the user's own bot: "me" = the linked chat; a channel/group only if the linked Telegram account is its creator/admin and the bot is in it (admin for channels). The channel is tied to that link (`owner`); after an unlink or relink it refuses to post.
+  - Not done (needs a decision): platform-owned developer apps for X/LinkedIn/Meta so users just "Sign in" (see open items).
 - Not done yet: claude-security full scan (needs the Workflow tool: enable "Dynamic workflows" in /config, new session). npm audit: 0 in production deps.
 
 ## Open items for later phases
+- Platform sign-in apps: register one Quilark developer app per network (X, LinkedIn, Meta, Reddit, Pinterest, TikTok) as admin settings, so users click "Sign in" instead of pasting keys. Needs each platform's app review, and X API access may cost money per post on the app owner (check X's current pricing first). Users' own apps stay as an Advanced option.
+- Admin role and panel: no admin concept exists yet; every user is a workspace owner.
 - Swipe to dismiss/save in Inbox (buttons work now).
 - X images (needs the media upload API).
 - Activity page (audit log view) is not built; Automations → Recent and Queue → Failed cover the main cases.
