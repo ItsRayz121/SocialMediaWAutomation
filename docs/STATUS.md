@@ -25,7 +25,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 164, api 138, fetcher 7), `npm run typecheck`
+- `npm test` (core 164, api 140, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -131,7 +131,7 @@ Phase 8 (so far):
 - Not done yet: claude-security full scan (needs the Workflow tool: enable "Dynamic workflows" in /config, new session). npm audit: 0 in production deps.
 - **Sixth pass (Dec 20): finishing everything left.** Commits 167c0a9 … this one, all on `main`.
   - Email (Resend): verification and password reset are built but **off** until the `RESEND_API_KEY` secret and `EMAIL_FROM` var are set. With email on, the admin must also have a verified address. Links only ever point at `BETTER_AUTH_URL`.
-  - Health: a third cron (`4 * * * *`, one short run an hour) writes heartbeats, reads Cloudflare usage (GraphQL Analytics, cached 10 min) and sends the admin's linked Telegram a notice at 50/75/90 % of a free limit, when a cron has been silent for over 20 minutes, or at 10+ failed posts an hour (once a day per alert). Admin › Health shows the same. Usage needs the `CF_API_TOKEN` secret (Account Analytics: Read) and the `CF_ACCOUNT_ID` var; without them the panel says so.
+  - Health: a third cron (`4 * * * *`, one short run an hour) writes heartbeats, reads Cloudflare usage (GraphQL Analytics, cached 10 min) and sends the admin's linked Telegram a notice at 50/75/90 % of a free limit, when a cron has been silent for over 20 minutes, or at 10+ failed posts an hour (once a day per alert). Admin › Health shows the same. Usage needs the `CF_API_TOKEN` secret (Account Analytics: Read) and `CF_ACCOUNT_ID` (var or secret); without them the panel says so.
   - Meta: `POST /api/meta/data-deletion` and `/api/meta/deauthorize` verify `signed_request` with each shared Meta app's secret, remove that person's channels, and return a status code the person can look up at `/data-deletion?code=`. App-review kit: `docs/app-review/README.md`.
   - Activity page (`/activity`): audit log, sent/failed posts and automation runs, merged, 40 at a time. A free-model daily limit now marks a run "capped" instead of counting toward the auto-pause.
   - Home: six setup steps (Telegram and automations optional), then weekly stats. Inbox: swipe right to save, left to dismiss (touch only; buttons do the same).
@@ -141,8 +141,14 @@ Phase 8 (so far):
   - Bot protection: workers.dev addresses can't use Bot Fight Mode or WAF rules (they need a zone). After the custom domain: turn on Bot Fight Mode and a rate-limit rule on `/api/auth/*`. Until then: the app's own D1 rate limits, sign-up switch, and Health alerts.
   - New settings: secrets `ADMIN_EMAIL`, optional `RESEND_API_KEY`, `CF_API_TOKEN`; vars `EMAIL_FROM`, `CF_ACCOUNT_ID`.
 
+- **Seventh pass (Dec 20): review of the sixth pass, usage on, X decision.**
+  - Admin › Health usage is on: an account-owned API token `quilark-health-analytics-read` (Account Analytics: Read only) is the `CF_API_TOKEN` secret, and `CF_ACCOUNT_ID` is set as a secret too (keeps the id out of the public repo). Live query checked.
+  - X: no X API for now. Posts for X are copied from Telegram or the app and pasted by hand (Copy / Open X already exist). twitterapi.io may come later; X connectors stay in the code, unused.
+  - Review fixes: (1) the free model's shared allowance running out, or the admin pausing it, no longer auto-pauses rules (only the per-workspace cap was handled); (2) a chain with a broken own key plus a capped free model now fails and pauses as it should, instead of looking capped forever (`ProviderError.failures` carries each link's error); (3) two refreshes at once (cron + Check) no longer kill a channel whose platform rotates refresh tokens: the loser uses what the winner saved; (4) Activity names "Admin: changed a plan".
+
 ## Open items for later phases
-- Shared sign-in apps: code done (see fifth pass). Left: create each app in its console, get it reviewed (Meta, TikTok, LinkedIn Share), paste it in Admin.
+- Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
+- Admin: link Telegram in Settings so health alerts arrive.
 - Custom domain (then Bot Fight Mode and an auth rate-limit rule; set `BETTER_AUTH_URL`/`APP_URL` and update each network app's redirect URL).
 - Turn email on: Resend key + `EMAIL_FROM` on the custom domain.
 - Payments for Pro (Stripe or Lemon Squeezy) writing `workspace.plan`.

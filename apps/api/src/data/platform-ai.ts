@@ -31,12 +31,16 @@ export async function platformLimits(env: Env, ws: string) {
 }
 /** In every "daily free limit used" message, so callers can tell it apart from a real failure. */
 export const FREE_CAP_MARK = 'They reset at 00:00 UTC';
+const BUSY_MARK = 'The free model is busy';
+const PAUSED_MARK = 'The free model is paused';
+/** True for the free model's own limits (daily cap, shared allowance used, paused by the admin): not a broken setup. */
+export const isFreeLimit = (message: string) => [FREE_CAP_MARK, BUSY_MARK, PAUSED_MARK].some((m) => message.includes(m));
 const DAY = 86_400_000; // fixed windows start at 00:00 UTC, when Cloudflare's allowance resets too
 
 export const platformReady = (env: Env) => Boolean(env.AI);
 /** Bound and not paused by the admin (Admin › Switches). One small D1 read. */
 export const platformOn = async (env: Env) => Boolean(env.AI) && !(await getSwitch(env, 'free_ai_paused'));
-const paused = () => new ProviderError(503, 'The free model is paused right now. Add your own key in AI keys.');
+const paused = () => new ProviderError(503, `${PAUSED_MARK} right now. Add your own key in AI keys.`);
 // Gemma 4 reasons before it answers (375 output tokens for a one-line reply, measured live), and those tokens count
 // toward max_tokens. Below this floor a short limit can leave nothing for the answer.
 const REASONING_FLOOR = 1500;
@@ -53,7 +57,7 @@ export async function platformUsedToday(env: Env, ws: string): Promise<{ text: n
   return { text: get(`pf:text:${ws}`), image: get(`pf:img:${ws}`) };
 }
 
-const busy = () => new ProviderError(503, 'The free model is busy or has used today’s allowance. Try again later, or add your own key in AI keys.');
+const busy = () => new ProviderError(503, `${BUSY_MARK} or has used today’s allowance. Try again later, or add your own key in AI keys.`);
 
 export async function platformText(env: Env, ws: string, req: GenerateRequest): Promise<GenerateResult> {
   if (!env.AI) throw new ProviderError(400, 'The free model isn’t available here.');

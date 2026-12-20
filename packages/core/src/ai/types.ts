@@ -49,6 +49,8 @@ export interface ModelInfo {
 }
 
 export class ProviderError extends Error {
+  /** Set by runWithFallback: why each model in the chain failed, so callers can judge the cause per link. */
+  failures?: { status: number; error: string }[];
   constructor(public status: number, message: string) {
     super(message);
     this.name = 'ProviderError';

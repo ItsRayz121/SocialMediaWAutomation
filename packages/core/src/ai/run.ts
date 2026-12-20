@@ -53,5 +53,7 @@ export async function runWithFallback(
     }
   }
   const summary = failures.map((f) => `${f.provider}/${f.model}: ${f.error}`).join('; ');
-  throw new ProviderError(502, `All models failed. ${summary}`);
+  const err = new ProviderError(502, `All models failed. ${summary}`);
+  err.failures = failures.map((f) => ({ status: f.status, error: f.error }));
+  throw err;
 }

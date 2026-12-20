@@ -12,7 +12,7 @@ const LABEL: Record<string, string> = {
   'source.connect': 'Added a source', 'source.custom': 'Added a source by link', 'source.delete': 'Removed a source', 'source.rotate': 'Replaced a source key',
   'oauth_app.save': 'Saved a developer app', 'oauth_app.delete': 'Removed a developer app',
   'channel.create': 'Added a channel', 'channel.reconnect': 'Reconnected a channel', 'channel.delete': 'Removed a channel',
-  'admin.app.save': 'Admin: saved a sign-in app', 'admin.app.delete': 'Admin: removed a sign-in app', 'admin.user.delete': 'Admin: deleted an account',
+  'admin.app.save': 'Admin: saved a sign-in app', 'admin.app.delete': 'Admin: removed a sign-in app', 'admin.user.delete': 'Admin: deleted an account', 'admin.user.plan': 'Admin: changed a plan',
 };
 
 export interface ActivityItem { id: string; at: number; kind: 'setting' | 'post' | 'run'; tone: 'ok' | 'bad' | 'info'; text: string; detail?: string; url?: string }

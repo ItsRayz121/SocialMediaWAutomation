@@ -105,6 +105,13 @@ export async function freshSecret(env: Env, ch: ChannelRow): Promise<string> {
   try {
     next = await refreshTokens(p, app, t);
   } catch (e) {
+    // Another request (cron vs. Check) may have refreshed first: X and others rotate the refresh token, so ours is now
+    // spent. Use what that request saved.
+    const cur = await env.DB.prepare('SELECT secret_ciphertext FROM channel WHERE id = ?').bind(ch.id).first<{ secret_ciphertext: string }>();
+    if (cur && cur.secret_ciphertext !== ch.secret_ciphertext) {
+      const latest = await unseal(env, cur.secret_ciphertext);
+      if (!needsRefresh(p, JSON.parse(latest) as TokenSet)) return latest;
+    }
     // Meta tokens can still work until they expire even if a refresh fails.
     if ((p === 'instagram' || p === 'threads') && t.expiresAt && t.expiresAt > now()) return secret;
     throw new PublishError(401, `${OAUTH_PROVIDERS[p].name} sign-in ran out. Connect it again. ${e instanceof PublishError ? e.message : ''}`.trim(), false);
