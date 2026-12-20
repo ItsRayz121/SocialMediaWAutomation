@@ -17,6 +17,7 @@ import { oauth, oauthCallback } from './routes/oauth';
 import { account } from './routes/account';
 import { admin } from './routes/admin';
 import { getSwitch, isAdmin } from './data/admin';
+import { emailOn } from './data/email';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
 import { mediaKey } from './data/oauth';
 import { verifyMediaPath } from '@autopilot/core';
@@ -63,6 +64,12 @@ app.get('/m/:id/:exp/:sig', async (c) => {
 // "/" and "/index.html" run the Worker first (wrangler.jsonc): landing page or app (src/landing.ts).
 app.on(['GET', 'HEAD'], ['/', '/index.html'], (c) => servePage(c.req.raw, c.env));
 
+// What the sign-in screens need to know before anyone is signed in.
+app.get('/api/public/config', async (c) => c.json(
+  { email: emailOn(c.env), signupsOpen: !(await getSwitch(c.env, 'signups_closed')) },
+  200, { 'cache-control': 'public, max-age=60' },
+));
+
 app.on(['GET', 'POST'], '/api/auth/*', async (c) => {
   // The admin can close sign-ups (Admin › Switches). Existing accounts still sign in.
   if (c.req.method === 'POST' && c.req.path === '/api/auth/sign-up/email' && (await getSwitch(c.env, 'signups_closed'))) {
@@ -75,9 +82,11 @@ const api = new Hono<AppEnv>();
 api.use('*', requireWorkspace);
 
 api.get('/me', async (c) => {
-  const user = await c.env.DB.prepare('SELECT id, name, email FROM "user" WHERE id = ?').bind(c.var.userId).first();
+  const u = await c.env.DB.prepare('SELECT id, name, email, emailVerified FROM "user" WHERE id = ?').bind(c.var.userId)
+    .first<{ id: string; name: string; email: string; emailVerified: number }>();
+  const user = u && { id: u.id, name: u.name, email: u.email, emailVerified: !!u.emailVerified };
   const workspace = await c.env.DB.prepare('SELECT id, name FROM workspace WHERE id = ?').bind(c.var.workspaceId).first();
-  return c.json({ user, workspace, ...((await isAdmin(c.env, c.var.userId)) && { isAdmin: true }) });
+  return c.json({ user, workspace, emailOn: emailOn(c.env), ...((await isAdmin(c.env, c.var.userId)) && { isAdmin: true }) });
 });
 
 api.route('/', keys);

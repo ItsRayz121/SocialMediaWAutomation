@@ -1,16 +1,19 @@
 import type { Env } from '../env';
 import { now } from '../ids';
+import { emailOn } from './email';
 
 /**
  * The one admin is the account whose email matches the ADMIN_EMAIL Worker secret. It is a secret (not a var) so the
- * address never appears in the public repo: there is no email verification, so an attacker who knew it could
- * register it first if the admin had not. Register the admin account before setting the secret.
+ * address never appears in the public repo. Until account email is set up there is no verification, so register the
+ * admin account before setting the secret; once email is on, the admin must also have confirmed the address.
  */
 export async function isAdmin(env: Env, userId: string): Promise<boolean> {
   const want = (env.ADMIN_EMAIL ?? '').trim().toLowerCase();
   if (!want) return false;
-  const u = await env.DB.prepare('SELECT email FROM "user" WHERE id = ?').bind(userId).first<{ email: string }>();
-  return !!u && u.email.trim().toLowerCase() === want;
+  const u = await env.DB.prepare('SELECT email, emailVerified FROM "user" WHERE id = ?').bind(userId).first<{ email: string; emailVerified: number }>();
+  if (!u || u.email.trim().toLowerCase() !== want) return false;
+  // Once account email works, the admin must have confirmed the address: that closes the "register it first" gap.
+  return emailOn(env) ? !!u.emailVerified : true;
 }
 
 /** Server-wide switches the admin can flip. Stored in app_setting as '1' / '0'. */

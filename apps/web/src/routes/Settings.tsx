@@ -21,6 +21,7 @@ export function Settings() {
         <section className="panel settings-card" aria-labelledby="acct-head">
           <h2 id="acct-head">Account</h2>
           <div className="list-sub"><span>{me?.user.name}</span><span>{me?.user.email}</span></div>
+          {me?.emailOn && me.user.emailVerified === false && <VerifyEmail email={me.user.email} />}
           <div className="row">
             <button className="btn btn-quiet" onClick={async () => { await signOut(); nav('/sign-in'); }}><LogOut aria-hidden />Sign out</button>
             <span className="spacer" />
@@ -149,5 +150,28 @@ function DeleteAccount({ email, onCancel, onDone }: { email: string; onCancel: (
         <button className="btn btn-danger" disabled={busy}>{busy ? 'Deleting…' : 'Delete account'}</button>
       </div>
     </form>
+  );
+}
+
+/** Shown while the address isn't confirmed (only when the server can send email). */
+function VerifyEmail({ email }: { email: string }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function send() {
+    setBusy(true);
+    try {
+      await api('/api/auth/send-verification-email', { method: 'POST', json: { email, callbackURL: '/settings' } });
+      toast('Link sent. Check your inbox.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not send.', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <p className="notice row">
+      Email not confirmed.
+      <button type="button" className="linklike" onClick={send} disabled={busy}>{busy ? 'Sending…' : 'Send link'}</button>
+    </p>
   );
 }

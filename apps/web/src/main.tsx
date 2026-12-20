@@ -46,6 +46,8 @@ const page = (load: () => Promise<Record<string, unknown>>, name: string) => asy
 const router = createBrowserRouter([
   { path: '/sign-in', element: <Suspense fallback={null}><Auth mode="sign-in" /></Suspense> },
   { path: '/sign-up', element: <Suspense fallback={null}><Auth mode="sign-up" /></Suspense> },
+  { path: '/forgot-password', lazy: page(() => import('./routes/Auth'), 'ForgotPassword') },
+  { path: '/reset-password', lazy: page(() => import('./routes/Auth'), 'ResetPassword') },
   { path: '/privacy', lazy: page(() => import('./routes/Legal'), 'Privacy') },
   { path: '/terms', lazy: page(() => import('./routes/Legal'), 'Terms') },
   { path: '/data-deletion', lazy: page(() => import('./routes/Legal'), 'DataDeletion') },

@@ -18,7 +18,8 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   return data as T;
 }
 
-export interface Me { user: { id: string; name: string; email: string }; workspace: { id: string; name: string }; isAdmin?: boolean }
+export interface Me { user: { id: string; name: string; email: string; emailVerified?: boolean }; workspace: { id: string; name: string }; isAdmin?: boolean; emailOn?: boolean }
+export interface PublicConfig { email: boolean; signupsOpen: boolean }
 export type Cost = 'free' | 'free_key' | 'paid';
 export interface Provider { id: string; name: string; kind: string; cost: Cost; freeNote?: string; keyUrl?: string; needsAccountId?: boolean; needsBaseUrl?: boolean }
 export interface AiUsage { calls: number; input: number; output: number }
