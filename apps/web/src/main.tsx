@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, type ReactNode } from 'react';
+import { lazy, StrictMode, Suspense, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, useLocation } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
@@ -6,11 +6,8 @@ import { ToastProvider } from './components/Toast';
 import { SessionProvider, useSession } from './lib/session';
 import './styles/app.css';
 
-// A signed-out visit to "/" shows the landing page: fetch its chunk now, alongside the session check,
-// instead of after it. The app shell, Home and sign-in load on demand so the landing stays light.
-const loadLanding = () => import('./routes/Landing');
-if (location.pathname === '/') void loadLanding();
-const Landing = lazy(() => loadLanding().then((m) => ({ default: m.Landing })));
+// The app shell, Home and sign-in load on demand. Signed-out visitors to "/" never get here: the Worker serves
+// them the prebuilt landing page (landing.html) instead.
 const AppShell = lazy(() => import('./components/AppShell').then((m) => ({ default: m.AppShell })));
 const Home = lazy(() => import('./routes/Home').then((m) => ({ default: m.Home })));
 const Auth = lazy(() => import('./routes/Auth').then((m) => ({ default: m.Auth })));
@@ -21,7 +18,24 @@ function Guard({ children }: { children: ReactNode }) {
   if (loading) return null;
   if (me) return <Suspense fallback={null}>{children}</Suspense>;
   // Signed-out visitors get the landing page at "/", sign-in everywhere else.
-  return pathname === '/' ? <Suspense fallback={null}><Landing /></Suspense> : <Navigate to="/sign-in" replace />;
+  return pathname === '/' ? <ToLanding /> : <Navigate to="/sign-in" replace />;
+}
+
+/**
+ * Signed out at "/" inside the app (just signed out, or the session ended): reload so the Worker serves the landing
+ * page. It picks by cookie, so a leftover cookie is cleared first; if the reload still lands here, go to sign-in.
+ */
+function ToLanding() {
+  const { signOut } = useSession();
+  // A timestamp, not a flag: it can't stick, and StrictMode's double render reads the same answer.
+  const last = Number(sessionStorage.getItem('lp-reload') ?? 0);
+  const tried = Date.now() - last < 10_000;
+  useEffect(() => {
+    if (tried) return;
+    sessionStorage.setItem('lp-reload', String(Date.now()));
+    void signOut().finally(() => location.replace('/'));
+  }, [tried, signOut]);
+  return tried ? <Navigate to="/sign-in" replace /> : null;
 }
 
 const Blank = () => null;

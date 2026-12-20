@@ -1,15 +1,16 @@
 import { Check, ChevronLeft, Send, Wand2 } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { SITE } from '../lib/site';
-import '../styles/landing.css';
 
-/** What signed-out visitors see at "/". Static: no API calls, so crawlers cost nothing. */
+/**
+ * What signed-out visitors see at "/". Rendered to plain HTML at build time (scripts/prerender.mjs) and served by
+ * the Worker; src/landing/live.ts adds the motion, the phone menu and the accordion. So: no hooks, no inline styles
+ * (the CSP blocks style attributes), and every moving part carries a data-* hook that live.ts looks for.
+ */
 export function Landing() {
-  const root = useRef<HTMLDivElement>(null);
-  useReveal(root);
   return (
-    <div className="lp" ref={root}>
+    <div className="lp">
       <Topbar />
       <main id="main">
         <Hero />
@@ -23,62 +24,13 @@ export function Landing() {
   );
 }
 
-const reduced = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** Adds .is-in to every .reveal block once it enters the screen. */
-function useReveal(root: React.RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const els = root.current?.querySelectorAll<HTMLElement>('.reveal') ?? [];
-    if (reduced() || !('IntersectionObserver' in window)) { els.forEach((e) => e.classList.add('is-in')); return; }
-    const io = new IntersectionObserver((entries) => {
-      for (const e of entries) if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); }
-    }, { rootMargin: '0px 0px -8% 0px' });
-    els.forEach((e) => io.observe(e));
-    return () => io.disconnect();
-  }, [root]);
-}
-
-/** True once the element has been on screen (at the given share). */
-function useSeen<T extends HTMLElement>(threshold = 0.35) {
-  const ref = useRef<T>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (!('IntersectionObserver' in window)) { setSeen(true); return; }
-    const io = new IntersectionObserver(([e]) => { if (e?.isIntersecting) { setSeen(true); io.disconnect(); } }, { threshold });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [threshold]);
-  return [ref, seen] as const;
-}
-
 function Topbar() {
-  const [scrolled, setScrolled] = useState(false);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 0);
-    on();
-    window.addEventListener('scroll', on, { passive: true });
-    const wide = window.matchMedia('(min-width: 1024px)');
-    const close = (e: MediaQueryListEvent) => { if (e.matches) setOpen(false); };
-    wide.addEventListener('change', close);
-    return () => { window.removeEventListener('scroll', on); wide.removeEventListener('change', close); };
-  }, []);
-  useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('keydown', esc);
-    document.documentElement.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', esc); document.documentElement.style.overflow = ''; };
-  }, [open]);
-  const shut = () => setOpen(false);
   return (
     <div className="scope-header">
-      <header className={`topbar${scrolled ? ' is-scrolled' : ''}${open ? ' is-open' : ''}`}>
+      <header className="topbar" data-topbar>
         <div className="topbar__inner">
           <div className="topbar__row">
-            <a className="brand" href="#main" aria-label={`${SITE.name}, top of page`} onClick={shut}>
+            <a className="brand" href="#main" aria-label={`${SITE.name}, top of page`} data-shut>
               <img src="/icons/icon.svg" alt="" width="28" height="28" />{SITE.name}
             </a>
             <nav className="topbar__nav" aria-label="Page">
@@ -91,14 +43,14 @@ function Topbar() {
               <Link className="topbar__link topbar__signin" to="/sign-in">Sign in</Link>
               <Link className="pill" to="/sign-up">Create account</Link>
             </div>
-            <button className="topbar__burger" type="button" aria-label={open ? 'Close the menu' : 'Open the menu'} aria-expanded={open} aria-controls="lp-menu" onClick={() => setOpen((o) => !o)}><span /></button>
+            <button className="topbar__burger" type="button" aria-label="Open the menu" aria-expanded="false" aria-controls="lp-menu" data-burger><span /></button>
           </div>
         </div>
-        <div className="topbar__panel" id="lp-menu" hidden={!open}>
+        <div className="topbar__panel" id="lp-menu" hidden>
           <nav className="panel__nav" aria-label="Page">
-            <a className="topbar__link" href="#how" onClick={shut}>How it works</a>
-            <a className="topbar__link" href="#networks" onClick={shut}>Networks</a>
-            <a className="topbar__link" href="#questions" onClick={shut}>Questions</a>
+            <a className="topbar__link" href="#how" data-shut>How it works</a>
+            <a className="topbar__link" href="#networks" data-shut>Networks</a>
+            <a className="topbar__link" href="#questions" data-shut>Questions</a>
             <Link className="topbar__link" to="/help">Help</Link>
           </nav>
           <div className="panel__auth">
@@ -127,16 +79,15 @@ const TITLE: { w: string; mark?: boolean }[] = [
 const TITLE_TEXT = TITLE.map((t) => t.w.replace('\u00a0', ' ').trim()).join(' ');
 
 function Hero() {
-  const [ready, setReady] = useState(false);
-  useEffect(() => { const id = requestAnimationFrame(() => setReady(true)); return () => cancelAnimationFrame(id); }, []);
   return (
     <div className="scope-hero">
-    <section className={`hero${ready ? ' is-in' : ''}`} aria-labelledby="hero-title">
+    <section className="hero" aria-labelledby="hero-title" data-hero>
       <div className="hero__in">
         <div className="hero__head">
+          {/* Each word's delay comes from its place (landing.css, .hero__word:nth-child). */}
           <h1 id="hero-title" className="hero__title" aria-label={TITLE_TEXT}>
             {TITLE.map((t, i) => (
-              <span key={i} className={`hero__word js-tip${t.mark ? ' hero__mark' : ''}`} style={{ '--i': i } as CSSProperties}>{t.w}</span>
+              <span key={i} className={`hero__word js-tip${t.mark ? ' hero__mark' : ''}`}>{t.w}</span>
             ))}
           </h1>
           <p className="hero__sub js-blur-down">
@@ -147,55 +98,27 @@ function Hero() {
             <a className="btn btn--grey" href="#how">See how it works</a>
           </div>
         </div>
-        <Demo started={ready} />
+        <Demo />
       </div>
     </section>
     </div>
   );
 }
 
-/* The draft in the demo. The findings and scores are what the app's own lint returns for this text. */
-const FINDINGS: { excerpt: string; msg: string; flag: number }[] = [
+/* The draft in the demo, drawn at its first beat. live.ts plays the rest (its findings and scores are what the
+   app's own lint returns for this text). */
+export const FINDINGS: { excerpt: string; msg: string; flag: number }[] = [
   { excerpt: 'In today’s fast-paced world', msg: 'Sounds machine-written', flag: 0 },
   { excerpt: 'In today’s', msg: 'Clichéd opening. Start with the news.', flag: 0 },
   { excerpt: 'It’s not just a cleaner — it’s', msg: '“Not just X, it’s Y” is a stock pattern.', flag: 1 },
   { excerpt: 'game-changer', msg: 'Sounds machine-written', flag: 1 },
   { excerpt: 'What do you think?', msg: 'Stock sign-off. End on a fact or a real question.', flag: 2 },
 ];
-const SCORE_AFTER = [58, 34, 10, 0]; // after 0, 1, 2, 3 phrases are fixed
-const LAST = 10;
-// Pause before each step, in ms: mark ×3, press Unslop, strike ×3, Telegram, press Approve, reply.
-const BEATS = [900, 450, 450, 900, 700, 650, 650, 1000, 1500, 450];
 
-function Demo({ started }: { started: boolean }) {
-  const [ref, seen] = useSeen<HTMLDivElement>(0.3);
-  const [s, setS] = useState(0);
-  const [run, setRun] = useState(0);
-
-  useEffect(() => {
-    if (!started || !seen) return;
-    if (reduced()) { setS(LAST); return; }
-    setS(0);
-    const timers: number[] = [];
-    let t = 600; // let the window land first
-    BEATS.forEach((d, i) => { t += d; timers.push(window.setTimeout(() => setS(i + 1), t)); });
-    return () => timers.forEach(clearTimeout);
-  }, [started, seen, run]);
-
-  const marked = (f: number) => s >= f + 1;
-  const struck = (f: number) => s >= f + 5;
-  const fixedCount = Math.max(0, Math.min(3, s - 4));
-  const score = SCORE_AFTER[fixedCount]!;
-  const tone = score < 10 ? 'ok' : score < 30 ? 'mid' : 'bad';
-  const word = score < 10 ? 'Clean' : score < 30 ? 'Light' : score < 60 ? 'Sloppy' : 'Heavy';
-  const fixing = s === 4 || s === 5 || s === 6;
-
-  const flag = (f: number, text: string) => (
-    <span className={`flag${marked(f) ? ' is-marked' : ''}${struck(f) ? ' is-struck' : ''}${s >= LAST ? ' is-done' : ''}`}>{text}</span>
-  );
-
+function Demo() {
+  const flag = (f: number, text: string) => <span className="flag" data-flag={f}>{text}</span>;
   return (
-    <div className="demo js-win" ref={ref}>
+    <div className="demo js-win" data-demo>
       <figure className="app" aria-label="Quilark's editor: a draft whose machine-sounding phrases are flagged and removed, slop score 58 down to 0">
         <div className="app__bar" aria-hidden>
           <span className="app__lights"><span /><span /><span /></span>
@@ -210,46 +133,46 @@ function Demo({ started }: { started: boolean }) {
             <div className="app__editor">
               <p className="app__text">
                 {flag(0, 'In today’s fast-paced world, ')}
-                <span className={`cap${struck(0) ? ' is-on' : ''}`}><span className="cap__lo">t</span><i aria-hidden>T</i></span>hree robot sweepers start night shifts downtown next week.{' '}
+                <span className="cap" data-cap><span className="cap__lo">t</span><i aria-hidden>T</i></span>hree robot sweepers start night shifts downtown next week.{' '}
                 {flag(1, 'It’s not just a cleaner — it’s a game-changer for the city.')}{' '}
                 The council wants to know if they cut noise and cost before buying more.{' '}
                 {flag(2, 'What do you think?')}
               </p>
               <div className="app__foot">
-                <span className="app__count">{s >= 7 ? '132' : '240'} / 280</span>
-                <span className={`app__btn${s === 4 ? ' is-pressed' : ''}`}><Wand2 />{fixing ? 'Fixing…' : 'Unslop'}</span>
+                <span className="app__count" data-count>240 / 280</span>
+                <span className="app__btn" data-unslop><Wand2 /><span data-unslop-label>Unslop</span></span>
               </div>
             </div>
           </div>
           <div className="app__side">
             <div className="meter__head">
               <span className="meter__label">Slop</span>
-              <span className={`meter__score tone-${tone}`}><span className="meter__num" key={score}>{score}</span></span>
-              <span className="meter__word">{word}</span>
+              <span className="meter__score tone-bad" data-score><span className="meter__num">58</span></span>
+              <span className="meter__word" data-word>Sloppy</span>
             </div>
-            <div className="meter__bar"><i className={`tone-${tone}`} style={{ transform: `scaleX(${Math.max(0.02, score / 100)})` }} /></div>
+            <div className="meter__bar"><i className="tone-bad" data-bar /></div>
             <ul className="meter__list">
               {FINDINGS.map((f) => (
-                <li key={f.excerpt + f.msg} className={struck(f.flag) ? 'is-fixed' : ''}><mark>{f.excerpt}</mark><span>{f.msg}</span></li>
+                <li key={f.excerpt + f.msg} data-fix={f.flag}><mark>{f.excerpt}</mark><span>{f.msg}</span></li>
               ))}
             </ul>
-            <p className="meter__more">Runs in your browser as you type. Lower is better.</p>
+            <p className="meter__more">Runs in your browser as you type. Lower is better.</p>
           </div>
         </div>
       </figure>
-      <div className={`tg${s >= 8 ? ' is-on' : ''}`} aria-hidden>
+      <div className="tg" aria-hidden data-tg>
         <div className="tg__bubble">
           <p className="tg__from"><img src="/brand/telegram.svg" alt="" width="14" height="14" />New draft · Robot news</p>
           <p className="tg__title">City trials robot street sweepers</p>
-          <p>Three robot sweepers start night shifts downtown next week. The council wants to know if they cut noise and cost before buying more.</p>
+          <p>Three robot sweepers start night shifts downtown next week. The council wants to know if they cut noise and cost before buying more.</p>
           <p className="tg__meta">Slop 0 · X, LinkedIn, Bluesky</p>
         </div>
         <div className="tg__keys">
-          <span className={s === 9 ? 'is-pressed' : ''}>Approve</span><span>In 1 hour</span><span>Regenerate</span><span>Skip</span>
+          <span data-approve>Approve</span><span>In 1 hour</span><span>Regenerate</span><span>Skip</span>
         </div>
-        <p className={`tg__reply${s >= LAST ? ' is-on' : ''}`}><Check />Approved. Posts within 5 min.</p>
+        <p className="tg__reply" data-reply><Check />Approved. Posts within 5 min.</p>
       </div>
-      <button type="button" className={`demo__replay${s >= LAST ? ' is-on' : ''}`} onClick={() => setRun((r) => r + 1)} tabIndex={s >= LAST ? 0 : -1} aria-hidden={s < LAST}>
+      <button type="button" className="demo__replay" tabIndex={-1} aria-hidden="true" data-replay>
         Replay
       </button>
     </div>
@@ -278,9 +201,10 @@ function Steps() {
   );
 }
 
-function Perk({ title, text, children, i, refEl, seen }: { title: string; text: string; children: ReactNode; i: number; refEl: React.Ref<HTMLElement>; seen: boolean }) {
+/** A step card. live.ts adds .is-in when it comes on screen and runs the card's own beat (data-seen names it). */
+function Perk({ title, text, children, kind }: { title: string; text: string; children: ReactNode; kind: string }) {
   return (
-    <article className={`perk reveal${seen ? ' is-in' : ''}`} style={{ '--stagger': i } as CSSProperties} ref={refEl}>
+    <article className="perk reveal" data-seen={kind}>
       <h3>{title}</h3>
       <p>{text}</p>
       <div className="perk__stage" aria-hidden><div className="panel perk__panel">{children}</div></div>
@@ -296,63 +220,47 @@ const SOURCES = [
 ];
 
 function SourcesCard() {
-  const [ref, seen] = useSeen<HTMLElement>();
-  const [ok, setOk] = useState(0);
-  useEffect(() => {
-    if (!seen) return;
-    if (reduced()) { setOk(SOURCES.length); return; }
-    const ids = SOURCES.map((_, i) => window.setTimeout(() => setOk(i + 1), 500 + i * 260));
-    return () => ids.forEach(clearTimeout);
-  }, [seen]);
   return (
-    <Perk i={0} refEl={ref} seen={seen} title="Follow what you read" text="News sites, RSS, Reddit, Hacker News, YouTube and more. Checked every hour.">
-      {SOURCES.map((x, i) => (
+    <Perk kind="sources" title="Follow what you read" text="News sites, RSS, Reddit, Hacker News, YouTube and more. Checked every hour.">
+      {SOURCES.map((x) => (
         <div className="perk__row" key={x.name}>
-          <span className={`dot${i < ok ? ' is-ok' : ''}`} />
+          <span className="dot" />
           <b>{x.name}</b>
-          <small>{i < ok ? 'Updated now' : x.where}</small>
+          <small data-where={x.where}>{x.where}</small>
         </div>
       ))}
     </Perk>
   );
 }
 
+// Bar lengths (0.47, 0.2, 0.47 of the limit) live in landing.css: .perk__ver:nth-of-type(n).
 const VERSIONS = [
-  { p: 'X', n: '132 / 280', w: 0.47 },
-  { p: 'LinkedIn', n: '612 / 3000', w: 0.2 },
-  { p: 'Bluesky', n: '141 / 300', w: 0.47 },
+  { p: 'X', n: '132 / 280' },
+  { p: 'LinkedIn', n: '612 / 3000' },
+  { p: 'Bluesky', n: '141 / 300' },
 ];
 
 function VersionsCard() {
-  const [ref, seen] = useSeen<HTMLElement>();
   return (
-    <Perk i={1} refEl={ref} seen={seen} title="Get a version per network" text="Each one fits that network’s limit and your house style, with its slop score beside it.">
+    <Perk kind="versions" title="Get a version per network" text="Each one fits that network’s limit and your house style, with its slop score beside it.">
       <div className="perk__tabs"><span>City trials robot street sweepers</span></div>
-      {VERSIONS.map((v, i) => (
+      {VERSIONS.map((v) => (
         <div className="perk__ver" key={v.p}>
           <em>{v.p}</em>
-          <span className="fill"><i style={{ '--w': v.w, '--i': i } as CSSProperties} /></span>
+          <span className="fill"><i /></span>
           <small>{v.n}</small>
         </div>
       ))}
-      <div className="perk__lines"><i style={{ width: '92%' }} /><i style={{ width: '74%' }} /></div>
+      <div className="perk__lines"><i /><i /></div>
     </Perk>
   );
 }
 
 function QueueCard() {
-  const [ref, seen] = useSeen<HTMLElement>();
-  const [sent, setSent] = useState(false);
-  useEffect(() => {
-    if (!seen) return;
-    if (reduced()) { setSent(true); return; }
-    const id = window.setTimeout(() => setSent(true), 1300);
-    return () => clearTimeout(id);
-  }, [seen]);
   return (
-    <Perk i={2} refEl={ref} seen={seen} title="Approve, or let a rule post" text="Tap Approve in the app or in Telegram. Rules keep to your daily cap and quiet hours.">
-      <div className="perk__row"><b>X</b><small>Today 18:00</small><span className={`perk__state${sent ? ' is-sent' : ''}`}>{sent ? 'Sent' : 'Queued'}</span></div>
-      <div className="perk__row"><b>Bluesky</b><small>Today 18:00</small><span className={`perk__state${sent ? ' is-sent' : ''}`}>{sent ? 'Sent' : 'Queued'}</span></div>
+    <Perk kind="queue" title="Approve, or let a rule post" text="Tap Approve in the app or in Telegram. Rules keep to your daily cap and quiet hours.">
+      <div className="perk__row"><b>X</b><small>Today 18:00</small><span className="perk__state" data-sends>Queued</span></div>
+      <div className="perk__row"><b>Bluesky</b><small>Today 18:00</small><span className="perk__state" data-sends>Queued</span></div>
       <div className="perk__row"><b>LinkedIn</b><small>Tomorrow 08:00</small><span className="perk__state">Quiet hours</span></div>
       <div className="perk__row"><b>Telegram</b><small>Today 17:42</small><span className="perk__state is-sent">Sent</span></div>
     </Perk>
@@ -445,8 +353,6 @@ const QA: { q: string; a: ReactNode }[] = [
 ];
 
 function Questions() {
-  const [open, setOpen] = useState<Set<number>>(() => new Set([0]));
-  const toggle = (i: number) => setOpen((o) => { const n = new Set(o); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   return (
     <div className="scope-questions">
       <section className="faq" id="questions" aria-labelledby="faq-title">
@@ -454,11 +360,11 @@ function Questions() {
         <div className="faq__box">
           <ul>
             {QA.map((x, i) => {
-              const on = open.has(i);
+              const on = i === 0; // the first answer starts open
               return (
-                <li className={`faq__item reveal${on ? ' is-open' : ''}`} key={x.q} style={{ '--stagger': Math.min(i, 4) } as CSSProperties}>
+                <li className={`faq__item reveal${on ? ' is-open' : ''}`} key={x.q}>
                   <h3 className="faq__h">
-                    <button type="button" className="faq__q" id={`faq-q-${i}`} aria-expanded={on} aria-controls={`faq-a-${i}`} onClick={() => toggle(i)}>
+                    <button type="button" className="faq__q" id={`faq-q-${i}`} aria-expanded={on} aria-controls={`faq-a-${i}`} data-faq>
                       <span className="faq__label">{x.q}</span>
                       <span className="faq__chev" aria-hidden><svg width="12" height="7" fill="none"><path stroke="currentColor" d="m1 1 4.27 4.29a1 1 0 0 0 1.41 0L11 1" /></svg></span>
                     </button>

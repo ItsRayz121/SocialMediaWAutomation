@@ -25,7 +25,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 157, api 93, fetcher 7), `npm run typecheck`
+- `npm test` (core 157, api 112, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -106,7 +106,11 @@ Phase 8 (so far):
 - Main bundle 133 → 103 KB gzip: AppShell, Home and sign-in load on demand; Home is component-lazy so signed-out visitors no longer fetch it (or Radix). Below-fold landing sections use `content-visibility: auto`.
 - Lighthouse mobile (local, noisy, median of 5): landing ~93–95 / 100 / 100 / 100, help 97/100/100/100. TBT ~200–250 ms is React starting before first paint; reaching 100 needs a prerendered landing served by the Worker to signed-out visitors (not done).
 - ExpoKit not used: it is for Expo / React Native apps, and Quilark is a Vite + React web PWA.
-- Not done yet: claude-security full scan; landing prerender for perf 100. npm audit: 0 in production deps.
+- **Prebuilt landing (Dec 20, third pass).** `npm run build -w apps/web` now also renders `routes/Landing.tsx` to HTML (`scripts/prerender.mjs` → `dist/landing.html`); `src/landing/live.ts` (~2 KB gzip, no React) adds the motion, phone menu and accordion. The Worker answers `/` itself (`apps/api/src/landing.ts`, `run_worker_first` gains `/` and `/index.html`): no session cookie → landing page, cookie → the app. It checks only that the cookie exists (no D1 query); a stale cookie gets the app, which signs out and reloads once (`ToLanding` in `main.tsx`, 10 s guard against loops). Dev: http://localhost:5173/landing.html.
+  - Rulings: `_headers` doesn't apply to Worker responses (Cloudflare docs), so `/` sets the same CSP and headers itself; a test keeps them equal to `public/_headers`. The CSP blocks `style=""` attributes in static HTML, so the landing's per-item delays and widths moved to `landing.css` (nth-child); the prerender fails the build if a style attribute comes back. `/index.html` is always the app, because the service worker precaches it as its shell (it was caching the landing page). Service worker: `directoryIndex` off and `/` denylisted, so `/` always reaches the Worker; the installed app starts at `/?app`, which still works offline. The landing page doesn't register the service worker (~100 ms long task); the app does.
+  - Free-plan cost: every `/` visit is now one Worker request (before: a free static asset). CPU is a cookie regex plus one asset fetch (~1 ms). Even 10,000 bot hits a day is 10% of the 100,000 requests/day limit; the crons use 576/day.
+  - Lighthouse mobile (local, 5 runs): landing 97/96/100/99/100 performance (median 99, was 93–95), 100/100/100 for the rest; TBT 20–230 ms. What's left is the first layout of the page (~400 ms at 4× CPU), spread across all sections; removing any one section or the fonts, filters, 3D or text-wrap changed nothing measurable.
+- Not done yet: claude-security full scan. npm audit: 0 in production deps.
 
 ## Open items for later phases
 - Swipe to dismiss/save in Inbox (buttons work now).

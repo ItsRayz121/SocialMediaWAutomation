@@ -329,3 +329,19 @@
   .flag, .tg, .meter__bar i, .perk__ver .fill i, .tg__reply, .demo__replay, .scope-header .topbar__burger span { transition: none !important; }
   .meter__num, .scope-questions .faq__item.is-open .faq__a { animation: none; }
 }
+
+/* Per-item delays and lengths. The page is served as static HTML under a CSP that blocks style attributes,
+   so what React used to set inline is set here by position. */
+.scope-hero .hero__word:nth-child(2) { --i: 1; } .scope-hero .hero__word:nth-child(3) { --i: 2; }
+.scope-hero .hero__word:nth-child(4) { --i: 3; } .scope-hero .hero__word:nth-child(5) { --i: 4; }
+.scope-hero .hero__word:nth-child(6) { --i: 5; } .scope-hero .hero__word:nth-child(7) { --i: 6; }
+.scope-hero .hero__word:nth-child(8) { --i: 7; } .scope-hero .hero__word:nth-child(9) { --i: 8; }
+.scope-hero .hero__word:nth-child(10) { --i: 9; } .scope-hero .hero__word:nth-child(11) { --i: 10; }
+.perk:nth-child(2) { --stagger: 1; } .perk:nth-child(3) { --stagger: 2; }
+.perk__ver { --w: .47; } .perk__ver:nth-of-type(3) { --w: .2; }
+.perk__ver:nth-of-type(3) .fill i { --i: 1; } .perk__ver:nth-of-type(4) .fill i { --i: 2; }
+.perk__ver:nth-of-type(2) .fill i { --i: 0; }
+.perk__lines i:first-child { width: 92%; } .perk__lines i:last-child { width: 74%; }
+.faq__item:nth-child(2) { --stagger: 1; } .faq__item:nth-child(3) { --stagger: 2; }
+.faq__item:nth-child(4) { --stagger: 3; } .faq__item:nth-child(n + 5) { --stagger: 4; }
+.meter__bar i { transform: scaleX(.58); }

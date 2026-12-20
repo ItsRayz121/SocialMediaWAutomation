@@ -6,8 +6,11 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "../web/dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/m/*"]
+    // "/" picks the landing page or the app by session cookie; "/index.html" is always the app (the service worker's
+    // shell). See src/landing.ts. Every other page is a plain asset.
+    "run_worker_first": ["/api/*", "/m/*", "/", "/index.html"]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "quilark", "database_id": "local-dev-placeholder", "migrations_dir": "migrations" }

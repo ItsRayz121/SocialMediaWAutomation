@@ -18,6 +18,7 @@ import { account } from './routes/account';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
 import { mediaKey } from './data/oauth';
 import { verifyMediaPath } from '@autopilot/core';
+import { servePage } from './landing';
 
 const app = new Hono<AppEnv>();
 
@@ -56,6 +57,9 @@ app.get('/m/:id/:exp/:sig', async (c) => {
     'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin',
   });
 });
+
+// "/" and "/index.html" run the Worker first (wrangler.jsonc): landing page or app (src/landing.ts).
+app.on(['GET', 'HEAD'], ['/', '/index.html'], (c) => servePage(c.req.raw, c.env));
 
 app.on(['GET', 'POST'], '/api/auth/*', (c) => createAuth(c.env).handler(c.req.raw));
 

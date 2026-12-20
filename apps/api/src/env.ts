@@ -1,5 +1,6 @@
 export interface Env {
   DB: D1Database;
+  ASSETS: Fetcher; // web/dist (wrangler.jsonc assets.binding)
   VAULT_KEY: string; // base64, 32 bytes. Worker secret only.
   VAULT_KEY_VERSION?: string; // defaults to "1"
   VAULT_KEYS_OLD?: string; // JSON {"1":"base64..."} during rotation
