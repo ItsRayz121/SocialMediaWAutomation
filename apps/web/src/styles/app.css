@@ -557,3 +557,11 @@ i.slop-ok { background: var(--pine); } i.slop-mid { background: #c9a227; } i.slo
 .progress > i.is-bad { background: var(--danger); }
 .chips-row { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s4); }
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+/* Inbox swipe: the row slides; a label shows what letting go will do. */
+.swipe { touch-action: pan-y; position: relative; }
+.swipe[data-swipe='left']::after, .swipe[data-swipe='right']::after {
+  position: absolute; top: 50%; transform: translateY(-50%); font-size: var(--t-xs); font-weight: 600; color: var(--ink-3); pointer-events: none;
+}
+.swipe[data-swipe='left']::after { content: attr(data-left); left: calc(100% + var(--s3)); }
+.swipe[data-swipe='right']::after { content: attr(data-right); right: calc(100% + var(--s3)); }
+.feed { overflow-x: clip; }

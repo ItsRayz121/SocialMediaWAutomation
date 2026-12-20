@@ -1,6 +1,7 @@
 import { Bookmark, BookmarkCheck, Inbox as InboxIcon, PenLine, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import { SwipeItem } from '../components/SwipeItem';
 import { HelpTip } from '../components/HelpTip';
 import { useToast } from '../components/Toast';
 import { api, type InboxItem } from '../lib/api';
@@ -92,7 +93,10 @@ export function Inbox() {
         <>
           <ul className="feed">
             {items.map((i) => (
-              <li key={i.id} className="feed-item">
+              <SwipeItem key={i.id} className="feed-item"
+                onLeft={view === 'all' ? () => setState(i, 'dismissed') : undefined}
+                onRight={() => setState(i, i.state === 'saved' ? 'none' : 'saved')}
+                leftLabel="Dismiss" rightLabel={i.state === 'saved' ? 'Unsave' : 'Save'}>
                 <div className="feed-meta">
                   <span className="feed-source">{i.source.label}</span>
                   <span className="num">{ago(i.publishedAt ?? i.sortAt)}</span>
@@ -112,7 +116,7 @@ export function Inbox() {
                   </button>
                   {view === 'all' && <button className="btn btn-ghost btn-icon" onClick={() => setState(i, 'dismissed')} aria-label="Dismiss"><X aria-hidden /></button>}
                 </div>
-              </li>
+              </SwipeItem>
             ))}
           </ul>
           {next && <button className="btn btn-quiet btn-block section-gap" onClick={() => load(next)}>Load more</button>}

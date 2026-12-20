@@ -127,6 +127,25 @@ describe('publishTo', () => {
     expect(r.url).toBe('https://x.com/i/web/status/1800');
   });
 
+  it('x: uploads images first and attaches their ids (both sign-in kinds)', async () => {
+    const calls = stub((url) => (url.endsWith('/2/media/upload') ? json({ data: { id: 'm9' } }) : json({ data: { id: '1801' } }, 201)));
+    const secret = JSON.stringify({ consumerKey: 'ck', consumerSecret: 'cs', accessToken: '1-at', accessSecret: 'as' });
+    await publishTo('x', {}, secret, post({ images: [{ bytes: PNG, mime: 'image/png', alt: '' }] }));
+    expect(calls[0]!.url).toBe('https://api.x.com/2/media/upload');
+    const fd = calls[0]!.init.body as FormData;
+    expect(fd.get('media_category')).toBe('tweet_image');
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ text: 'Hello world https://example.com/a', media: { media_ids: ['m9'] } });
+    await publishTo('xoauth', { accountId: '42' }, JSON.stringify({ access: 'tok' }), post({ images: [{ bytes: PNG, mime: 'image/png', alt: '' }] }));
+    expect((calls[2]!.init.headers as Record<string, string>).authorization).toBe('Bearer tok');
+    expect(JSON.parse(String(calls[3]!.init.body)).media.media_ids).toEqual(['m9']);
+  });
+
+  it('x: a refused upload says how to fix it', async () => {
+    stub((url) => (url.endsWith('/2/media/upload') ? json({ title: 'Forbidden' }, 403) : json({ data: { id: '1' } })));
+    await expect(publishTo('xoauth', { accountId: '42' }, JSON.stringify({ access: 'tok' }), post({ images: [{ bytes: PNG, mime: 'image/png', alt: '' }] })))
+      .rejects.toThrow(/Reconnect X/);
+  });
+
   it('webhook: signed JSON, no redirects', async () => {
     const calls = stub(() => new Response(null, { status: 204 }));
     await publishTo('webhook', { url: 'https://hooks.example.com/in' }, 'abcdefghijklmnop', post({ images: [{ url: 'https://upload.wikimedia.org/a.jpg', alt: '' }, { bytes: PNG, mime: 'image/png', alt: '' }] }));

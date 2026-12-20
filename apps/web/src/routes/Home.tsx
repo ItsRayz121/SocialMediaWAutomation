@@ -3,54 +3,79 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { HelpTip } from '../components/HelpTip';
 import { InstallButton } from '../components/InstallButton';
-import { api, type AiKey, type AutomationRun, type QueuedPost } from '../lib/api';
+import { api, type AiKey, type AutomationRun, type PlatformAi, type QueuedPost, type TelegramStatus } from '../lib/api';
+
+const WEEK = 7 * 86_400_000;
 
 export function Home() {
   const [keys, setKeys] = useState<AiKey[] | null>(null);
+  const [freeAi, setFreeAi] = useState(false);
   const [sources, setSources] = useState<number>(0);
   const [channels, setChannels] = useState(0);
-  const [sent, setSent] = useState(false);
+  const [posts, setPosts] = useState<QueuedPost[]>([]);
   const [waiting, setWaiting] = useState(0);
+  const [rules, setRules] = useState(0);
+  const [telegram, setTelegram] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    api<{ channels: unknown[] }>('/api/channels').then((r) => setChannels(r.channels.length)).catch(() => {});
-    api<{ posts: QueuedPost[] }>('/api/posts').then((r) => setSent(r.posts.some((p) => p.status === 'sent'))).catch(() => {});
-    api<{ runs: AutomationRun[] }>('/api/automations').then((r) => setWaiting(r.runs.filter((x) => x.status === 'awaiting').length)).catch(() => {});
-    api<{ keys: AiKey[] }>('/api/keys').then((r) => setKeys(r.keys)).catch(() => setKeys([]));
-    api<{ sources: unknown[] }>('/api/sources').then((r) => setSources(r.sources.length)).catch(() => setSources(0));
+    void Promise.all([
+      api<{ channels: unknown[] }>('/api/channels').then((r) => setChannels(r.channels.length)).catch(() => {}),
+      api<{ posts: QueuedPost[] }>('/api/posts').then((r) => setPosts(r.posts)).catch(() => {}),
+      api<{ rules: unknown[]; runs: AutomationRun[] }>('/api/automations').then((r) => { setRules(r.rules.length); setWaiting(r.runs.filter((x) => x.status === 'awaiting').length); }).catch(() => {}),
+      api<{ keys: AiKey[] }>('/api/keys').then((r) => setKeys(r.keys)).catch(() => setKeys([])),
+      api<PlatformAi>('/api/platform-ai').then((r) => setFreeAi(r.available)).catch(() => {}),
+      api<{ sources: unknown[] }>('/api/sources').then((r) => setSources(r.sources.length)).catch(() => setSources(0)),
+      api<TelegramStatus>('/api/telegram').then((r) => setTelegram(!!r.linked)).catch(() => {}),
+    ]).finally(() => setLoaded(true));
   }, []);
+  const sent = posts.filter((p) => p.status === 'sent');
   const steps = [
     { label: 'Connect a source', to: '/sources', done: sources > 0 },
-    { label: 'Add an AI key', to: '/keys', done: (keys?.length ?? 0) > 0 },
+    { label: freeAi ? 'Pick an AI (free one built in)' : 'Add an AI key', to: freeAi ? '/models' : '/keys', done: (keys?.length ?? 0) > 0 || freeAi },
     { label: 'Connect a channel', to: '/channels', done: channels > 0 },
-    { label: 'Publish your first post', to: '/studio', done: sent },
+    { label: 'Publish your first post', to: '/studio', done: sent.length > 0 },
+    { label: 'Link Telegram for approvals', to: '/settings', done: telegram, optional: true },
+    { label: 'Create an automation', to: '/automations', done: rules > 0, optional: true },
   ];
   const done = steps.filter((s) => s.done).length;
+  const allDone = loaded && done === steps.length;
+  const week = Date.now() - WEEK;
 
   return (
     <>
       <div className="page-head">
         <h1>
-          Get set up
-          <HelpTip label="Setup">Four steps to your first post. Free options exist for every step.</HelpTip>
+          {allDone ? 'Home' : 'Get set up'}
+          {!allDone && <HelpTip label="Setup">The first four get you posting. Telegram and automations let Quilark draft for you. Free options exist for every step.</HelpTip>}
         </h1>
       </div>
       {waiting > 0 && (
         <Link className="notice" to="/automations"><Bell aria-hidden /><span className="num">{waiting} {waiting === 1 ? 'draft needs' : 'drafts need'} you</span></Link>
       )}
-      <p className="small muted num">{done} of {steps.length} done</p>
-      <div className="progress" aria-hidden><i style={{ width: `${(done / steps.length) * 100}%` }} /></div>
-      <ol className="steps">
-        {steps.map((s) => {
-          const inner = (
-            <>
-              <span className="step-box">{s.done && <Check aria-hidden />}</span>
-              <span className="step-text"><span>{s.label}</span></span>
-              {!s.done && <ChevronRight aria-hidden className="muted" />}
-            </>
-          );
-          return <li key={s.label}><Link className={`step${s.done ? ' done' : ''}`} to={s.to}>{inner}</Link></li>;
-        })}
-      </ol>
+      {allDone ? (
+        <dl className="stats">
+          <div><dt>Sent this week</dt><dd className="num">{sent.filter((p) => p.updatedAt > week).length}</dd></div>
+          <div><dt>Queued</dt><dd className="num">{posts.filter((p) => p.status === 'queued' || p.status === 'sending').length}</dd></div>
+          <div><dt>Failed</dt><dd className="num">{posts.filter((p) => p.status === 'failed').length}</dd><dd className="small"><Link to="/queue">Queue</Link></dd></div>
+          <div><dt>Rules</dt><dd className="num">{rules}</dd><dd className="small"><Link to="/activity">Activity</Link></dd></div>
+        </dl>
+      ) : (
+        <>
+          <p className="small muted num">{done} of {steps.length} done</p>
+          <div className="progress" aria-hidden><i style={{ width: `${(done / steps.length) * 100}%` }} /></div>
+          <ol className="steps">
+            {steps.map((s) => (
+              <li key={s.label}>
+                <Link className={`step${s.done ? ' done' : ''}`} to={s.to}>
+                  <span className="step-box">{s.done && <Check aria-hidden />}</span>
+                  <span className="step-text"><span>{s.label}</span>{s.optional && !s.done && <span className="small muted"> · optional</span>}</span>
+                  {!s.done && <ChevronRight aria-hidden className="muted" />}
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
       <div className="section-gap"><InstallButton /></div>
     </>
   );

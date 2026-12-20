@@ -32,7 +32,7 @@ export interface OAuthProvider {
 export const OAUTH_PROVIDERS: Record<OAuthPlatform, OAuthProvider> = {
   xoauth: {
     id: 'xoauth', name: 'X', authorize: 'https://x.com/i/oauth2/authorize',
-    scopes: ['tweet.read', 'tweet.write', 'users.read', 'offline.access'], scopeSep: ' ', clientParam: 'client_id', pkce: true,
+    scopes: ['tweet.read', 'tweet.write', 'users.read', 'media', 'offline.access'], scopeSep: ' ', clientParam: 'client_id', pkce: true,
     console: 'https://developer.x.com/en/portal/dashboard',
     setup: 'Create a project and app, turn on OAuth 2.0 (Web App, Read and write), add the redirect URL as a callback, and copy the OAuth 2.0 client ID and secret. X charges the app owner per post (pay-per-use).',
   },

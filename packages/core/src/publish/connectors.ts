@@ -4,6 +4,7 @@ import { oauth1Header } from './oauth1';
 import { PublishError, send } from './http';
 import { checkGated, publishGated } from './gated';
 import { OAUTH_PROVIDERS, type OAuthPlatform } from './oauth';
+import { X_TWEETS, xTweetBody, xUploadImages } from './x';
 
 export { PublishError } from './http';
 
@@ -49,8 +50,8 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
     { name: 'instance', label: 'Server', placeholder: 'https://mastodon.social' },
     { name: 'accessToken', label: 'Access token', secret: true, help: 'Preferences › Development › New application with write:statuses and write:media. Copy "Your access token".' },
   ] },
-  x: { id: 'x', name: 'X (API keys)', platform: 'x', images: 'none', fields: [
-    { name: 'consumerKey', label: 'API key', secret: true, help: 'From your own app at developer.x.com, with Read and write access. X may charge for API use; that is on your developer account.' },
+  x: { id: 'x', name: 'X (API keys)', platform: 'x', images: 'bytes', fields: [
+    { name: 'consumerKey', label: 'API key', secret: true, help: 'From your own app at developer.x.com, with Read and write access. X charges per post (pay-per-use) on your developer account.' },
     { name: 'consumerSecret', label: 'API key secret', secret: true },
     { name: 'accessToken', label: 'Access token', secret: true, help: 'Generate after switching the app to Read and write.' },
     { name: 'accessSecret', label: 'Access token secret', secret: true },
@@ -72,7 +73,7 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
     { name: 'template', label: 'Template name', placeholder: 'daily_update', help: 'An approved template with one {{1}} in the body. The post text fills it. Messages outside a chat need a template.' },
     { name: 'language', label: 'Template language', optional: true, placeholder: 'en_US' },
   ] },
-  xoauth: { id: 'xoauth', name: 'X (sign in)', platform: 'x', images: 'none', auth: 'oauth', fields: [] },
+  xoauth: { id: 'xoauth', name: 'X (sign in)', platform: 'x', images: 'bytes', auth: 'oauth', fields: [] },
   linkedin: { id: 'linkedin', name: OAUTH_PROVIDERS.linkedin.name, platform: 'linkedin', images: 'bytes', auth: 'oauth', fields: [] },
   facebook: { id: 'facebook', name: OAUTH_PROVIDERS.facebook.name, platform: 'facebook', images: 'bytes', auth: 'oauth', fields: [] },
   instagram: { id: 'instagram', name: OAUTH_PROVIDERS.instagram.name, platform: 'instagram', images: 'public', needsImage: true, auth: 'oauth', fields: [] },
@@ -317,9 +318,10 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
     }
     case 'x': {
       const k = JSON.parse(secret) as { consumerKey: string; consumerSecret: string; accessToken: string; accessSecret: string };
-      const url = 'https://api.x.com/2/tweets';
-      const authorization = await oauth1Header({ method: 'POST', url, consumerKey: k.consumerKey, consumerSecret: k.consumerSecret, token: k.accessToken, tokenSecret: k.accessSecret });
-      const r = await send(url, { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify({ text: post.text }) }, Object.values(k));
+      // Multipart and JSON bodies aren't part of the OAuth 1.0a signature, so only method + URL are signed.
+      const sign = (method: string, url: string) => oauth1Header({ method, url, consumerKey: k.consumerKey, consumerSecret: k.consumerSecret, token: k.accessToken, tokenSecret: k.accessSecret });
+      const mediaIds = await xUploadImages(images, sign, Object.values(k));
+      const r = await send(X_TWEETS, { method: 'POST', headers: { authorization: await sign('POST', X_TWEETS), 'content-type': 'application/json' }, body: xTweetBody(post.text, mediaIds) }, Object.values(k));
       const id = r?.data?.id ? String(r.data.id) : undefined;
       return { id, url: id ? `https://x.com/i/web/status/${id}` : undefined };
     }
