@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { env } from 'cloudflare:test';
-import { call, signUp } from './helpers';
+import { call, makePro, signUp } from './helpers';
 import { runScheduled } from '../src/routes/publish';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -22,6 +22,7 @@ function stubTelegram(status = 200) {
 
 async function setup(text = 'Fresh news for the channel.') {
   const u = await signUp();
+  await makePro(u.email);
   stubTelegram();
   const ch = await post(u.cookie, '/api/channels', { kind: 'telegram', label: 'News', fields: { botToken: TG, chatId: '@mynews' } });
   expect(ch.status).toBe(201);
@@ -36,6 +37,7 @@ async function setup(text = 'Fresh news for the channel.') {
 describe('channels', () => {
   it('lists kinds, checks credentials on add and never returns the secret', async () => {
     const u = await signUp();
+    await makePro(u.email);
     const kinds: any = await (await call('/api/channels/kinds', { cookie: u.cookie })).json();
     expect(kinds.kinds.map((k: any) => k.id)).toContain('bluesky');
     const calls = stubTelegram();
@@ -53,6 +55,7 @@ describe('channels', () => {
 
   it('refuses bad input and failed checks without storing anything', async () => {
     const u = await signUp();
+    await makePro(u.email);
     expect((await post(u.cookie, '/api/channels', { kind: 'telegram', fields: { botToken: 'nope', chatId: '@mynews' } })).status).toBe(400);
     expect((await post(u.cookie, '/api/channels', { kind: 'myspace', fields: {} })).status).toBe(400);
     stubTelegram(401);

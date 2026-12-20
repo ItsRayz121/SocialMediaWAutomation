@@ -25,7 +25,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 164, api 140, fetcher 7), `npm run typecheck`
+- `npm test` (core 164, api 142, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -145,6 +145,8 @@ Phase 8 (so far):
   - Admin › Health usage is on: an account-owned API token `quilark-health-analytics-read` (Account Analytics: Read only) is the `CF_API_TOKEN` secret, and `CF_ACCOUNT_ID` is set as a secret too (keeps the id out of the public repo). Live query checked.
   - X: no X API for now. Posts for X are copied from Telegram or the app and pasted by hand (Copy / Open X already exist). twitterapi.io may come later; X connectors stay in the code, unused.
   - Review fixes: (1) the free model's shared allowance running out, or the admin pausing it, no longer auto-pauses rules (only the per-workspace cap was handled); (2) a chain with a broken own key plus a capped free model now fails and pauses as it should, instead of looking capped forever (`ProviderError.failures` carries each link's error); (3) two refreshes at once (cron + Check) no longer kill a channel whose platform rotates refresh tokens: the loser uses what the winner saved; (4) Activity names "Admin: changed a plan".
+  - Telegram channels (Dec 20): Add channel › Telegram has three choices: Bot inbox (your chat with @quilark_Bot), Channel (a channel/group you run, via @quilark_Bot), Own bot (Pro only: free plans get 403; own-bot channels made before keep posting). Linking Telegram adds a "Telegram inbox" channel on its own (`ensureInboxChannel`); a relink moves it to the new chat, and a second inbox is refused (409). Own bots add no load (one sendMessage a post, no webhook), so Pro-only is a product choice.
+  - Facebook page pick: the person-id lookup (for Meta deletion) now times out after 5 s; its test is stubbed (it was flaky, hitting the network).
 
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).

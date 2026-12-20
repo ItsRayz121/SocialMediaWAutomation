@@ -125,7 +125,7 @@ oauth.post('/oauth/grants/:id', async (c) => {
   // Facebook channels post as a page; Meta's deletion callback names the person, so keep their id too.
   let metaUserId = '';
   if (p === 'facebook' && sec.tokens.access) {
-    const me = await fetch(`${FB_GRAPH}/me?fields=id&access_token=${encodeURIComponent(sec.tokens.access)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { id?: string } | null;
+    const me = await fetch(`${FB_GRAPH}/me?fields=id&access_token=${encodeURIComponent(sec.tokens.access)}`, { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { id?: string } | null;
     metaUserId = me?.id ? String(me.id) : '';
   }
   const config: Record<string, string> = {

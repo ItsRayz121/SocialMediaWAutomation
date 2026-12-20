@@ -1,5 +1,7 @@
 import { tgCall } from '@autopilot/core';
 import type { Env } from '../env';
+import { newId, now as nowMs } from '../ids';
+import { seal } from './vault';
 
 /** The companion bot works only when both its token and webhook secret are set as Worker secrets. */
 export const botReady = (env: Env) => Boolean(env.TG_BOT_TOKEN && env.TG_WEBHOOK_SECRET);
@@ -112,4 +114,34 @@ export async function appBotToken(env: Env, ws: string, config: Record<string, s
     if (you && you.status !== 'creator' && you.status !== 'administrator') throw new Error('You are no longer an admin of that chat, so Quilark won’t post there.');
   }
   return env.TG_BOT_TOKEN;
+}
+
+/**
+ * Linking Telegram gives the workspace a "Telegram inbox" channel at once: posts go to the user's own chat with the
+ * Quilark bot. A relink moves the existing inbox (or an older "me" channel) to the new chat instead of adding another.
+ * Returns the channel id, or null when the workspace is at its channel limit.
+ */
+export async function ensureInboxChannel(env: Env, ws: string, userId: string, chatId: string, username: string | null): Promise<string | null> {
+  const { results } = await env.DB.prepare("SELECT id, config_json FROM channel WHERE workspace_id = ? AND kind = 'telegram'").bind(ws).all<{ id: string; config_json: string }>();
+  const inbox = results.find((r) => {
+    const c = JSON.parse(r.config_json) as Record<string, string>;
+    return c.inbox === '1' || (c.via === 'app' && c.chatId === c.owner);
+  });
+  const config = JSON.stringify({ chatId, via: 'app', owner: chatId, inbox: '1' });
+  const account = (username ?? 'Your Telegram chat').slice(0, 120);
+  if (inbox) {
+    await env.DB.prepare('UPDATE channel SET config_json = ?, account = ?, last_error = NULL WHERE id = ?').bind(config, account, inbox.id).run();
+    return inbox.id;
+  }
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM channel WHERE workspace_id = ?').bind(ws).first<{ n: number }>();
+  if ((count?.n ?? 0) >= 20) return null;
+  const id = newId('ch');
+  const t = nowMs();
+  await env.DB.batch([
+    env.DB.prepare(
+      'INSERT INTO channel (id, workspace_id, kind, label, account, config_json, secret_ciphertext, secret_masked, last_ok_at, created_at) VALUES (?, ?, \'telegram\', ?, ?, ?, ?, ?, ?, ?)',
+    ).bind(id, ws, 'Telegram inbox', account, config, await seal(env, ''), 'Quilark bot', t, t),
+    env.DB.prepare('INSERT INTO audit_log (id, workspace_id, user_id, action, target, at) VALUES (?, ?, ?, ?, ?, ?)').bind(newId('au'), ws, userId, 'channel.create', id, t),
+  ]);
+  return id;
 }

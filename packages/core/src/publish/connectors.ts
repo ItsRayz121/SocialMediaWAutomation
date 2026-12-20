@@ -33,7 +33,7 @@ export interface ChannelKindInfo {
 export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
   telegram: { id: 'telegram', name: 'Telegram', platform: 'telegram', images: 'bytes', fields: [
     { name: 'chatId', label: 'Post to', placeholder: 'me, @mychannel or -100…', help: '“me” posts to your own chat with the Quilark bot. For a channel or group, add the Quilark bot to it as an admin, then use @name or the numeric ID. You must be an admin there too.' },
-    { name: 'botToken', label: 'Your own bot token', secret: true, optional: true, placeholder: '123456:ABC…', help: 'Leave empty to post with the Quilark bot (link Telegram in Settings first). Or create a bot with @BotFather and add it to your channel as an admin.' },
+    { name: 'botToken', label: 'Your own bot token (Pro)', secret: true, optional: true, placeholder: '123456:ABC…', help: 'Leave empty to post with the Quilark bot (link Telegram in Settings first; your inbox is added for you). Or create a bot with @BotFather and add it to your channel as an admin.' },
   ] },
   discord: { id: 'discord', name: 'Discord', platform: 'discord', images: 'bytes', fields: [
     { name: 'webhookUrl', label: 'Webhook URL', secret: true, placeholder: 'https://discord.com/api/webhooks/…', help: 'Channel settings › Integrations › Webhooks › New webhook › Copy URL.' },

@@ -10,6 +10,7 @@ import { freshSecret } from '../data/oauth';
 import { appBotChannel } from '../data/telegram';
 import { newId, now } from '../ids';
 import { audit } from '../data/audit';
+import { planOf } from '../data/plan';
 
 export { runScheduled } from '../data/queue';
 
@@ -34,11 +35,23 @@ publish.post('/channels', async (c) => {
   if (!v.ok) return c.json({ error: v.error }, 400);
   const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM channel WHERE workspace_id = ?').bind(c.var.workspaceId).first<{ n: number }>();
   if ((count?.n ?? 0) >= MAX_CHANNELS) return c.json({ error: `Limit is ${MAX_CHANNELS} channels.` }, 400);
+  // Posting through your own Telegram bot is a Pro feature (product choice, not load). Channels made before keep working.
+  if (kind === 'telegram' && v.secret && (await planOf(c.env, c.var.workspaceId)) !== 'pro') {
+    return c.json({ error: 'Your own bot is a Pro feature. Use the Quilark bot instead.', pro: true }, 403);
+  }
   if (!(await allow(c.env, `chan:${c.var.workspaceId}`, 10, 10 * 60_000))) return c.json({ error: 'Too many tries. Try again in a few minutes.' }, 429);
   let account = '';
   if (kind === 'telegram' && v.config.via === 'app') {
     try {
       const r = await appBotChannel(c.env, c.var.workspaceId, v.config.chatId!);
+      // One inbox per workspace (linking Telegram adds it on its own).
+      if (r.config.chatId === r.config.owner) {
+        const { results } = await c.env.DB.prepare("SELECT config_json FROM channel WHERE workspace_id = ? AND kind = 'telegram'").bind(c.var.workspaceId).all<{ config_json: string }>();
+        if (results.some((x) => { const cfg = JSON.parse(x.config_json) as Record<string, string>; return cfg.via === 'app' && cfg.chatId === r.config.chatId; })) {
+          return c.json({ error: 'Your Telegram inbox is already a channel.' }, 409);
+        }
+        r.config.inbox = '1';
+      }
       v.config = r.config;
       account = r.account;
     } catch (e) {

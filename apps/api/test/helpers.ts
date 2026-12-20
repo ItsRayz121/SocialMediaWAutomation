@@ -25,6 +25,11 @@ export async function signUp(email = `u${Date.now()}${n++}@example.com`) {
   return { email, cookie };
 }
 
+/** Puts the user's workspaces on Pro (own Telegram bot and other Pro-only features). */
+export async function makePro(email: string) {
+  await env.DB.prepare(`UPDATE workspace SET plan = 'pro' WHERE owner_id = (SELECT id FROM "user" WHERE email = ?)`).bind(email).run();
+}
+
 // ---- Sources / ingest helpers (shared by sources and drafts tests) ----
 import { signIngest } from '@autopilot/core';
 

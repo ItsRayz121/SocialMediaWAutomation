@@ -4,7 +4,7 @@ import type { AppEnv, Env } from '../env';
 import { approveRun, regenerateRun, skipRun, type Decision } from '../data/automation';
 import { retryPost } from '../data/queue';
 import { allow } from '../data/rate-limit';
-import { botReady, closeMessage, linkedChat, notify } from '../data/telegram';
+import { botReady, closeMessage, ensureInboxChannel, linkedChat, notify } from '../data/telegram';
 import { newId, now } from '../ids';
 
 // ---------- Linking (signed-in app) ----------
@@ -100,7 +100,8 @@ async function handleMessage(env: Env, msg: any) {
     ).bind(row.workspace_id, row.user_id, chatId, username, now()).run();
     await env.DB.prepare('INSERT INTO audit_log (id, workspace_id, user_id, action, target, at) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(newId('au'), row.workspace_id, row.user_id, 'telegram.link', null, now()).run();
-    return reply(env, chatId, 'Linked. New drafts and alerts will arrive here.\n/stop unlinks.');
+    const inbox = await ensureInboxChannel(env, row.workspace_id, row.user_id, chatId, username).catch(() => null);
+    return reply(env, chatId, `Linked. New drafts and alerts will arrive here.${inbox ? '\nPosts sent to your “Telegram inbox” channel arrive here too.' : ''}\n/stop unlinks.`);
   }
   if (/^\/stop(@\w+)?\s*$/.test(msg.text.trim())) {
     await env.DB.prepare('DELETE FROM tg_link WHERE chat_id = ?').bind(chatId).run();

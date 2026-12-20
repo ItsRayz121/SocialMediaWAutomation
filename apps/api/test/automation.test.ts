@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { env } from 'cloudflare:test';
 import app from '../src/index';
-import { call, connectSource, ingestItems, ORIGIN, signUp, sourceIdOf } from './helpers';
+import { call, connectSource, ingestItems, makePro, ORIGIN, signUp, sourceIdOf } from './helpers';
 import { runAutomation } from '../src/data/automation';
 import { runScheduled } from '../src/routes/publish';
 
@@ -50,6 +50,7 @@ const botCalls = (n: Net, method: string) => n.calls.filter((c) => c.url.endsWit
 
 async function setup() {
   const u = await signUp();
+  await makePro(u.email);
   stubNet();
   const k: any = await (await post(u.cookie, '/api/keys', { provider: 'groq', apiKey: KEY })).json();
   await call('/api/model-settings/draft', { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ chain: [{ keyId: k.id, model: 'llama-test' }] }) });
@@ -236,6 +237,35 @@ describe('telegram bot', () => {
   it('rejects calls without the webhook secret', async () => {
     expect((await webhook({ message: {} }, 'wrong')).status).toBe(403);
     expect((await app.request(`${ORIGIN}/api/telegram/webhook`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }, env)).status).toBe(403);
+  });
+
+  it('linking adds a Telegram inbox channel once, and a relink moves it to the new chat', async () => {
+    const u = await signUp();
+    stubNet();
+    const link = async (chat: number) => {
+      const r: any = await (await post(u.cookie, '/api/telegram/link')).json();
+      await webhook({ message: { chat: { id: chat, type: 'private' }, from: { username: 'sam' }, text: `/start ${r.code}` } });
+    };
+    await link(91);
+    let list: any = await (await call('/api/channels', { cookie: u.cookie })).json();
+    expect(list.channels).toHaveLength(1);
+    expect(list.channels[0]).toMatchObject({ kind: 'telegram', label: 'Telegram inbox', account: '@sam', config: { chatId: '91', via: 'app', owner: '91', inbox: '1' } });
+    // Adding the inbox by hand again is refused.
+    expect((await post(u.cookie, '/api/channels', { kind: 'telegram', fields: { chatId: 'me' } })).status).toBe(409);
+    await link(92);
+    list = await (await call('/api/channels', { cookie: u.cookie })).json();
+    expect(list.channels).toHaveLength(1);
+    expect(list.channels[0].config).toMatchObject({ chatId: '92', owner: '92' });
+  });
+
+  it('own bot is Pro only', async () => {
+    const u = await signUp();
+    stubNet();
+    const r = await post(u.cookie, '/api/channels', { kind: 'telegram', fields: { botToken: CH_TOKEN, chatId: '@mynews' } });
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as any).pro).toBe(true);
+    await makePro(u.email);
+    expect((await post(u.cookie, '/api/channels', { kind: 'telegram', fields: { botToken: CH_TOKEN, chatId: '@mynews' } })).status).toBe(201);
   });
 
   it('links with a one-time code, then unlinks with /stop', async () => {

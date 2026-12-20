@@ -28,6 +28,7 @@ function stubPlatforms(over: { refreshed?: string } = {}) {
     if (url.includes('api.linkedin.com/v2/userinfo')) return json({ sub: 'li-123', name: 'Ada Lovelace' });
     if (url.includes('api.linkedin.com/rest/posts')) return json({}, 201, { 'x-restli-id': 'urn:li:share:1' });
     if (url.includes('graph.facebook.com/v27.0/oauth/access_token')) return json({ access_token: ACCESS, expires_in: 5_184_000 });
+    if (url.includes('graph.facebook.com/v27.0/me?fields=id')) return json({ id: '5150' });
     if (url.includes('graph.facebook.com/v27.0/me/accounts')) return json({ data: [{ id: '111', name: 'My Page', access_token: PAGE }] });
     if (url.includes('graph.facebook.com/v27.0/111/feed')) return json({ id: '111_9' });
     if (url.includes('reddit.com/api/v1/access_token')) return json({ access_token: over.refreshed ?? ACCESS, refresh_token: 'REFRESH-token-0123456', expires_in: 3600 });
@@ -170,8 +171,10 @@ describe('sign-in flow', () => {
   it('Facebook posts with the page token, not the user token', async () => {
     const u = await signUp();
     const { grant } = await signIn(u.cookie, 'facebook');
+    stubPlatforms();
     const ch: any = await (await post(u.cookie, `/api/oauth/grants/${grant}`, { accountId: '111' })).json();
     expect(ch.tokenExpiresAt).toBeNull();
+    expect(ch.config.metaUserId).toBe('5150'); // kept for Meta's data-deletion callback
     const d = await draftFor(u.cookie, 'facebook', 'Page news');
     const calls = stubPlatforms();
     await post(u.cookie, `/api/drafts/${d.id}/publish`, { channelIds: [ch.id] });

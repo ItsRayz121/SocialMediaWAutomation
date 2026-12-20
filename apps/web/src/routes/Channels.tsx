@@ -1,11 +1,12 @@
-import { AlertTriangle, Copy, ExternalLink, LogIn, Plus, Radio, RefreshCw, Trash2, Zap } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router';
+import { AlertTriangle, Copy, ExternalLink, Lock, LogIn, Plus, Radio, RefreshCw, Send, Trash2, Zap } from 'lucide-react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { Field } from '../components/Field';
 import { HelpTip } from '../components/HelpTip';
 import { Sheet } from '../components/Sheet';
 import { useToast } from '../components/Toast';
-import { api, type Channel, type ChannelKindInfo, type OAuthGrant, type OAuthPlatformInfo } from '../lib/api';
+import { api, type Channel, type ChannelKindInfo, type OAuthGrant, type OAuthPlatformInfo, type TelegramStatus } from '../lib/api';
+import { useSession } from '../lib/session';
 
 const DAY = 86_400_000;
 /** Days until a sign-in channel stops working, when that's within two weeks. */
@@ -163,6 +164,7 @@ function AddChannel({ kinds, onDone }: { kinds: ChannelKindInfo[]; onDone: () =>
     );
   }
   if (k.auth === 'oauth') return <OAuthSetup kind={k} onBack={() => setKid('')} />;
+  if (k.id === 'telegram') return <TelegramSetup onBack={() => setKid('')} onDone={onDone} />;
   return (
     <form className="stack" onSubmit={submit}>
       <div className="row"><button type="button" className="linklike" onClick={() => setKid('')}>All types</button><strong>{k.name}</strong></div>
@@ -178,6 +180,106 @@ function AddChannel({ kinds, onDone }: { kinds: ChannelKindInfo[]; onDone: () =>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="row"><span className="spacer" /><button className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Check and add'}</button></div>
     </form>
+  );
+}
+
+type TgMode = 'inbox' | 'chat' | 'own';
+
+/**
+ * Telegram: the Quilark bot by default (your own chat with it, or a channel/group you run), your own bot on Pro.
+ * Linking Telegram in Settings already adds the inbox, so this is mostly for channels and groups.
+ */
+function TelegramSetup({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+  const { me } = useSession();
+  const pro = me?.workspace.plan === 'pro';
+  const [tg, setTg] = useState<TelegramStatus | null>(null);
+  const [mode, setMode] = useState<TgMode>('inbox');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api<TelegramStatus>('/api/telegram').then(setTg, () => setTg({ ready: false, bot: null, linked: null })); }, []);
+  const bot = tg?.bot ? `@${tg.bot}` : 'the Quilark bot';
+  const Bot = tg?.bot ? bot : 'The Quilark bot';
+
+  async function add(fields: Record<string, string>, label = '') {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/channels', { method: 'POST', json: { kind: 'telegram', label, fields } });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const { label, ...fields } = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    void add(fields, label);
+  }
+
+  const pick = (m: TgMode, text: string, extra?: ReactNode) => (
+    <button type="button" role="radio" aria-checked={mode === m} aria-selected={mode === m} onClick={() => { setMode(m); setError(''); }}>{text}{extra}</button>
+  );
+  const needLink = tg && !tg.linked && mode !== 'own';
+  return (
+    <div className="stack">
+      <div className="row"><button type="button" className="linklike" onClick={onBack}>All types</button><strong>Telegram</strong></div>
+      <div className="seg" role="radiogroup" aria-label="Post to">
+        {pick('inbox', 'Bot inbox')}
+        {pick('chat', 'Channel')}
+        {pick('own', 'Own bot', !pro && <Lock className="seg-lock" aria-label="Pro" />)}
+      </div>
+      {!tg ? (
+        <p className="muted" aria-busy="true">Loading…</p>
+      ) : needLink ? (
+        <div className="notice">
+          <Send aria-hidden />
+          <span>Link Telegram first. Your inbox is added for you.</span>
+          <span className="spacer" />
+          <Link className="linklike" to="/settings">Settings</Link>
+        </div>
+      ) : mode === 'inbox' ? (
+        <>
+          <p className="muted row">
+            Posts arrive in your chat with {bot}
+            <HelpTip label="Bot inbox">Copy them from there and paste them anywhere, like X. Added for you when you link Telegram; add it again here if you removed it.</HelpTip>
+          </p>
+          {error && <p className="field-error" role="alert">{error}</p>}
+          <div className="row"><span className="spacer" /><button type="button" className="btn btn-primary" disabled={busy} onClick={() => add({ chatId: 'me' }, 'Telegram inbox')}>{busy ? 'Adding…' : 'Add inbox'}</button></div>
+        </>
+      ) : mode === 'chat' ? (
+        <form className="stack" onSubmit={submit}>
+          <Field label="Channel or group" help={`Add ${bot} to it as an admin first. You must be an admin there too.`}>
+            <input className="input" name="chatId" required placeholder="@mychannel or -100…" autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={100} />
+          </Field>
+          <Field label="Name (optional)">
+            <input className="input" name="label" maxLength={60} placeholder="Telegram" />
+          </Field>
+          {error && <p className="field-error" role="alert">{error}</p>}
+          <div className="row"><span className="spacer" /><button className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Check and add'}</button></div>
+        </form>
+      ) : !pro ? (
+        <div className="notice">
+          <Lock aria-hidden />
+          <span>Your own bot is a Pro feature. {Bot} works for your inbox and your channels.</span>
+        </div>
+      ) : (
+        <form className="stack" onSubmit={submit}>
+          <Field label="Bot token" help="Create a bot with @BotFather, then add it to your channel as an admin.">
+            <input className="input" name="botToken" type="password" required placeholder="123456:ABC…" autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={100} />
+          </Field>
+          <Field label="Channel or group">
+            <input className="input" name="chatId" required placeholder="@mychannel or -100…" autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={100} />
+          </Field>
+          <Field label="Name (optional)">
+            <input className="input" name="label" maxLength={60} placeholder="Telegram" />
+          </Field>
+          {error && <p className="field-error" role="alert">{error}</p>}
+          <div className="row"><span className="spacer" /><button className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Check and add'}</button></div>
+        </form>
+      )}
+    </div>
   );
 }
 
