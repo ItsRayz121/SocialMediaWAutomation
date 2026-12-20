@@ -1,0 +1,55 @@
+/* Help (/help): public docs. Uses the app tokens; loaded only with this route. */
+.help { max-width: 1040px; margin: 0 auto; padding: var(--s4) var(--s4) calc(var(--s7) + env(safe-area-inset-bottom)); line-height: 1.6; }
+.help-nav { position: sticky; top: 0; z-index: 2; background: var(--paper); margin: 0 calc(-1 * var(--s4)) var(--s4); padding: 0 var(--s4); border-bottom: 1px solid var(--line); }
+.help-nav .help-cta { min-height: 36px; padding: 0 var(--s3); color: var(--pine-ink); font-weight: 600; }
+.help-brand { display: inline-flex !important; align-items: center; gap: var(--s2); }
+.help-head h1 { font-size: 2rem; letter-spacing: -0.02em; }
+.help-head { margin-bottom: var(--s5); max-width: 62ch; }
+.help-head h1 { margin-bottom: var(--s2); }
+.help-lede { color: var(--ink-2); margin: 0; }
+
+.help-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
+.help-toc { min-width: 0; }
+.help-toc ol { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--s2); overflow-x: auto; scrollbar-width: none; padding-bottom: var(--s1); }
+.help-toc ol::-webkit-scrollbar { display: none; }
+.help-toc a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 var(--s3); border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); text-decoration: none; font-size: var(--t-sm); white-space: nowrap; }
+.help-toc a:hover { color: var(--ink); border-color: var(--ink-3); }
+
+.help-doc { min-width: 0; max-width: 68ch; }
+.help-topic { scroll-margin-top: calc(var(--tap) + var(--s4)); padding-bottom: var(--s5); border-bottom: 1px solid var(--line); margin-bottom: var(--s5); }
+.help-topic:last-child { border-bottom: 0; }
+.help-topic h2 { margin: 0 0 var(--s3); font-size: 1.5rem; letter-spacing: -0.01em; }
+.help-topic h3 { margin: var(--s5) 0 var(--s2); font-size: var(--t-lg); }
+.help-topic ul, .help-topic ol { padding-left: 1.25em; }
+.help-topic li + li { margin-top: var(--s2); }
+.help-topic a { color: var(--pine); }
+.help-topic mark { background: var(--mark); color: var(--ink); padding: 0 2px; border-radius: 2px; }
+.help-steps { counter-reset: step; list-style: none; padding-left: 0 !important; }
+.help-steps > li { counter-increment: step; position: relative; padding-left: 2.25em; }
+.help-steps > li::before { content: counter(step); position: absolute; left: 0; top: 0.15em; width: 1.6em; height: 1.6em; border-radius: 50%; background: var(--pine-soft); color: var(--pine); font-weight: 700; font-size: var(--t-xs); display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.help-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.875em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+
+.help-cards { display: grid; gap: var(--s3); margin: var(--s3) 0; }
+.help-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: var(--s4); scroll-margin-top: calc(var(--tap) + var(--s4)); }
+.help-card h4 { margin: 0 0 var(--s2); font-size: 1rem; display: flex; align-items: center; gap: var(--s2); }
+.help-card h4 img { border-radius: 5px; background: #fff; box-shadow: 0 0 0 1px var(--line); padding: 2px; width: 24px; height: 24px; }
+.help-card p { margin: 0 0 var(--s2); font-size: var(--t-sm); color: var(--ink-2); }
+.help-card dl { margin: 0; display: grid; gap: var(--s2); font-size: var(--t-sm); }
+.help-card dt { font-weight: 600; }
+.help-card dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.help-card .muted { font-weight: 400; color: var(--ink-3); }
+.help-ext { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--tap); font-size: var(--t-sm); font-weight: 600; }
+.help-ext svg { width: 14px; height: 14px; }
+
+.help-foot { display: flex; flex-wrap: wrap; gap: var(--s4); padding-top: var(--s5); border-top: 1px solid var(--line); font-size: var(--t-sm); }
+.help-foot a { color: var(--ink-2); min-height: var(--tap); display: inline-flex; align-items: center; }
+
+@media (min-width: 900px) {
+  .help { padding-top: var(--s5); }
+  .help-body { grid-template-columns: 220px minmax(0, 1fr); gap: var(--s7); align-items: start; }
+  .help-toc { position: sticky; top: calc(var(--tap) + var(--s5)); }
+  .help-toc ol { flex-direction: column; gap: 0; overflow: visible; counter-reset: toc; }
+  .help-toc a { border: 0; background: none; border-radius: var(--r-control); padding: 0 var(--s3); min-height: 40px; white-space: normal; }
+  .help-toc a:hover { background: var(--surface-2); }
+  .help-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -1,0 +1,233 @@
+import { CHANNEL_KINDS, OAUTH_PROVIDERS, type ChannelKind } from '@autopilot/core';
+import { ExternalLink } from 'lucide-react';
+import { useEffect, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useSession } from '../lib/session';
+import { SITE } from '../lib/site';
+import '../styles/help.css';
+
+/**
+ * Public help docs at /help. Channel setup is generated from the same connector definitions the app uses,
+ * so the steps can't drift from the forms.
+ */
+const TOPICS = [
+  { id: 'start', title: 'Get started' },
+  { id: 'sources', title: 'Sources and Inbox' },
+  { id: 'drafts', title: 'Drafts and the slop score' },
+  { id: 'images', title: 'Images' },
+  { id: 'channels', title: 'Channels' },
+  { id: 'queue', title: 'Publishing and the queue' },
+  { id: 'automations', title: 'Automations and Telegram' },
+  { id: 'ai', title: 'AI keys and models' },
+  { id: 'account', title: 'Your account and data' },
+];
+
+const PASTE: ChannelKind[] = ['telegram', 'discord', 'slack', 'bluesky', 'mastodon', 'x', 'whatsapp', 'webhook', 'postiz'];
+const SIGN_IN = Object.values(OAUTH_PROVIDERS);
+/** Networks with a colour mark in /brand. */
+const LOGO = new Set(['telegram', 'discord', 'slack', 'bluesky', 'mastodon', 'x', 'whatsapp', 'linkedin', 'facebook', 'instagram', 'threads', 'reddit', 'pinterest', 'tiktok']);
+const Logo = ({ id }: { id: string }) => (LOGO.has(id) ? <img src={`/brand/${id}.svg`} alt="" width={20} height={20} loading="lazy" /> : null);
+
+export function Help() {
+  const { me } = useSession();
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+
+  // Land on the right topic when opened with a #hash (React renders after the browser tried to scroll).
+  useEffect(() => {
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, []);
+
+  return (
+    <div className="help">
+      <nav className="legal-nav help-nav" aria-label="Site">
+        <Link to="/" className="help-brand"><img src="/icons/icon.svg" alt="" width={24} height={24} />{SITE.name}</Link>
+        <span className="spacer" />
+        {me ? <Link to="/">Back to the app</Link> : <><Link to="/sign-in">Sign in</Link><Link className="btn btn-primary help-cta" to="/sign-up">Create account</Link></>}
+      </nav>
+
+      <header className="help-head">
+        <h1>Help</h1>
+        <p className="help-lede">Setup, and how each part works.</p>
+      </header>
+
+      <main className="help-body">
+        <nav className="help-toc" aria-label="Topics">
+          <ol>{TOPICS.map((t) => <li key={t.id}><a href={`#${t.id}`}>{t.title}</a></li>)}</ol>
+        </nav>
+
+        <article className="help-doc">
+          <Topic id="start" title="Get started">
+            <p>Five steps from a new account to your first post.</p>
+            <ol className="help-steps">
+              <li><b>Add an AI key.</b> Go to <Link to="/keys">AI keys</Link> and paste a key from any provider you use. Groq, Google Gemini and Cloudflare Workers AI have free tiers.</li>
+              <li><b>Pick your models.</b> In <Link to="/models">Models</Link>, choose which model writes drafts, which one runs Unslop, and (optional) which one makes images. Add a backup model in case the first one fails.</li>
+              <li><b>Follow some sources.</b> In <Link to="/sources">Sources</Link>, pick from the catalogue or paste a link. New items arrive in your <Link to="/inbox">Inbox</Link>.</li>
+              <li><b>Write a draft.</b> Tap Draft on an Inbox item. {SITE.name} writes a version for each network you pick, in <Link to="/studio">Studio</Link>.</li>
+              <li><b>Connect a channel and publish.</b> Add one in <Link to="/channels">Channels</Link>, then Publish from the draft. No channel yet? Share by hand from any draft.</li>
+            </ol>
+            <p>Want it to run on its own? Set up a rule in <Link to="/automations">Automations</Link> once the steps above work.</p>
+          </Topic>
+
+          <Topic id="sources" title="Sources and Inbox">
+            <ul>
+              <li><b>Catalogue:</b> about 185 checked news sites and feeds by topic, plus searches for Google News, Reddit, YouTube channels, Substack, Medium, Mastodon tags, Hacker News and GDELT.</li>
+              <li><b>Add URL:</b> paste a feed or a site address. If the site has a feed, {SITE.name} finds it.</li>
+              <li><b>News APIs</b> (The Guardian, NewsAPI, GNews, NewsData.io) need a free key from that service. Their free plans have limits; each one says what they are when you set it up.</li>
+              <li>Public sources are checked every hour. A dot beside each source shows whether its last check worked.</li>
+              <li>Inbox items are kept for 30 days. Save an item to keep it.</li>
+              <li>Pause a source to stop new items without losing the ones you saved.</li>
+            </ul>
+          </Topic>
+
+          <Topic id="drafts" title="Drafts and the slop score">
+            <ul>
+              <li><b>One draft per item.</b> Drafting an item that already has a draft opens the existing one.</li>
+              <li><b>Versions:</b> pick the networks at the top of the draft. Each version has its own text and its own length limit (X 280, Bluesky 300, LinkedIn 3,000 and so on). The counter turns red when you go over.</li>
+              <li><b>Write</b> uses the prompt you pick. Make your own in <Link to="/prompts">Prompts</Link>, or copy and change a built-in one.</li>
+              <li><b>House style</b> (in Prompts) holds rules the AI follows every time: spelling, words you like, how you sign off. You can also add your own banned words.</li>
+              <li>Drafts save on their own as you type. If the same draft is open in two tabs, the tab that saves second loads the latest version instead of overwriting it.</li>
+            </ul>
+            <h3>The slop score</h3>
+            <p>It counts habits that make a post sound machine-written. It runs in your browser as you type:</p>
+            <ul>
+              <li>stock words and phrases such as <mark>delve</mark>, <mark>game-changer</mark>, <mark>seamless</mark>, plus your own banned words;</li>
+              <li>clichéd openers (“In today’s world”, “Ever wondered”) and sign-offs (“Thoughts?”, “Stay tuned”);</li>
+              <li>“It’s not just X, it’s Y”, lists of three again and again, too many em dashes, emoji, hashtags or exclamation marks;</li>
+              <li>going over the network’s length limit.</li>
+            </ul>
+            <ul>
+              <li><b>Under 10</b> clean · <b>10–29</b> light · <b>30–59</b> sloppy · <b>60+</b> heavy.</li>
+              <li><b>Unslop</b> rewrites it with your Unslop model. <b>Undo</b> brings your text back.</li>
+            </ul>
+          </Topic>
+
+          <Topic id="images" title="Images">
+            <ul>
+              <li><b>Stock:</b> search Openverse and Wikimedia Commons, plus Pexels, Pixabay and Unsplash when the server has their keys. Each pick keeps its creator, licence and credit line.</li>
+              <li><b>Cards:</b> make a text card in your colours, sized for each network.</li>
+              <li><b>AI images:</b> made with your own key, using the image model you picked in Models.</li>
+              <li><b>Uploads:</b> PNG, JPEG, WebP or GIF up to 1.5 MB each, 40 files at a time. Files are removed after 30 days unless a scheduled post uses them.</li>
+              <li>Instagram, Pinterest and TikTok need an image to post. Instagram needs a JPEG.</li>
+            </ul>
+          </Topic>
+
+          <Topic id="channels" title="Channels">
+            <ul>
+              <li>A <b>channel</b> is one account or place you post to.</li>
+              <li>Keys are <b>checked</b> when you save, then <b>encrypted</b>. Never shown again.</li>
+              <li><b>Slack and webhooks</b> can’t be checked without posting: send yourself a test.</li>
+            </ul>
+
+            <h3>Paste a key or link</h3>
+            <div className="help-cards">
+              {PASTE.map((k) => {
+                const c = CHANNEL_KINDS[k];
+                return (
+                  <section className="help-card" key={k} id={`ch-${k}`} aria-labelledby={`ch-${k}-t`}>
+                    <h4 id={`ch-${k}-t`}><Logo id={k} />{c.name}</h4>
+                    <dl>
+                      {c.fields.map((f) => (
+                        <div key={f.name}>
+                          <dt>{f.label}{f.optional ? <span className="muted"> (optional)</span> : null}</dt>
+                          {f.help ? <dd>{f.help}</dd> : null}
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                );
+              })}
+            </div>
+
+            <h3>Sign in with your own developer app</h3>
+            <p>These use a <b>free developer app you create</b>. No platform review needed for your own accounts.</p>
+            <ol className="help-steps">
+              <li>Create the app in the platform’s developer console (links below).</li>
+              <li>In {SITE.name}, go to Channels › Add, pick the platform and paste the app’s ID and secret.</li>
+              <li>Copy the redirect URL {SITE.name} shows you into the app’s settings. It looks like <code className="help-code">{origin || 'https://your-app'}/api/oauth/callback/linkedin</code>.</li>
+              <li>Tap Sign in, approve, then pick the page, board or account to post to.</li>
+            </ol>
+            <div className="help-cards">
+              {SIGN_IN.map((p) => (
+                <section className="help-card" key={p.id} id={`ch-${p.id}`} aria-labelledby={`ch-${p.id}-t`}>
+                  <h4 id={`ch-${p.id}-t`}><Logo id={p.id} />{p.name}</h4>
+                  <p>{p.setup}</p>
+                  <a className="help-ext" href={p.console} target="_blank" rel="noopener noreferrer">Developer console<ExternalLink aria-hidden /><span className="sr-only"> (opens in a new tab)</span></a>
+                </section>
+              ))}
+            </div>
+            <p>YouTube descriptions are written in Studio but posted by hand: copy the text.</p>
+
+            <h3>Share by hand</h3>
+            <ul>
+              <li><b>Copy</b> any draft.</li>
+              <li><b>Open it</b> in X, Threads, Bluesky, Telegram or WhatsApp. LinkedIn, Facebook, Reddit and Pinterest need a link in the post.</li>
+              <li><b>Share</b> from your phone’s Share sheet.</li>
+            </ul>
+          </Topic>
+
+          <Topic id="queue" title="Publishing and the queue">
+            <ul>
+              <li><b>Publish</b> from a draft: post now or pick a time. Text and images are copied when you queue, so later edits don’t change a scheduled post.</li>
+              <li>The <Link to="/queue">Queue</Link> shows what is scheduled, sent and failed.</li>
+              <li>If a network is busy or down, {SITE.name} tries again after 2, 10 and 30 minutes, then marks the post Failed with the reason. Errors like a wrong token fail at once.</li>
+              <li>Scheduled posts go out within about 5 minutes of their time.</li>
+            </ul>
+          </Topic>
+
+          <Topic id="automations" title="Automations and Telegram">
+            <p>A rule watches your sources and drafts posts from new items on its own.</p>
+            <ul>
+              <li><b>Ask me:</b> you approve each draft in the app or on Telegram.</li>
+              <li><b>Autopilot:</b> it posts on its own when every version is under your slop limit (30 unless you change it) and the network’s length limit. Otherwise it asks you, with the reason.</li>
+              <li><b>Drafts per day</b> caps how many drafts a rule writes in 24 hours, which saves your AI quota.</li>
+              <li><b>Quiet hours</b> hold posts until the window ends, in the time zone you pick.</li>
+              <li>Rules only react to items that arrive after you create the rule or turn it back on.</li>
+              <li>After 3 drafting failures in a row, the rule pauses and tells you once.</li>
+            </ul>
+            <h3>Telegram</h3>
+            <ul>
+              <li><b>Link:</b> <Link to="/settings">Settings</Link> › Link Telegram, then send the code to the bot.</li>
+              <li><b>Drafts arrive</b> with Approve, In 1 hour, Regenerate and Skip.</li>
+              <li><b>Failed posts</b> send an alert with Retry.</li>
+              <li><b>Unlink:</b> send <code className="help-code">/stop</code> to the bot.</li>
+            </ul>
+          </Topic>
+
+          <Topic id="ai" title="AI keys and models">
+            <ul>
+              <li>Supported: OpenAI, Anthropic, Google Gemini, Groq, Mistral, xAI, DeepSeek, OpenRouter, Together AI, Fireworks, Cloudflare Workers AI, or any OpenAI-compatible endpoint.</li>
+              <li>Each step (Write, Unslop, Images) has a chain of models. If the first fails, the next one runs.</li>
+              <li>Keys are encrypted before they are stored, never shown again and never put into prompts. Text from feeds is passed to the AI as quoted material it is told not to follow.</li>
+              <li>Any cost of using the AI is on your account with that provider.</li>
+            </ul>
+          </Topic>
+
+          <Topic id="account" title="Your account and data">
+            <ul>
+              <li><b>Delete account:</b> Settings › Delete account, then type your email. Your account and everything in it are removed.</li>
+              <li>No ads and no tracking. What we keep and why is in the <Link to="/privacy">privacy policy</Link>; how to delete data without signing in is on <Link to="/data-deletion">Delete your data</Link>.</li>
+              <li>Install {SITE.name} on your phone from your browser’s menu (Add to Home Screen) for a full-screen app.</li>
+            </ul>
+          </Topic>
+        </article>
+      </main>
+
+      <footer className="help-foot">
+        <Link to="/privacy">Privacy</Link>
+        <Link to="/terms">Terms</Link>
+        <Link to="/data-deletion">Delete data</Link>
+        {SITE.contact ? <a href={`mailto:${SITE.contact}`}>{SITE.contact}</a> : null}
+      </footer>
+    </div>
+  );
+}
+
+function Topic({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section className="help-topic" id={id} aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`}>{title}</h2>
+      {children}
+    </section>
+  );
+}

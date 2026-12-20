@@ -99,8 +99,8 @@ export function Inbox() {
                 </div>
                 <div className="feed-body">
                   <div className="feed-text">
-                    <a className="feed-title" href={i.url} target="_blank" rel="noopener noreferrer">{i.title}</a>
-                    {i.summary && <p className="feed-summary">{i.summary}</p>}
+                    <a className="feed-title" dir="auto" href={i.url} target="_blank" rel="noopener noreferrer">{i.title}</a>
+                    {i.summary && <p className="feed-summary" dir="auto">{i.summary}</p>}
                   </div>
                   {i.imageUrl && <img className="feed-thumb" src={i.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
                 </div>

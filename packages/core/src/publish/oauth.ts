@@ -253,7 +253,7 @@ export async function listAccounts(p: OAuthPlatform, app: OAuthApp, t: TokenSet)
   }
 }
 
-/** "r/News" or "news" → "news"; null if it isn't a subreddit name. */
+/** "r/News" or "news" › "news"; null if it isn't a subreddit name. */
 export function parseSubreddit(raw: unknown): string | null {
   const s = typeof raw === 'string' ? raw.trim().replace(/^\/?r\//i, '') : '';
   return /^[A-Za-z0-9][A-Za-z0-9_]{1,20}$/.test(s) ? s : null;

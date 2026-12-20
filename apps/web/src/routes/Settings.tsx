@@ -26,7 +26,7 @@ export function Settings() {
             <span className="spacer" />
             <button className="btn btn-ghost danger-text" onClick={() => setDeleting(true)}><Trash2 aria-hidden />Delete account</button>
           </div>
-          <div className="list-sub"><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></div>
+          <div className="list-sub legal-links"><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></div>
         </section>
       </div>
       <Sheet open={deleting} onClose={() => setDeleting(false)} title="Delete account?">

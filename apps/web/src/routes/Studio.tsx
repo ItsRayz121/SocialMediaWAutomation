@@ -206,7 +206,7 @@ export function DraftEditor() {
       const r = await api<{ text: string; before: number; after: number }>(`/api/drafts/${id}/rewrite`, { method: 'POST', json: { platform: active, text } });
       setUndo({ platform: active, text });
       setText(r.text);
-      toast(`Slop ${r.before} → ${r.after}.`);
+      toast(`Slop ${r.before} to ${r.after}.`);
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Rewrite failed.', true);
     } finally {
@@ -258,7 +258,7 @@ export function DraftEditor() {
               <div className="stack-sm">
                 <strong>{draft.sourceTitle}</strong>
                 {draft.sourceSummary && <p className="small muted">{draft.sourceSummary}</p>}
-                {draft.sourceUrl && <a className="small row" href={draft.sourceUrl} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden className="icon-sm" />Open original</a>}
+                {draft.sourceUrl && <a className="small row link-tap" href={draft.sourceUrl} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden className="icon-sm" />Open original</a>}
               </div>
             ) : <p className="small muted">Blank draft. Add notes below.</p>}
             <label className="field">

@@ -90,14 +90,19 @@ Phase 7:
 
 Phase 8 (so far):
 - Routes load on demand (react-router `lazy`). First-load JS 158 → 133 KB gzip; screens add 1–9 KB each. The rest of the main chunk is React, react-router and Radix.
-- Landing page at `/` for signed-out visitors (static, no API calls). **Provisional:** built lean on the app's own tokens because the product name isn't decided; run the full stir method once it is.
+- Landing page at `/` for signed-out visitors (static, no API calls). Redesigned with the stir method (Dec 20): live Studio demo that strikes real slop-lint findings (58 → 0), Telegram approval, three step cards, a 14-network table with `/brand/*.svg` logos, questions, dark closing band. Stir steps 1–13 done (Dec 20); design notes in `apps/web/src/routes/.stir/` (gitignored, licensed library parts), design handover in `apps/web/src/routes/DESIGN.md`. check-page still lists method flags (sections written from the parts rather than set in with take.mjs, check-page's own CSP style injection, provisional contact email); no layout alerts left.
+- Help at `/help` (public, static): 9 topics; channel setup is rendered from `CHANNEL_KINDS` and `OAUTH_PROVIDERS`, so it can't drift from the forms. Linked from the landing, the sidebar and the More sheet.
 - Lighthouse mobile (local): landing 100/96/96/92 → 100/100/100/100 (perf/a11y/best/SEO); privacy 100/100/100/100; sign-in 100/100/100/100 after adding a main landmark. Fixes: `--ink-3` darkened to #5e6863 (AA on all surfaces), robots.txt, no 401 for signed-out visitors (session asks `/api/auth/get-session` first).
 - Gitleaks: history clean; files only `apps/api/.dev.vars` (gitignored). npm audit: 0 in production deps; 4 moderate in dev tooling (glob/minimatch), fix needs a breaking upgrade, left.
 - **Live: https://quilark.quilark.workers.dev** (Worker `quilark`, D1 `quilark`, env `production` in `wrangler.jsonc`). Deploy: `npm run build -w apps/web` then `npx wrangler deploy --env production` in `apps/api`; migrations: `npx wrangler d1 migrations apply quilark --env production --remote`.
 - Secrets set in Cloudflare (VAULT_KEY, BETTER_AUTH_SECRET, INGEST_SECRET, TG_BOT_TOKEN, TG_WEBHOOK_SECRET); GitHub has secret INGEST_SECRET and variable INGEST_URL, so the hourly fetcher runs. Values were generated and piped straight in; they exist nowhere else. Rotating VAULT_KEY needs VAULT_KEYS_OLD (see env.ts).
 - Telegram can't be reached from the dev machine's network, so the Worker registers its own webhook (`ensureWebhook`, on the automation cron, only when URL/secret/token change; `scripts/telegram-webhook.mjs` still works elsewhere).
 - Custom domain quilark.xyz: when bought, add it to the Worker (Workers → quilark → Domains), then set BETTER_AUTH_URL, APP_URL and TRUSTED_ORIGINS in `env.production` to it, deploy, and update INGEST_URL on GitHub. OAuth redirect URLs change with it.
-- Not done yet: help docs, break-ui pass, claude-security full scan.
+- break-ui pass (Dec 20) on local seeded accounts, fixed: list rows clamp titles to 2 lines and keep icons/buttons from shrinking, feed errors clamp to 2 lines (full text in the refresh toast), Inbox time never wraps, page heads wrap the action under the title only when it doesn't fit (320px), Studio title on its own line on phones, `dir=auto` on feed text, Source box has an open/closed chevron, small text links have 24px targets.
+- All-pages sweep (Playwright, public/demo/worst/empty accounts × 320/375/430/768/1440): no sideways scroll; remaining flags are line-clamp overflow and hidden content (checked in screenshots) and wide one-line title links of 20–21px (pass WCAG 2.5.8 by spacing).
+- Lighthouse mobile (local, Dec 20, after redesign): landing 92/100/100/100 (was 100/100/100/100; total blocking time ~250 ms from the 413 kB main bundle loading before the lazy landing), help 100/100/100/100.
+- Lighthouse mobile (local, Dec 20, final): landing 92/100/100/100 (TBT ~210 ms), help 100/100/100/100.
+- Not done yet: landing performance back to 100 (split the main bundle), claude-security full scan, deploy of these changes, confirm the contact email. npm audit: 4 moderate in build-only deps (vite-plugin-pwa → workbox-build → glob/minimatch).
 
 ## Open items for later phases
 - Swipe to dismiss/save in Inbox (buttons work now).
@@ -107,6 +112,6 @@ Phase 8 (so far):
 - Email verification needs an email provider (free tier). Still undecided; sign-up works without it.
 - Name decided 2026-12-19: **Quilark** (relaylark.com/quilark.com checked unregistered at the .com registry that day; trademark not checked). Brand strings renamed; internal package scope stays `@autopilot/*`; the auto-posting rule mode keeps the name "Autopilot". Webhook headers are now `x-quilark-signature` / `x-quilark-timestamp`.
 - Repo: `ItsRayz121/SocialMediaWAutomation` (public, empty until the first push). Cloudflare: a dedicated account with nothing else on it (checked 2026-12-19); it has no workers.dev subdomain yet.
-- Before launch: `SITE.contact`, then a full stir pass on the landing page with the Quilark name.
+- Before launch: `SITE.contact`, then stir steps 8–13 on the landing page.
 - Not deployed. Needs a new Cloudflare account, a real D1 id in `wrangler.jsonc`, `wrangler secret put VAULT_KEY / BETTER_AUTH_SECRET / INGEST_SECRET` (and optional stock keys, `APP_URL` if the public address differs from `BETTER_AUTH_URL`, `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET`; var `TG_BOT_USERNAME`), and on GitHub: variable `INGEST_URL` + secret `INGEST_SECRET`.
 - Git author is set locally to the ItsRayz121 noreply address; confirm the GitHub account before the first push.

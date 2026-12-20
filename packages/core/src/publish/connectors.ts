@@ -35,19 +35,19 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
     { name: 'chatId', label: 'Channel or chat', placeholder: '@mychannel or -100…', help: 'A public channel name with @, or the numeric chat ID.' },
   ] },
   discord: { id: 'discord', name: 'Discord', platform: 'discord', images: 'bytes', fields: [
-    { name: 'webhookUrl', label: 'Webhook URL', secret: true, placeholder: 'https://discord.com/api/webhooks/…', help: 'Channel settings → Integrations → Webhooks → New webhook → Copy URL.' },
+    { name: 'webhookUrl', label: 'Webhook URL', secret: true, placeholder: 'https://discord.com/api/webhooks/…', help: 'Channel settings › Integrations › Webhooks › New webhook › Copy URL.' },
   ] },
   slack: { id: 'slack', name: 'Slack', platform: 'slack', images: 'url', fields: [
     { name: 'webhookUrl', label: 'Webhook URL', secret: true, placeholder: 'https://hooks.slack.com/services/…', help: 'Create a Slack app with Incoming Webhooks and copy the URL. Stock images show; uploads are sent as text only.' },
   ] },
   bluesky: { id: 'bluesky', name: 'Bluesky', platform: 'bluesky', images: 'bytes', fields: [
     { name: 'handle', label: 'Handle', placeholder: 'you.bsky.social' },
-    { name: 'appPassword', label: 'App password', secret: true, placeholder: 'xxxx-xxxx-xxxx-xxxx', help: 'Settings → Privacy and security → App passwords. Never use your main password.' },
+    { name: 'appPassword', label: 'App password', secret: true, placeholder: 'xxxx-xxxx-xxxx-xxxx', help: 'Settings › Privacy and security › App passwords. Never use your main password.' },
     { name: 'service', label: 'Server', optional: true, placeholder: 'https://bsky.social', help: 'Only if your account is on another server.' },
   ] },
   mastodon: { id: 'mastodon', name: 'Mastodon', platform: 'mastodon', images: 'bytes', fields: [
     { name: 'instance', label: 'Server', placeholder: 'https://mastodon.social' },
-    { name: 'accessToken', label: 'Access token', secret: true, help: 'Preferences → Development → New application with write:statuses and write:media. Copy "Your access token".' },
+    { name: 'accessToken', label: 'Access token', secret: true, help: 'Preferences › Development › New application with write:statuses and write:media. Copy "Your access token".' },
   ] },
   x: { id: 'x', name: 'X', platform: 'x', images: 'none', fields: [
     { name: 'consumerKey', label: 'API key', secret: true, help: 'From your own app at developer.x.com, with Read and write access. X may charge for API use; that is on your developer account.' },
@@ -60,14 +60,14 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
     { name: 'signingSecret', label: 'Signing secret', secret: true, optional: true, help: 'If set, each request has x-quilark-signature: HMAC-SHA256 of "timestamp.body".' },
   ] },
   postiz: { id: 'postiz', name: 'Postiz', platform: null, images: 'bytes', fields: [
-    { name: 'apiKey', label: 'API key', secret: true, help: 'Postiz → Settings → Public API. Postiz then posts to LinkedIn, Instagram, TikTok and more.' },
+    { name: 'apiKey', label: 'API key', secret: true, help: 'Postiz › Settings › Public API. Postiz then posts to LinkedIn, Instagram, TikTok and more.' },
     { name: 'integrationId', label: 'Channel ID', placeholder: 'from Postiz', help: 'The ID of one connected channel in Postiz.' },
     { name: 'platform', label: 'Posts as', placeholder: 'linkedin', help: 'Which draft version to send: linkedin, instagram, tiktok…' },
     { name: 'baseUrl', label: 'Postiz API', optional: true, placeholder: 'https://api.postiz.com/public/v1', help: 'Only if you host Postiz yourself.' },
   ] },
   whatsapp: { id: 'whatsapp', name: 'WhatsApp Business', platform: 'whatsapp', images: 'none', fields: [
     { name: 'accessToken', label: 'Access token', secret: true, help: 'A permanent System User token from Meta Business Settings with whatsapp_business_messaging.' },
-    { name: 'phoneNumberId', label: 'Phone number ID', placeholder: '1234567890', help: 'WhatsApp Manager → API setup → Phone number ID.' },
+    { name: 'phoneNumberId', label: 'Phone number ID', placeholder: '1234567890', help: 'WhatsApp Manager › API setup › Phone number ID.' },
     { name: 'to', label: 'Send to', placeholder: '15551234567', help: 'One number that agreed to get your messages, with country code, digits only.' },
     { name: 'template', label: 'Template name', placeholder: 'daily_update', help: 'An approved template with one {{1}} in the body. The post text fills it. Messages outside a chat need a template.' },
     { name: 'language', label: 'Template language', optional: true, placeholder: 'en_US' },

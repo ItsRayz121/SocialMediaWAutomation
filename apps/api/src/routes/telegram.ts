@@ -50,7 +50,7 @@ telegram.delete('/telegram/link', async (c) => {
 
 telegram.post('/telegram/test', async (c) => {
   if (!(await allow(c.env, `tgtest:${c.var.workspaceId}`, 3, 10 * 60_000))) return c.json({ error: 'Too many tries. Try again in a few minutes.' }, 429);
-  const id = await notify(c.env, c.var.workspaceId, 'Test from Autopilot. Alerts and drafts will arrive here.');
+  const id = await notify(c.env, c.var.workspaceId, 'Test from Quilark. Alerts and drafts will arrive here.');
   return id ? c.json({ ok: true }) : c.json({ error: 'Could not send. Link Telegram again.' }, 400);
 });
 
@@ -67,7 +67,7 @@ function sameSecret(a: string, b: string) {
   return d === 0;
 }
 
-const HELP = 'Autopilot sends new drafts and failure alerts here.\n\nLink: open Autopilot → Settings → Telegram → Link.\n/stop unlinks this chat.';
+const HELP = 'Quilark sends new drafts and failure alerts here.\n\nLink: open Quilark → Settings → Link Telegram.\n/stop unlinks this chat.';
 
 const reply = (env: Env, chatId: number | string, text: string) =>
   tgCall(env.TG_BOT_TOKEN!, 'sendMessage', { chat_id: chatId, text, link_preview_options: { is_disabled: true } }).catch(() => null);

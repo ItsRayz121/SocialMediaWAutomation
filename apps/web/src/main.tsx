@@ -29,6 +29,7 @@ const router = createBrowserRouter([
   { path: '/privacy', lazy: page(() => import('./routes/Legal'), 'Privacy') },
   { path: '/terms', lazy: page(() => import('./routes/Legal'), 'Terms') },
   { path: '/data-deletion', lazy: page(() => import('./routes/Legal'), 'DataDeletion') },
+  { path: '/help', lazy: page(() => import('./routes/Help'), 'Help') },
   {
     element: <Guard><AppShell /></Guard>,
     children: [

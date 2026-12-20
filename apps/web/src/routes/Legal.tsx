@@ -85,7 +85,7 @@ export function DataDeletion() {
       </ol>
       <p>This removes your account, workspace, keys, channels, sign-in tokens, drafts, images, rules and Telegram link right away.</p>
       <h2>Remove one platform</h2>
-      <p>Open Channels and remove the channel. To also revoke access on the platform's side, remove the app in that platform's settings (for example Facebook → Settings → Apps and websites).</p>
+      <p>Open Channels and remove the channel. To also revoke access on the platform's side, remove the app in that platform's settings (for example Facebook › Settings › Apps and websites).</p>
       <h2>Can't sign in?</h2>
       <p>Write to <Contact /> from the email on the account and we will delete it.</p>
     </Page>

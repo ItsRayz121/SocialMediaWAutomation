@@ -15,3 +15,6 @@ test-results/
 *.key
 *.log
 .DS_Store
+
+# Stir working files (design notes and licensed library parts): never published
+apps/web/src/routes/.stir/
