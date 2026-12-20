@@ -25,7 +25,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 157, api 112, fetcher 7), `npm run typecheck`
+- `npm test` (core 162, api 127, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -121,11 +121,17 @@ Phase 8 (so far):
   - Prompts: "Write your own" / New starts from a blank template.
   - Telegram channels can post with @quilark_Bot instead of the user's own bot: "me" = the linked chat; a channel/group only if the linked Telegram account is its creator/admin and the bot is in it (admin for channels). The channel is tied to that link (`owner`); after an unlink or relink it refuses to post.
   - Not done (needs a decision): platform-owned developer apps for X/LinkedIn/Meta so users just "Sign in" (see open items).
+- **Admin panel and shared sign-in apps (Dec 20, fifth pass; not deployed, not committed).**
+  - Admin = the account whose email equals the `ADMIN_EMAIL` Worker secret (trimmed, any case). A secret, not a var, so the address isn't in the public repo; with no email verification, register the admin account **before** setting it. Everyone else gets 404 from `/api/admin/*` and `/admin` sends them home. `/api/me` adds `isAdmin`.
+  - `/admin`: Today (users, posts 24 h, queue, free-AI Neurons estimate), switches (close sign-ups, pause Quilark free), sign-in apps per network, users (search, delete with email typed).
+  - Shared apps (`platform_app`, migration 0011): own app wins, else Quilark's when on. The sign-in stores `app_source` on state → grant → channel (`config.appSource`), so refreshes use the same app. Each post through a shared app takes one slot from a per-workspace and a global daily cap (UTC); a post that fails gives both back. Turning an app off stops new sign-ins and its posts.
+  - X sign-in (`xoauth`, OAuth 2.0 + PKCE, verifier derived from the secret state; text only). The key-based X channel is now "X (API keys)". X pay-per-use (third-party sources, Dec 2026): ~$0.015 a post, ~$0.20 with a link, billed to the app owner. Defaults for X: 5 a user, 50 total a day.
+  - Review fixes from commit eea5b21: free model gets a 1,500-token floor (Gemma 4 reasoning could empty "Try it" at 400 and long drafts at 900); a failed free-model call no longer uses a daily slot; OpenRouter's declared text output beats the name guess; Telegram channels via the Quilark bot re-check that the user is still an admin before each post.
+  - To ship: `npx wrangler d1 migrations apply quilark --env production --remote`, `npx wrangler secret put ADMIN_EMAIL --env production`, build, deploy. Each network's app still needs creating in its console with the redirect URL shown in Admin; Meta, TikTok and LinkedIn review apps before strangers can use them.
 - Not done yet: claude-security full scan (needs the Workflow tool: enable "Dynamic workflows" in /config, new session). npm audit: 0 in production deps.
 
 ## Open items for later phases
-- Platform sign-in apps: register one Quilark developer app per network (X, LinkedIn, Meta, Reddit, Pinterest, TikTok) as admin settings, so users click "Sign in" instead of pasting keys. Needs each platform's app review, and X API access may cost money per post on the app owner (check X's current pricing first). Users' own apps stay as an Advanced option.
-- Admin role and panel: no admin concept exists yet; every user is a workspace owner.
+- Shared sign-in apps: code done (see fifth pass). Left: create each app in its console, get it reviewed (Meta, TikTok, LinkedIn Share), paste it in Admin.
 - Swipe to dismiss/save in Inbox (buttons work now).
 - X images (needs the media upload API).
 - Activity page (audit log view) is not built; Automations → Recent and Queue → Failed cover the main cases.

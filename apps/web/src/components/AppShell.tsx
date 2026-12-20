@@ -1,5 +1,5 @@
 import {
-  Bot, CalendarClock, CircleHelp, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, Sparkles, Workflow,
+  Bot, CalendarClock, CircleHelp, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, ShieldCheck, Sparkles, Workflow,
 } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -27,6 +27,7 @@ const AI: Item[] = [
   { to: '/models', label: 'Models', icon: Bot },
 ];
 const HELP: Item = { to: '/help', label: 'Help', icon: CircleHelp };
+const ADMIN: Item = { to: '/admin', label: 'Admin', icon: ShieldCheck };
 const MORE: Item[] = [...CONTENT, ...AI, { to: '/settings', label: 'Settings', icon: Settings }, HELP];
 
 function NavItem({ item, onClick }: { item: Item; onClick?: () => void }) {
@@ -40,11 +41,12 @@ function NavItem({ item, onClick }: { item: Item; onClick?: () => void }) {
 }
 
 export function AppShell() {
-  const { signOut } = useSession();
+  const { signOut, me } = useSession();
+  const more_ = me?.isAdmin ? [...MORE, ADMIN] : MORE;
   const nav = useNavigate();
   const { pathname } = useLocation();
   const [more, setMore] = useState(false);
-  const moreActive = MORE.some((i) => pathname.startsWith(i.to));
+  const moreActive = more_.some((i) => pathname.startsWith(i.to));
   const out = async () => { await signOut(); nav('/sign-in'); };
 
   return (
@@ -58,6 +60,7 @@ export function AppShell() {
           <InstallButton variant="nav" />
           <NavItem item={{ to: '/settings', label: 'Settings', icon: Settings }} />
           <NavItem item={HELP} />
+          {me?.isAdmin && <NavItem item={ADMIN} />}
           <button className="nav-link" onClick={out}><LogOut aria-hidden /> Sign out</button>
         </div>
       </aside>
@@ -76,7 +79,7 @@ export function AppShell() {
 
       <Sheet open={more} onClose={() => setMore(false)} title="More">
         <div className="nav-group">
-          {MORE.map((i) => <NavItem key={i.to} item={i} onClick={() => setMore(false)} />)}
+          {more_.map((i) => <NavItem key={i.to} item={i} onClick={() => setMore(false)} />)}
           <InstallButton variant="nav" />
           <button className="nav-link" onClick={out}><LogOut aria-hidden /> Sign out</button>
         </div>

@@ -5,16 +5,65 @@ import {
 import type { Env } from '../env';
 import { now } from '../ids';
 import type { ChannelRow } from './queue';
-import { appUrl, notify } from './telegram';
+import { appBotToken, appUrl, notify } from './telegram';
 import { seal, unseal } from './vault';
-import { appBotToken } from './telegram';
+import { allow, refund } from './rate-limit';
 
 export const redirectUri = (env: Env, p: OAuthPlatform) => `${appUrl(env).replace(/\/+$/, '')}/api/oauth/callback/${p}`;
 
-export async function getApp(env: Env, ws: string, p: OAuthPlatform): Promise<OAuthApp | null> {
+/** 'own': the workspace's developer app. 'shared': Quilark's app, set by the admin. */
+export type AppSource = 'own' | 'shared';
+export const appSourceOf = (ch: ChannelRow): AppSource => ((JSON.parse(ch.config_json) as Record<string, string>).appSource === 'shared' ? 'shared' : 'own');
+
+export interface SharedApp { clientId: string; secretCiphertext: string; masked: string; enabled: boolean; wsDailyCap: number; dailyCap: number }
+
+export async function sharedAppRow(env: Env, p: OAuthPlatform): Promise<SharedApp | null> {
+  const r = await env.DB.prepare('SELECT client_id, secret_ciphertext, secret_masked, enabled, ws_daily_cap, daily_cap FROM platform_app WHERE platform = ?').bind(p)
+    .first<{ client_id: string; secret_ciphertext: string; secret_masked: string; enabled: number; ws_daily_cap: number; daily_cap: number }>();
+  return r ? { clientId: r.client_id, secretCiphertext: r.secret_ciphertext, masked: r.secret_masked, enabled: !!r.enabled, wsDailyCap: r.ws_daily_cap, dailyCap: r.daily_cap } : null;
+}
+
+/** The app for a sign-in. A turned-off shared app still refreshes channels it made, so they don't break at once. */
+export async function getApp(env: Env, ws: string, p: OAuthPlatform, source: AppSource = 'own'): Promise<OAuthApp | null> {
+  if (source === 'shared') {
+    const s = await sharedAppRow(env, p);
+    return s ? { clientId: s.clientId, clientSecret: await unseal(env, s.secretCiphertext) } : null;
+  }
   const row = await env.DB.prepare('SELECT client_id, secret_ciphertext FROM oauth_app WHERE workspace_id = ? AND platform = ?').bind(ws, p)
     .first<{ client_id: string; secret_ciphertext: string }>();
   return row ? { clientId: row.client_id, clientSecret: await unseal(env, row.secret_ciphertext) } : null;
+}
+
+/** Which app a new sign-in uses: the workspace's own app first, then Quilark's when the admin has turned it on. */
+export async function resolveApp(env: Env, ws: string, p: OAuthPlatform): Promise<{ app: OAuthApp; source: AppSource } | null> {
+  const own = await getApp(env, ws, p, 'own');
+  if (own) return { app: own, source: 'own' };
+  const s = await sharedAppRow(env, p);
+  return s?.enabled ? { app: { clientId: s.clientId, clientSecret: await unseal(env, s.secretCiphertext) }, source: 'shared' } : null;
+}
+
+const DAY = 86_400_000;
+
+/**
+ * Posts through a shared app count toward two daily caps (UTC): one per workspace and one for everyone, because the
+ * network may bill the app owner per post (X does). Returns a function that hands both back if the post then fails.
+ */
+export async function takeSharedQuota(env: Env, ch: ChannelRow): Promise<(() => Promise<void>) | null> {
+  if (!isOAuthPlatform(ch.kind) || appSourceOf(ch) !== 'shared') return null;
+  const p = ch.kind;
+  const s = await sharedAppRow(env, p);
+  const name = OAUTH_PROVIDERS[p].name;
+  if (!s?.enabled) throw new PublishError(403, `Quilark's ${name} app is turned off. Add your own ${name} app in Channels and connect again.`, false);
+  const wsBucket = `shared:${p}:${ch.workspace_id}`;
+  const allBucket = `shared:${p}`;
+  if (!(await allow(env, wsBucket, s.wsDailyCap, DAY))) {
+    throw new PublishError(429, `You've used today's ${s.wsDailyCap} ${name} posts through Quilark's app. Retry after 00:00 UTC, or add your own ${name} app.`, false);
+  }
+  if (!(await allow(env, allBucket, s.dailyCap, DAY))) {
+    await refund(env, wsBucket, DAY);
+    throw new PublishError(429, `Quilark's ${name} app has reached today's limit. Retry after 00:00 UTC, or add your own ${name} app.`, false);
+  }
+  return async () => { await refund(env, wsBucket, DAY); await refund(env, allBucket, DAY); };
 }
 
 /** HMAC key for public image links, kept apart from the vault key's other uses by its prefix. */
@@ -48,7 +97,7 @@ export async function freshSecret(env: Env, ch: ChannelRow): Promise<string> {
   const p = ch.kind;
   const t = JSON.parse(secret) as TokenSet;
   if (!needsRefresh(p, t)) return secret;
-  const app = await getApp(env, ch.workspace_id, p);
+  const app = await getApp(env, ch.workspace_id, p, appSourceOf(ch));
   if (!app) throw new PublishError(401, `The ${OAUTH_PROVIDERS[p].name} app was removed. Add it again and reconnect.`, false);
   let next: TokenSet;
   try {
@@ -76,7 +125,7 @@ export async function watchExpiry(env: Env): Promise<number> {
   const p = ch.kind;
   try {
     const t = JSON.parse(await unseal(env, ch.secret_ciphertext)) as TokenSet;
-    const app = canRefresh(p, t) ? await getApp(env, ch.workspace_id, p) : null;
+    const app = canRefresh(p, t) ? await getApp(env, ch.workspace_id, p, appSourceOf(ch)) : null;
     if (app) {
       const next = await refreshTokens(p, app, t);
       const end = hardExpiry(p, next);

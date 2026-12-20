@@ -18,7 +18,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   return data as T;
 }
 
-export interface Me { user: { id: string; name: string; email: string }; workspace: { id: string; name: string } }
+export interface Me { user: { id: string; name: string; email: string }; workspace: { id: string; name: string }; isAdmin?: boolean }
 export type Cost = 'free' | 'free_key' | 'paid';
 export interface Provider { id: string; name: string; kind: string; cost: Cost; freeNote?: string; keyUrl?: string; needsAccountId?: boolean; needsBaseUrl?: boolean }
 export interface AiUsage { calls: number; input: number; output: number }
@@ -65,7 +65,7 @@ export interface StockImage {
 export interface ImageStyle { id: string; name: string; prompt: string; negative: string; aspect?: 'square' | 'landscape' | 'portrait' }
 export interface ImageProviders { stock: { id: string; name: string; terms: string }[]; ai: boolean; prompts: ImageStyle[] }
 export type ChannelKind = 'telegram' | 'discord' | 'slack' | 'bluesky' | 'mastodon' | 'x' | 'webhook' | 'postiz' | 'whatsapp'
-  | 'linkedin' | 'facebook' | 'instagram' | 'threads' | 'reddit' | 'pinterest' | 'tiktok';
+  | 'xoauth' | 'linkedin' | 'facebook' | 'instagram' | 'threads' | 'reddit' | 'pinterest' | 'tiktok';
 export interface ChannelField { name: string; label: string; secret?: boolean; optional?: boolean; placeholder?: string; help?: string }
 export interface ChannelKindInfo {
   id: ChannelKind; name: string; platform: PlatformId | null; images: 'bytes' | 'url' | 'public' | 'none'; needsImage?: boolean; auth?: 'oauth'; fields: ChannelField[];
@@ -73,6 +73,8 @@ export interface ChannelKindInfo {
 export interface OAuthPlatformInfo {
   id: ChannelKind; name: string; console: string; setup: string; redirectUri: string;
   target: { name: string; label: string; placeholder: string } | null; app: { clientId: string; masked: string } | null;
+  /** Quilark's own app is on for this network: the user can sign in without an app of their own. */
+  shared?: boolean;
 }
 export interface OAuthGrant { id: string; platform: ChannelKind; name: string; accounts: { id: string; name: string }[]; target: OAuthPlatformInfo['target'] }
 export interface Channel {

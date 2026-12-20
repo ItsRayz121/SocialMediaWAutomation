@@ -39,8 +39,9 @@ export function fromOpenAiEntry(provider: ProviderId, m: any): ModelInfo {
   // OpenRouter: architecture.output_modalities ['text'] | ['image'] | ['text','image']
   const outMods: unknown = m?.architecture?.output_modalities;
   if (Array.isArray(outMods)) {
+    // The provider says what comes out, so it beats the name guess (e.g. "gpt-4o-search-preview" writes text).
     if (outMods.includes('image')) kind = 'image';
-    else if (outMods.includes('text')) kind = kind === 'image' ? 'text' : kind;
+    else if (outMods.includes('text')) kind = 'text';
     else kind = 'other';
   }
   // Together: type 'chat' | 'language' | 'image' | 'embedding' | 'moderation' | 'rerank' | 'audio' …

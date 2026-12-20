@@ -1,7 +1,7 @@
 import type { Aspect, ChainLink } from '@autopilot/core';
 import type { Env } from '../env';
 import { keysRepo } from './keys';
-import { PLATFORM_IMAGE, PLATFORM_KEY, PLATFORM_TEXT, platformImage, platformReady, platformText } from './platform-ai';
+import { PLATFORM_IMAGE, PLATFORM_KEY, PLATFORM_TEXT, platformImage, platformOn, platformReady, platformText } from './platform-ai';
 
 export type Step = 'draft' | 'unslop' | 'image';
 
@@ -41,6 +41,6 @@ export async function loadChain(env: Env, workspaceId: string, step: Step): Prom
     const cfg = await keysRepo.config(env, workspaceId, l.keyId);
     if (cfg) links.push({ cfg, model: l.model, keyId: l.keyId });
   }
-  if (!links.length && platformReady(env)) links.push(platformLink(env, workspaceId, step, (step === 'image' ? PLATFORM_IMAGE : PLATFORM_TEXT)[0]!.id));
+  if (!links.length && (await platformOn(env))) links.push(platformLink(env, workspaceId, step, (step === 'image' ? PLATFORM_IMAGE : PLATFORM_TEXT)[0]!.id));
   return links;
 }

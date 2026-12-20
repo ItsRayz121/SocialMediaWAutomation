@@ -68,6 +68,12 @@ export async function publishGated(kind: GatedKind, config: Record<string, strin
   const bearer = { authorization: `Bearer ${token}` };
   const acct = config.accountId!;
   switch (kind) {
+    case 'xoauth': {
+      // Text only, like the key-based X channel (images need X's media upload API).
+      const r = await send('https://api.x.com/2/tweets', { method: 'POST', headers: { ...bearer, ...JSON_H }, body: JSON.stringify({ text: post.text }) }, sec);
+      const id = r?.data?.id ? String(r.data.id) : undefined;
+      return { id, url: id ? `https://x.com/i/web/status/${id}` : undefined };
+    }
     case 'linkedin': {
       const author = `urn:li:person:${acct}`;
       const headers = { ...bearer, ...JSON_H, 'Linkedin-Version': '202611', 'X-Restli-Protocol-Version': '2.0.0' };

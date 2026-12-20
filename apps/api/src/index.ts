@@ -15,6 +15,8 @@ import { automations } from './routes/automations';
 import { telegram, telegramWebhook } from './routes/telegram';
 import { oauth, oauthCallback } from './routes/oauth';
 import { account } from './routes/account';
+import { admin } from './routes/admin';
+import { getSwitch, isAdmin } from './data/admin';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
 import { mediaKey } from './data/oauth';
 import { verifyMediaPath } from '@autopilot/core';
@@ -61,7 +63,13 @@ app.get('/m/:id/:exp/:sig', async (c) => {
 // "/" and "/index.html" run the Worker first (wrangler.jsonc): landing page or app (src/landing.ts).
 app.on(['GET', 'HEAD'], ['/', '/index.html'], (c) => servePage(c.req.raw, c.env));
 
-app.on(['GET', 'POST'], '/api/auth/*', (c) => createAuth(c.env).handler(c.req.raw));
+app.on(['GET', 'POST'], '/api/auth/*', async (c) => {
+  // The admin can close sign-ups (Admin › Switches). Existing accounts still sign in.
+  if (c.req.method === 'POST' && c.req.path === '/api/auth/sign-up/email' && (await getSwitch(c.env, 'signups_closed'))) {
+    return c.json({ message: 'Sign-ups are closed for now. Try again later.' }, 403);
+  }
+  return createAuth(c.env).handler(c.req.raw);
+});
 
 const api = new Hono<AppEnv>();
 api.use('*', requireWorkspace);
@@ -69,7 +77,7 @@ api.use('*', requireWorkspace);
 api.get('/me', async (c) => {
   const user = await c.env.DB.prepare('SELECT id, name, email FROM "user" WHERE id = ?').bind(c.var.userId).first();
   const workspace = await c.env.DB.prepare('SELECT id, name FROM workspace WHERE id = ?').bind(c.var.workspaceId).first();
-  return c.json({ user, workspace });
+  return c.json({ user, workspace, ...((await isAdmin(c.env, c.var.userId)) && { isAdmin: true }) });
 });
 
 api.route('/', keys);
@@ -82,6 +90,7 @@ api.route('/', automations);
 api.route('/', telegram);
 api.route('/', oauth);
 api.route('/', account);
+api.route('/admin', admin);
 
 app.route('/api', api);
 

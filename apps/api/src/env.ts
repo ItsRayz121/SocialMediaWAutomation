@@ -16,6 +16,7 @@ export interface Env {
   TG_WEBHOOK_SECRET?: string; // sent by Telegram in x-telegram-bot-api-secret-token. Worker secret only.
   TG_BOT_USERNAME?: string; // public bot name for t.me links (var)
   AI?: { run(model: string, input: unknown): Promise<any> }; // Workers AI binding (production only): the built-in free model
+  ADMIN_EMAIL?: string; // the one admin account's email. Worker secret (see data/admin.ts).
   APP_URL?: string; // public app address for links in messages; defaults to BETTER_AUTH_URL
 }
 

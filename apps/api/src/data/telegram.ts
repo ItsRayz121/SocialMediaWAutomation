@@ -106,5 +106,10 @@ export async function appBotToken(env: Env, ws: string, config: Record<string, s
   if (!env.TG_BOT_TOKEN) throw new Error('The Quilark bot isn’t set up on this server.');
   const link = await linkedChat(env, ws);
   if (!link || link.chat_id !== config.owner) throw new Error('Your Telegram link changed. Link Telegram in Settings again, then add this channel again.');
+  // A channel or group: the linked account must still run it, or anyone removed as admin could keep posting there.
+  if (config.chatId && config.chatId !== config.owner) {
+    const you = await tgCall<{ status: string }>(env.TG_BOT_TOKEN, 'getChatMember', { chat_id: config.chatId, user_id: Number(link.chat_id) }).catch(() => null);
+    if (you && you.status !== 'creator' && you.status !== 'administrator') throw new Error('You are no longer an admin of that chat, so Quilark won’t post there.');
+  }
   return env.TG_BOT_TOKEN;
 }

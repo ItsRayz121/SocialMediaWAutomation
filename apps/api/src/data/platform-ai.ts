@@ -1,6 +1,7 @@
 import { ProviderError, sniffImage, type GenerateRequest, type GenerateResult } from '@autopilot/core';
 import type { Env } from '../env';
-import { allow } from './rate-limit';
+import { allow, refund } from './rate-limit';
+import { getSwitch } from './admin';
 
 /**
  * The built-in free model: the Worker's own Workers AI binding, so new users can draft without any key.
@@ -25,6 +26,12 @@ export const PLATFORM_LIMITS = { text: 25, image: 4 };
 const DAY = 86_400_000; // fixed windows start at 00:00 UTC, when Cloudflare's allowance resets too
 
 export const platformReady = (env: Env) => Boolean(env.AI);
+/** Bound and not paused by the admin (Admin › Switches). One small D1 read. */
+export const platformOn = async (env: Env) => Boolean(env.AI) && !(await getSwitch(env, 'free_ai_paused'));
+const paused = () => new ProviderError(503, 'The free model is paused right now. Add your own key in AI keys.');
+// Gemma 4 reasons before it answers (375 output tokens for a one-line reply, measured live), and those tokens count
+// toward max_tokens. Below this floor a short limit can leave nothing for the answer.
+const REASONING_FLOOR = 1500;
 export const platformModels = (step: 'text' | 'image') => (step === 'image' ? PLATFORM_IMAGE : PLATFORM_TEXT);
 export const isPlatformModel = (step: 'text' | 'image', model: string) => platformModels(step).some((m) => m.id === model);
 
@@ -42,14 +49,16 @@ const busy = () => new ProviderError(503, 'The free model is busy or has used to
 export async function platformText(env: Env, ws: string, req: GenerateRequest): Promise<GenerateResult> {
   if (!env.AI) throw new ProviderError(400, 'The free model isn’t available here.');
   if (!isPlatformModel('text', req.model)) throw new ProviderError(400, 'Pick one of the free models.');
+  if (await getSwitch(env, 'free_ai_paused')) throw paused();
   if (!(await allow(env, `pf:text:${ws}`, PLATFORM_LIMITS.text, DAY))) {
     throw new ProviderError(429, `You’ve used today’s ${PLATFORM_LIMITS.text} free drafts. They reset at 00:00 UTC, or add your own key in AI keys.`);
   }
   const messages = [...(req.system ? [{ role: 'system', content: req.system }] : []), { role: 'user', content: req.prompt }];
   let r: any;
   try {
-    r = await env.AI.run(req.model, { messages, max_tokens: Math.min(req.maxTokens ?? 1200, 2000), ...(req.temperature !== undefined && { temperature: req.temperature }) });
+    r = await env.AI.run(req.model, { messages, max_tokens: Math.min(Math.max(req.maxTokens ?? 1200, REASONING_FLOOR), 2500), ...(req.temperature !== undefined && { temperature: req.temperature }) });
   } catch {
+    await refund(env, `pf:text:${ws}`, DAY); // a refused call (allowance used, busy) shouldn't use up the user's daily drafts
     throw busy();
   }
   // Newer models answer in chat-completions shape, older ones as { response }.
@@ -62,6 +71,7 @@ export async function platformText(env: Env, ws: string, req: GenerateRequest): 
 export async function platformImage(env: Env, ws: string, model: string, prompt: string): Promise<{ bytes: Uint8Array; mime: string }> {
   if (!env.AI) throw new ProviderError(400, 'The free model isn’t available here.');
   if (!isPlatformModel('image', model)) throw new ProviderError(400, 'Pick the free image model.');
+  if (await getSwitch(env, 'free_ai_paused')) throw paused();
   if (!(await allow(env, `pf:img:${ws}`, PLATFORM_LIMITS.image, DAY))) {
     throw new ProviderError(429, `You’ve used today’s ${PLATFORM_LIMITS.image} free images. They reset at 00:00 UTC, or add your own key in AI keys.`);
   }
@@ -69,6 +79,7 @@ export async function platformImage(env: Env, ws: string, model: string, prompt:
   try {
     r = await env.AI.run(model, { prompt: prompt.slice(0, 2048), steps: 4 });
   } catch {
+    await refund(env, `pf:img:${ws}`, DAY);
     throw busy();
   }
   const b64 = typeof r?.image === 'string' ? r.image : '';

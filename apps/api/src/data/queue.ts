@@ -7,7 +7,7 @@ import { newId, now } from '../ids';
 import { safeFetch } from './fetch';
 import { fetchSource, recordResult, type SourceRow } from './sources';
 import { notify } from './telegram';
-import { freshSecret, signedMediaUrl, watchExpiry } from './oauth';
+import { freshSecret, signedMediaUrl, takeSharedQuota, watchExpiry } from './oauth';
 
 export const MAX_QUEUED = 500;
 const BACKOFF_MIN = [2, 10, 30];
@@ -132,16 +132,21 @@ export async function sendPost(env: Env, p: PostRow): Promise<'sent' | 'retry' |
     await env.DB.prepare("UPDATE post SET status = 'failed', error = 'Channel removed.', updated_at = ? WHERE id = ?").bind(t, p.id).run();
     return 'failed';
   }
+  let giveBack: (() => Promise<void>) | null = null;
   try {
+    giveBack = await takeSharedQuota(env, ch);
     const secret = await freshSecret(env, ch);
     const images = await imagesFor(env, p.workspace_id, ch.kind, JSON.parse(p.media_json));
     const r = await publishTo(ch.kind, JSON.parse(ch.config_json), secret, { id: p.id, text: p.text, images });
+    giveBack = null;
     await env.DB.batch([
       env.DB.prepare("UPDATE post SET status = 'sent', attempts = attempts + 1, result_url = ?, error = NULL, updated_at = ? WHERE id = ?").bind(r.url ?? null, now(), p.id),
       env.DB.prepare('UPDATE channel SET last_ok_at = ?, last_error = NULL WHERE id = ?').bind(now(), ch.id),
     ]);
     return 'sent';
   } catch (e) {
+    // A post that never went out doesn't count toward the shared app's daily caps.
+    if (giveBack) await giveBack();
     const attempts = p.attempts + 1;
     const retry = e instanceof PublishError && e.retryable && attempts <= BACKOFF_MIN.length;
     const msg = errText(e);

@@ -26,7 +26,7 @@ const PASTE: ChannelKind[] = ['telegram', 'discord', 'slack', 'bluesky', 'mastod
 const SIGN_IN = Object.values(OAUTH_PROVIDERS);
 /** Networks with a colour mark in /brand. */
 const LOGO = new Set(['telegram', 'discord', 'slack', 'bluesky', 'mastodon', 'x', 'whatsapp', 'linkedin', 'facebook', 'instagram', 'threads', 'reddit', 'pinterest', 'tiktok']);
-const Logo = ({ id }: { id: string }) => (LOGO.has(id) ? <img src={`/brand/${id}.svg`} alt="" width={20} height={20} loading="lazy" /> : null);
+const Logo = ({ id: raw }: { id: string }) => { const id = raw === 'xoauth' ? 'x' : raw; return LOGO.has(id) ? <img src={`/brand/${id}.svg`} alt="" width={20} height={20} loading="lazy" /> : null; };
 
 export function Help() {
   const { me } = useSession();

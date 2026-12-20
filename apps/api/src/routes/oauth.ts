@@ -1,13 +1,13 @@
 import { Hono } from 'hono';
 import {
   authorizeUrl, exchangeCode, hardExpiry, isOAuthPlatform, listAccounts, maskSecret, OAUTH_PROVIDERS, parseSubreddit,
-  PublishError, validateOAuthApp, type OAuthAccount, type OAuthPlatform, type TokenSet,
+  pkceFromState, PublishError, validateOAuthApp, type OAuthAccount, type OAuthPlatform, type TokenSet,
 } from '@autopilot/core';
 import { createAuth } from '../auth';
 import type { AppEnv, Env } from '../env';
 import { newId, now } from '../ids';
 import { audit } from '../data/audit';
-import { getApp, redirectUri } from '../data/oauth';
+import { getApp, redirectUri, resolveApp, sharedAppRow, type AppSource } from '../data/oauth';
 import { channelOut, type ChannelRow } from '../data/queue';
 import { allow } from '../data/rate-limit';
 import { seal, unseal } from '../data/vault';
@@ -27,10 +27,14 @@ oauth.get('/oauth/apps', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT platform, client_id, secret_masked FROM oauth_app WHERE workspace_id = ?').bind(c.var.workspaceId)
     .all<{ platform: string; client_id: string; secret_masked: string }>();
   const byP = new Map(results.map((r) => [r.platform, r]));
+  const { results: shared } = await c.env.DB.prepare('SELECT platform FROM platform_app WHERE enabled = 1').all<{ platform: string }>();
+  const sharedOn = new Set(shared.map((r) => r.platform));
   return c.json({
     platforms: Object.values(OAUTH_PROVIDERS).map((p) => ({
       id: p.id, name: p.name, console: p.console, setup: p.setup, target: p.target ?? null, redirectUri: redirectUri(c.env, p.id),
       app: byP.has(p.id) ? { clientId: byP.get(p.id)!.client_id, masked: byP.get(p.id)!.secret_masked } : null,
+      // Quilark's own app is on: the user can just sign in. Their own app, if saved, still wins.
+      shared: sharedOn.has(p.id),
     })),
   });
 });
@@ -66,20 +70,22 @@ oauth.post('/oauth/:platform/start', async (c) => {
   const p = c.req.param('platform');
   if (!isOAuthPlatform(p)) return c.json({ error: 'Unknown platform.' }, 404);
   if (!(await allow(c.env, `oauth:${c.var.userId}`, 10, 10 * 60_000))) return c.json({ error: 'Too many tries. Wait a few minutes.' }, 429);
-  const app = await getApp(c.env, c.var.workspaceId, p);
-  if (!app) return c.json({ error: `Add your ${OAUTH_PROVIDERS[p].name} app first.` }, 400);
+  const found = await resolveApp(c.env, c.var.workspaceId, p);
+  if (!found) return c.json({ error: `Add your ${OAUTH_PROVIDERS[p].name} app first.` }, 400);
+  const { app, source } = found;
   const state = randomState();
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM oauth_state WHERE expires_at < ?').bind(now()),
     c.env.DB.prepare('DELETE FROM oauth_grant WHERE expires_at < ?').bind(now()),
-    c.env.DB.prepare('INSERT INTO oauth_state (state_hash, workspace_id, user_id, platform, expires_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(await sha256(state), c.var.workspaceId, c.var.userId, p, now() + STATE_MS),
+    c.env.DB.prepare('INSERT INTO oauth_state (state_hash, workspace_id, user_id, platform, expires_at, app_source) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(await sha256(state), c.var.workspaceId, c.var.userId, p, now() + STATE_MS, source),
   ]);
-  return c.json({ url: authorizeUrl(p, { clientId: app.clientId, redirectUri: redirectUri(c.env, p), state }) });
+  const codeChallenge = OAUTH_PROVIDERS[p].pkce ? (await pkceFromState(state)).challenge : undefined;
+  return c.json({ url: authorizeUrl(p, { clientId: app.clientId, redirectUri: redirectUri(c.env, p), state, codeChallenge }) });
 });
 
 interface GrantSecret { tokens: TokenSet; pageTokens?: Record<string, string> }
-interface GrantRow { id: string; workspace_id: string; user_id: string; platform: OAuthPlatform; secret_ciphertext: string; accounts_json: string; expires_at: number }
+interface GrantRow { id: string; workspace_id: string; user_id: string; platform: OAuthPlatform; secret_ciphertext: string; accounts_json: string; expires_at: number; app_source: AppSource }
 
 const loadGrant = (env: Env, ws: string, id: string) =>
   env.DB.prepare('SELECT * FROM oauth_grant WHERE id = ? AND workspace_id = ? AND expires_at > ?').bind(id, ws, now()).first<GrantRow>();
@@ -114,8 +120,11 @@ oauth.post('/oauth/grants/:id', async (c) => {
   const sec = JSON.parse(await unseal(c.env, g.secret_ciphertext)) as GrantSecret;
   const tokens: TokenSet = p === 'facebook' ? { access: sec.pageTokens?.[acct.id] ?? '' } : sec.tokens;
   if (!tokens.access) return c.json({ error: 'No access to that page. Connect again.' }, 400);
-  const app = await getApp(c.env, ws, p);
-  const config: Record<string, string> = { accountId: acct.id, clientId: app?.clientId ?? '', ...(sub ? { subreddit: sub } : {}) };
+  const source: AppSource = g.app_source === 'shared' ? 'shared' : 'own';
+  const app = await getApp(c.env, ws, p, source);
+  const config: Record<string, string> = {
+    accountId: acct.id, clientId: app?.clientId ?? '', ...(source === 'shared' ? { appSource: 'shared' } : {}), ...(sub ? { subreddit: sub } : {}),
+  };
   const account = sub ? `${acct.name} → r/${sub}` : acct.name;
   const sealed = await seal(c.env, JSON.stringify(tokens));
   const expires = hardExpiry(p, tokens) ?? null;
@@ -160,23 +169,26 @@ oauthCallback.get('/:platform', async (c) => {
   const state = c.req.query('state') ?? '';
   const row = state
     ? await c.env.DB.prepare('DELETE FROM oauth_state WHERE state_hash = ? RETURNING *').bind(await sha256(state))
-      .first<{ workspace_id: string; user_id: string; platform: string; expires_at: number }>()
+      .first<{ workspace_id: string; user_id: string; platform: string; expires_at: number; app_source: string }>()
     : null;
   if (!row || row.user_id !== session.user.id || row.platform !== p || row.expires_at < now()) {
     return back({ oauth: 'error', msg: 'That sign-in link expired. Try again.' });
   }
   const code = c.req.query('code');
   if (!code) return back({ oauth: 'denied', p });
-  const app = await getApp(c.env, row.workspace_id, p);
+  const source: AppSource = row.app_source === 'shared' ? 'shared' : 'own';
+  const app = await getApp(c.env, row.workspace_id, p, source);
   if (!app) return back({ oauth: 'error', msg: 'Add the app again.' });
+  if (source === 'shared' && !(await sharedAppRow(c.env, p))?.enabled) return back({ oauth: 'error', msg: 'That sign-in is turned off right now.' });
   try {
-    const tokens = await exchangeCode(p, app, code, redirectUri(c.env, p));
+    const verifier = OAUTH_PROVIDERS[p].pkce ? (await pkceFromState(state)).verifier : undefined;
+    const tokens = await exchangeCode(p, app, code, redirectUri(c.env, p), verifier);
     const accounts = await listAccounts(p, app, tokens);
     if (!accounts.length) return back({ oauth: 'error', msg: p === 'facebook' ? 'No pages found. Pick at least one page when asked.' : p === 'pinterest' ? 'Make a board first.' : 'No account found.' });
     const secret: GrantSecret = { tokens, ...(p === 'facebook' ? { pageTokens: Object.fromEntries(accounts.map((a) => [a.id, a.token!])) } : {}) };
     const id = newId('og');
-    await c.env.DB.prepare('INSERT INTO oauth_grant (id, workspace_id, user_id, platform, secret_ciphertext, accounts_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, row.workspace_id, row.user_id, p, await seal(c.env, JSON.stringify(secret)), JSON.stringify(accounts.slice(0, 100).map((a) => ({ id: a.id, name: a.name.slice(0, 100) }))), now() + GRANT_MS)
+    await c.env.DB.prepare('INSERT INTO oauth_grant (id, workspace_id, user_id, platform, secret_ciphertext, accounts_json, expires_at, app_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, row.workspace_id, row.user_id, p, await seal(c.env, JSON.stringify(secret)), JSON.stringify(accounts.slice(0, 100).map((a) => ({ id: a.id, name: a.name.slice(0, 100) }))), now() + GRANT_MS, source)
       .run();
     return back({ grant: id });
   } catch (e) {

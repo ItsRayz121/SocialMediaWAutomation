@@ -84,6 +84,11 @@ describe('model kinds', () => {
     expect(modelsForStep(all, 'image').map((m) => m.id)).toEqual(['google/gemini-image']);
     expect(await keyFreeTier(cfg)).toBe(true);
   });
+  it('trusts OpenRouter’s declared text output over a name that looks like something else', async () => {
+    mockFetch(() => json({ data: [{ id: 'openai/gpt-4o-search-preview', architecture: { output_modalities: ['text'] } }] }));
+    const all = await listModels({ provider: 'openrouter', apiKey: KEY });
+    expect(modelsForStep(all, 'text').map((m) => m.id)).toEqual(['openai/gpt-4o-search-preview']);
+  });
   it('reads Together’s bare array and its type field', async () => {
     mockFetch(() => json([
       { id: 'meta-llama/Llama-3.3-70B', type: 'chat' },

@@ -50,7 +50,7 @@ describe('validateChannel', () => {
     expect(validateChannel('postiz', { apiKey: 'pz_key_123456789', integrationId: 'abc123', platform: 'linkedin' }).ok).toBe(true); // gitleaks:allow (public X docs sample / fake fixture)
     expect(validateChannel('postiz', { apiKey: 'pz_key_123456789', integrationId: 'abc123', platform: 'nope' }).ok).toBe(false); // gitleaks:allow (public X docs sample / fake fixture)
     expect(Object.keys(CHANNEL_KINDS)).toEqual(['telegram', 'discord', 'slack', 'bluesky', 'mastodon', 'x', 'webhook', 'postiz',
-      'whatsapp', 'linkedin', 'facebook', 'instagram', 'threads', 'reddit', 'pinterest', 'tiktok']);
+      'whatsapp', 'xoauth', 'linkedin', 'facebook', 'instagram', 'threads', 'reddit', 'pinterest', 'tiktok']);
   });
 });
 

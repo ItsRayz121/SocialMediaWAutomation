@@ -1,0 +1,271 @@
+import { Copy, ExternalLink, Pencil, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Navigate } from 'react-router';
+import { Field } from '../components/Field';
+import { HelpTip } from '../components/HelpTip';
+import { Sheet } from '../components/Sheet';
+import { useToast } from '../components/Toast';
+import { api } from '../lib/api';
+import { useSession } from '../lib/session';
+import { ago } from '../lib/time';
+
+interface Overview {
+  users: number; newUsers7d: number; channels: { kind: string; n: number }[]; posts24h: { sent: number; failed: number }; queued: number; activeRules: number;
+  freeAi: { text: number; image: number; neurons: number; neuronLimit: number; perWorkspace: { text: number; image: number } };
+  sharedPostsToday: Record<string, number>; switches: Record<Switch, boolean>;
+}
+type Switch = 'signups_closed' | 'free_ai_paused';
+interface SharedApp {
+  id: string; name: string; console: string; setup: string; redirectUri: string; usedToday: number; channels: number;
+  app: { clientId: string; masked: string; enabled: boolean; wsDailyCap: number; dailyCap: number } | null;
+}
+interface UserRow { id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; admin: boolean }
+
+const toMs = (v: string | number | null) => (v === null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
+const SWITCHES: { id: Switch; label: string; help: string }[] = [
+  { id: 'signups_closed', label: 'Close sign-ups', help: 'New accounts can’t be made. Everyone who has an account still signs in.' },
+  { id: 'free_ai_paused', label: 'Pause Quilark free', help: 'The built-in free model stops for everyone. Users with their own keys aren’t affected.' },
+];
+
+/** Only for the account in ADMIN_EMAIL. Everyone else is sent home (and the API answers 404 anyway). */
+export function Admin() {
+  const { me } = useSession();
+  if (me && !me.isAdmin) return <Navigate to="/" replace />;
+  return (
+    <>
+      <div className="page-head"><h1>Admin</h1></div>
+      <OverviewPanel />
+      <AppsPanel />
+      <UsersPanel />
+    </>
+  );
+}
+
+function OverviewPanel() {
+  const toast = useToast();
+  const [o, setO] = useState<Overview | null>(null);
+  const load = useCallback(() => api<Overview>('/api/admin/overview').then(setO), []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function flip(id: Switch, on: boolean) {
+    try {
+      const r = await api<{ switches: Record<Switch, boolean> }>('/api/admin/switches', { method: 'PUT', json: { [id]: on } });
+      setO((x) => (x ? { ...x, switches: r.switches } : x));
+      toast('Saved.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+  }
+
+  if (!o) return <section className="panel admin-card muted" aria-busy="true">Loading…</section>;
+  const pct = Math.round((o.freeAi.neurons / o.freeAi.neuronLimit) * 100);
+  return (
+    <section className="panel admin-card" aria-labelledby="h-overview">
+      <h2 id="h-overview">Today</h2>
+      <dl className="stats">
+        <div><dt>Users</dt><dd className="num">{o.users}</dd><dd className="small muted">+{o.newUsers7d} this week</dd></div>
+        <div><dt>Posts 24 h</dt><dd className="num">{o.posts24h.sent}</dd><dd className={`small ${o.posts24h.failed ? 'text-bad' : 'muted'}`}>{o.posts24h.failed} failed</dd></div>
+        <div><dt>Queued</dt><dd className="num">{o.queued}</dd><dd className="small muted">{o.activeRules} rules on</dd></div>
+        <div>
+          <dt>Free AI <HelpTip label="Free AI">Estimate from calls today × Neurons per call. Cloudflare’s free allowance is {o.freeAi.neuronLimit.toLocaleString()} Neurons a day for the whole account; past it, calls fail until 00:00 UTC. Check the Cloudflare dashboard for the exact figure.</HelpTip></dt>
+          <dd className="num">{pct}%</dd><dd className="small muted">{o.freeAi.text} texts · {o.freeAi.image} images</dd>
+        </div>
+      </dl>
+      {o.channels.length > 0 && <p className="small muted">Channels: {o.channels.map((c) => `${c.kind} ${c.n}`).join(' · ')}</p>}
+      <div className="stack">
+        {SWITCHES.map((s) => (
+          <label key={s.id} className="row switch-row">
+            <input type="checkbox" checked={!!o.switches[s.id]} onChange={(e) => void flip(s.id, e.target.checked)} />
+            <span>{s.label}</span>
+            <HelpTip label={s.label}>{s.help}</HelpTip>
+          </label>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function AppsPanel() {
+  const [apps, setApps] = useState<SharedApp[] | null>(null);
+  const [editing, setEditing] = useState<SharedApp | null>(null);
+  const load = useCallback(() => api<{ apps: SharedApp[] }>('/api/admin/apps').then((r) => setApps(r.apps)), []);
+  useEffect(() => { void load(); }, [load]);
+
+  return (
+    <section className="panel admin-card" aria-labelledby="h-apps">
+      <h2 id="h-apps" className="row">
+        Sign-in apps
+        <HelpTip label="Sign-in apps">Quilark’s own developer app per network. When one is on, users tap “Sign in” instead of making their own app. Posts count toward the daily limits you set here, because some networks bill the app owner (X charges per post).</HelpTip>
+      </h2>
+      {!apps ? <p className="muted" aria-busy="true">Loading…</p> : (
+        <ul className="list">
+          {apps.map((a) => (
+            <li key={a.id} className="list-row">
+              <div className="list-main">
+                <div className="list-title">{a.name}</div>
+                <div className="list-sub">
+                  {!a.app ? <span>Not set</span> : (
+                    <>
+                      <span className="row"><span className={`dot ${a.app.enabled ? 'dot-ok' : ''}`} aria-hidden />{a.app.enabled ? 'On' : 'Off'}</span>
+                      <span className="num">{a.usedToday}/{a.app.dailyCap} today</span>
+                      <span className="num">{a.channels} {a.channels === 1 ? 'channel' : 'channels'}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button className="btn btn-ghost btn-icon" onClick={() => setEditing(a)} aria-label={`Edit ${a.name} app`}><Pencil aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Sheet open={!!editing} onClose={() => setEditing(null)} title={editing ? `${editing.name} app` : ''}>
+        {editing && <AppForm a={editing} onDone={async () => { setEditing(null); await load(); }} />}
+      </Sheet>
+    </section>
+  );
+}
+
+function AppForm({ a, onDone }: { a: SharedApp; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/admin/apps/${a.id}`, {
+        method: 'PUT',
+        json: { clientId: f.get('clientId'), clientSecret: f.get('clientSecret'), enabled: f.get('enabled') === 'on', wsDailyCap: f.get('wsDailyCap'), dailyCap: f.get('dailyCap') },
+      });
+      toast('Saved.');
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      await api(`/api/admin/apps/${a.id}`, { method: 'DELETE' });
+      toast('Removed.');
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="stack" onSubmit={save}>
+      <p className="muted row">Setup <HelpTip label={`Set up ${a.name}`}>{a.setup}</HelpTip></p>
+      <a className="notice" href={a.console} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open the developer console</a>
+      <Field label="Redirect URL" help="Paste this into the app’s allowed redirect URLs.">
+        <div className="row">
+          <input className="input" readOnly aria-label="Redirect URL" value={a.redirectUri} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="btn btn-ghost btn-icon" aria-label="Copy redirect URL"
+            onClick={() => navigator.clipboard.writeText(a.redirectUri).then(() => toast('Copied.'), () => toast('Copy failed.', true))}><Copy aria-hidden /></button>
+        </div>
+      </Field>
+      <Field label={a.id === 'tiktok' ? 'Client key' : 'Client ID'}>
+        <input className="input" name="clientId" required defaultValue={a.app?.clientId} autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={200} />
+      </Field>
+      <Field label="Client secret" hint={a.app ? `Saved: ${a.app.masked}. Leave empty to keep it.` : undefined}>
+        <input className="input" name="clientSecret" type="password" required={!a.app} autoComplete="off" spellCheck={false} maxLength={300} />
+      </Field>
+      <div className="row row-wrap">
+        <Field label="Posts a day per user" help="Per workspace, per UTC day. 0 stops posting through this app.">
+          <input className="input" name="wsDailyCap" type="number" min={0} max={1000} required defaultValue={a.app?.wsDailyCap ?? (a.id === 'xoauth' ? 5 : 10)} inputMode="numeric" />
+        </Field>
+        <Field label="Posts a day, everyone" help="All users together, per UTC day. Your cost ceiling on networks that bill per post.">
+          <input className="input" name="dailyCap" type="number" min={0} max={100000} required defaultValue={a.app?.dailyCap ?? (a.id === 'xoauth' ? 50 : 200)} inputMode="numeric" />
+        </Field>
+      </div>
+      <label className="row switch-row">
+        <input type="checkbox" name="enabled" defaultChecked={a.app?.enabled ?? true} />
+        <span>On for users</span>
+        <HelpTip label="On for users">Off: no new sign-ins and no posts through this app. Channels made with it ask their owners to add their own app.</HelpTip>
+      </label>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row">
+        {a.app && (confirmDelete
+          ? <button type="button" className="btn btn-danger" onClick={remove} disabled={busy}>Remove for {a.channels} {a.channels === 1 ? 'channel' : 'channels'}?</button>
+          : <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Remove</button>)}
+        <span className="spacer" />
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  );
+}
+
+function UsersPanel() {
+  const toast = useToast();
+  const [q, setQ] = useState('');
+  const [users, setUsers] = useState<UserRow[] | null>(null);
+  const [deleting, setDeleting] = useState<UserRow | null>(null);
+  const [confirm, setConfirm] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => { api<{ users: UserRow[] }>(`/api/admin/users?q=${encodeURIComponent(q)}`).then((r) => setUsers(r.users)).catch(() => setUsers([])); }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  async function remove() {
+    if (!deleting) return;
+    try {
+      await api(`/api/admin/users/${deleting.id}`, { method: 'DELETE', json: { confirm } });
+      setUsers((u) => u?.filter((x) => x.id !== deleting.id) ?? null);
+      setDeleting(null);
+      toast('Account deleted.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+  }
+
+  return (
+    <section className="panel admin-card" aria-labelledby="h-users">
+      <h2 id="h-users">Users</h2>
+      <label className="field">
+        <span className="sr-only">Search by email</span>
+        <span className="search"><Search aria-hidden /><input className="input" type="search" placeholder="Search email" value={q} onChange={(e) => setQ(e.target.value)} autoCapitalize="off" spellCheck={false} /></span>
+      </label>
+      {!users ? <p className="muted" aria-busy="true">Loading…</p> : users.length === 0 ? <p className="muted">No users found.</p> : (
+        <ul className="list">
+          {users.map((u) => {
+            const created = toMs(u.created);
+            const seen = toMs(u.seen);
+            return (
+              <li key={u.id} className="list-row">
+                <div className="list-main">
+                  <div className="list-title" dir="auto">{u.email}{u.admin && <span className="chip">You</span>}</div>
+                  <div className="list-sub">
+                    {created && <span>Joined {ago(created)}</span>}
+                    {seen && <span>Seen {ago(seen)}</span>}
+                    <span className="num">{u.channels} ch · {u.sent7d} sent 7d</span>
+                  </div>
+                </div>
+                {!u.admin && <button className="btn btn-ghost btn-icon" onClick={() => { setDeleting(u); setConfirm(''); }} aria-label={`Delete ${u.email}`}><Trash2 aria-hidden /></button>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <Sheet open={!!deleting} onClose={() => setDeleting(null)} title="Delete account">
+        {deleting && (
+          <div className="stack">
+            <p>Deletes <b dir="auto">{deleting.email}</b> and everything in their workspace. This can’t be undone.</p>
+            <Field label="Type their email to confirm">
+              <input className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
+            </Field>
+            <div className="row"><span className="spacer" /><button className="btn btn-danger" onClick={remove} disabled={confirm.trim().toLowerCase() !== deleting.email.toLowerCase()}>Delete</button></div>
+          </div>
+        )}
+      </Sheet>
+    </section>
+  );
+}

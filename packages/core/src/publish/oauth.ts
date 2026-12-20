@@ -1,11 +1,11 @@
 import { PublishError, send } from './http';
 
 /**
- * Sign-in-with-the-platform channels. Each user brings their own developer app (client id + secret), so the
- * product never needs platform review to post to the user's own accounts. Endpoints checked against the
+ * Sign-in-with-the-platform channels. The developer app is the user's own (client id + secret) or, where the admin
+ * has added one, Quilark's shared app. Endpoints checked against the
  * platforms' docs on 2026-12-19; they change, so re-check before relying on an edge case.
  */
-export type OAuthPlatform = 'linkedin' | 'facebook' | 'instagram' | 'threads' | 'reddit' | 'pinterest' | 'tiktok';
+export type OAuthPlatform = 'xoauth' | 'linkedin' | 'facebook' | 'instagram' | 'threads' | 'reddit' | 'pinterest' | 'tiktok';
 
 export const FB_GRAPH = 'https://graph.facebook.com/v27.0';
 export const IG_GRAPH = 'https://graph.instagram.com/v27.0';
@@ -25,9 +25,17 @@ export interface OAuthProvider {
   setup: string;
   /** Extra input the user gives when picking the account (Reddit needs a subreddit). */
   target?: { name: string; label: string; placeholder: string };
+  /** Sends a PKCE challenge (X requires it). */
+  pkce?: boolean;
 }
 
 export const OAUTH_PROVIDERS: Record<OAuthPlatform, OAuthProvider> = {
+  xoauth: {
+    id: 'xoauth', name: 'X', authorize: 'https://x.com/i/oauth2/authorize',
+    scopes: ['tweet.read', 'tweet.write', 'users.read', 'offline.access'], scopeSep: ' ', clientParam: 'client_id', pkce: true,
+    console: 'https://developer.x.com/en/portal/dashboard',
+    setup: 'Create a project and app, turn on OAuth 2.0 (Web App, Read and write), add the redirect URL as a callback, and copy the OAuth 2.0 client ID and secret. X charges the app owner per post (pay-per-use).',
+  },
   linkedin: {
     id: 'linkedin', name: 'LinkedIn', authorize: 'https://www.linkedin.com/oauth/v2/authorization',
     scopes: ['openid', 'profile', 'w_member_social'], scopeSep: ' ', clientParam: 'client_id',
@@ -88,14 +96,29 @@ export function validateOAuthApp(input: Record<string, unknown>): { ok: true; ap
   return { ok: true, app: { clientId, clientSecret } };
 }
 
-export function authorizeUrl(p: OAuthPlatform, o: { clientId: string; redirectUri: string; state: string }): string {
+export function authorizeUrl(p: OAuthPlatform, o: { clientId: string; redirectUri: string; state: string; codeChallenge?: string }): string {
   const pr = OAUTH_PROVIDERS[p];
   const q = new URLSearchParams({
     [pr.clientParam]: o.clientId, redirect_uri: o.redirectUri, response_type: 'code', state: o.state,
     scope: pr.scopes.join(pr.scopeSep), ...pr.extra,
+    ...(o.codeChallenge ? { code_challenge: o.codeChallenge, code_challenge_method: 'S256' } : {}),
   });
   return `${pr.authorize}?${q}`;
 }
+
+const b64url = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const sha = (s: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+
+/**
+ * PKCE pair derived from the state, so nothing extra is stored: the state is secret (only its hash is kept) and
+ * comes back with the redirect, which lets the callback rebuild the verifier.
+ */
+export async function pkceFromState(state: string): Promise<{ verifier: string; challenge: string }> {
+  const verifier = b64url(await sha(`pkce-v1:${state}`));
+  return { verifier, challenge: b64url(await sha(verifier)) };
+}
+
+const X_TOKEN = 'https://api.x.com/2/oauth2/token';
 
 /** Reddit wants "<platform>:<app id>:<version>". */
 export const redditAgent = (clientId: string) => `web:${clientId}:1.0`;
@@ -117,9 +140,14 @@ function tokenSet(r: any, keep?: TokenSet): TokenSet {
 }
 
 /** Swaps the code from the redirect for tokens, upgrading to long-lived tokens where the platform has them. */
-export async function exchangeCode(p: OAuthPlatform, app: OAuthApp, code: string, redirectUri: string): Promise<TokenSet> {
+export async function exchangeCode(p: OAuthPlatform, app: OAuthApp, code: string, redirectUri: string, verifier?: string): Promise<TokenSet> {
   const sec = [app.clientSecret, code];
   switch (p) {
+    case 'xoauth':
+      return tokenSet(await send(X_TOKEN, {
+        method: 'POST', headers: { ...FORM, authorization: basic(app) },
+        body: form({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier ?? '', client_id: app.clientId }),
+      }, [...sec, verifier ?? '']));
     case 'linkedin':
       return tokenSet(await send('https://www.linkedin.com/oauth/v2/accessToken', {
         method: 'POST', headers: FORM,
@@ -167,7 +195,7 @@ export async function exchangeCode(p: OAuthPlatform, app: OAuthApp, code: string
 
 /** False for platforms whose tokens can only be renewed by connecting again. */
 export const canRefresh = (p: OAuthPlatform, t: TokenSet) =>
-  p === 'instagram' || p === 'threads' || ((p === 'reddit' || p === 'pinterest' || p === 'tiktok') && !!t.refresh);
+  p === 'instagram' || p === 'threads' || ((p === 'xoauth' || p === 'reddit' || p === 'pinterest' || p === 'tiktok') && !!t.refresh);
 
 /** True when the token should be renewed before use. */
 export function needsRefresh(p: OAuthPlatform, t: TokenSet, nowMs = Date.now()): boolean {
@@ -180,6 +208,12 @@ export function needsRefresh(p: OAuthPlatform, t: TokenSet, nowMs = Date.now()):
 export async function refreshTokens(p: OAuthPlatform, app: OAuthApp, t: TokenSet): Promise<TokenSet> {
   const sec = [app.clientSecret, t.access, t.refresh ?? ''].filter(Boolean);
   switch (p) {
+    case 'xoauth':
+      // X rotates the refresh token on every use; tokenSet keeps the new one.
+      return tokenSet(await send(X_TOKEN, {
+        method: 'POST', headers: { ...FORM, authorization: basic(app) },
+        body: form({ grant_type: 'refresh_token', refresh_token: t.refresh!, client_id: app.clientId }),
+      }, sec), t);
     case 'instagram':
       return tokenSet(await send(`https://graph.instagram.com/refresh_access_token?${form({ grant_type: 'ig_refresh_token', access_token: t.access })}`, {}, sec), t);
     case 'threads':
@@ -206,7 +240,7 @@ export async function refreshTokens(p: OAuthPlatform, app: OAuthApp, t: TokenSet
 
 /** When the channel stops working unless it is refreshed or connected again. Undefined = no known end. */
 export function hardExpiry(p: OAuthPlatform, t: TokenSet): number | undefined {
-  if (p === 'reddit') return undefined; // permanent refresh token
+  if (p === 'reddit' || p === 'xoauth') return undefined; // refresh tokens last until revoked (X: offline.access)
   if (p === 'pinterest' || p === 'tiktok') return t.refreshExpiresAt ?? t.expiresAt;
   return t.expiresAt;
 }
@@ -216,6 +250,11 @@ export async function listAccounts(p: OAuthPlatform, app: OAuthApp, t: TokenSet)
   const sec = [t.access, app.clientSecret].filter(Boolean);
   const bearer = { authorization: `Bearer ${t.access}` };
   switch (p) {
+    case 'xoauth': {
+      const r = await send('https://api.x.com/2/users/me', { headers: bearer }, sec);
+      const u = r?.data;
+      return u?.id ? [{ id: String(u.id), name: u.username ? `@${u.username}` : String(u.name ?? 'X') }] : [];
+    }
     case 'linkedin': {
       const r = await send('https://api.linkedin.com/v2/userinfo', { headers: bearer }, sec);
       return r?.sub ? [{ id: String(r.sub), name: String(r.name ?? 'LinkedIn profile') }] : [];

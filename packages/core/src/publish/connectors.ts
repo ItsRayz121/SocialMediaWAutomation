@@ -24,7 +24,7 @@ export interface ChannelKindInfo {
   images: 'bytes' | 'url' | 'public' | 'none';
   /** Can't post without an image. */
   needsImage?: boolean;
-  /** 'oauth': connected by signing in with the user's own developer app, not by pasting fields. */
+  /** 'oauth': connected by signing in (the user's own developer app or Quilark's shared one), not by pasting fields. */
   auth?: 'oauth';
   fields: ChannelField[];
 }
@@ -49,7 +49,7 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
     { name: 'instance', label: 'Server', placeholder: 'https://mastodon.social' },
     { name: 'accessToken', label: 'Access token', secret: true, help: 'Preferences › Development › New application with write:statuses and write:media. Copy "Your access token".' },
   ] },
-  x: { id: 'x', name: 'X', platform: 'x', images: 'none', fields: [
+  x: { id: 'x', name: 'X (API keys)', platform: 'x', images: 'none', fields: [
     { name: 'consumerKey', label: 'API key', secret: true, help: 'From your own app at developer.x.com, with Read and write access. X may charge for API use; that is on your developer account.' },
     { name: 'consumerSecret', label: 'API key secret', secret: true },
     { name: 'accessToken', label: 'Access token', secret: true, help: 'Generate after switching the app to Read and write.' },
@@ -72,6 +72,7 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
     { name: 'template', label: 'Template name', placeholder: 'daily_update', help: 'An approved template with one {{1}} in the body. The post text fills it. Messages outside a chat need a template.' },
     { name: 'language', label: 'Template language', optional: true, placeholder: 'en_US' },
   ] },
+  xoauth: { id: 'xoauth', name: 'X (sign in)', platform: 'x', images: 'none', auth: 'oauth', fields: [] },
   linkedin: { id: 'linkedin', name: OAUTH_PROVIDERS.linkedin.name, platform: 'linkedin', images: 'bytes', auth: 'oauth', fields: [] },
   facebook: { id: 'facebook', name: OAUTH_PROVIDERS.facebook.name, platform: 'facebook', images: 'bytes', auth: 'oauth', fields: [] },
   instagram: { id: 'instagram', name: OAUTH_PROVIDERS.instagram.name, platform: 'instagram', images: 'public', needsImage: true, auth: 'oauth', fields: [] },
@@ -162,7 +163,7 @@ export function validateChannel(kind: ChannelKind, input: Record<string, unknown
       if (!/^[a-z]{2,3}(_[A-Z]{2})?$/.test(language)) return bad('Language looks like en_US.');
       return { ok: true, config: { phoneNumberId, to, template, language }, secret: accessToken };
     }
-    case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
+    case 'xoauth': case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
       return bad('Connect this one with the Connect button.');
     case 'postiz': {
       const apiKey = s(input.apiKey); const integrationId = s(input.integrationId); const platform = s(input.platform).toLowerCase();
@@ -203,7 +204,7 @@ async function hmacHex(secret: string, msg: string) {
 export async function publishTo(kind: ChannelKind, config: Record<string, string>, secret: string, post: PublishPost): Promise<PublishResult> {
   const images = post.images.slice(0, 4);
   switch (kind) {
-    case 'whatsapp': case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
+    case 'whatsapp': case 'xoauth': case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
       return publishGated(kind, config, secret, post);
     case 'telegram': {
       const base = `https://api.telegram.org/bot${secret}`;
@@ -355,7 +356,7 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
 /** Confirms the credentials work without posting anything. */
 export async function checkChannel(kind: ChannelKind, config: Record<string, string>, secret: string): Promise<{ ok: true; name?: string }> {
   switch (kind) {
-    case 'whatsapp': case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
+    case 'whatsapp': case 'xoauth': case 'linkedin': case 'facebook': case 'instagram': case 'threads': case 'reddit': case 'pinterest': case 'tiktok':
       return checkGated(kind, config, secret);
     case 'telegram': {
       const r = await send(`https://api.telegram.org/bot${secret}/getChat?chat_id=${encodeURIComponent(config.chatId!)}`, {}, [secret]);

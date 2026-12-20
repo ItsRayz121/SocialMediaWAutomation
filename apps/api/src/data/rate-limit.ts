@@ -13,3 +13,10 @@ export async function allow(env: Env, bucket: string, limit: number, windowMs: n
   ).bind(bucket, windowStart).first<{ count: number }>();
   return (row?.count ?? 1) <= limit;
 }
+
+/** Hands back one call taken by `allow` in the same window, e.g. when the work it guarded failed before costing anything. */
+export async function refund(env: Env, bucket: string, windowMs: number): Promise<void> {
+  const t = Date.now();
+  await env.DB.prepare('UPDATE rate_limit SET count = MAX(count - 1, 0) WHERE bucket = ? AND window_start = ?')
+    .bind(bucket, t - (t % windowMs)).run().catch(() => undefined);
+}

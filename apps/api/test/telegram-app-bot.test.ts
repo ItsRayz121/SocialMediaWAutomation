@@ -75,4 +75,29 @@ describe('Telegram channel through the Quilark bot', () => {
     expect(r.config).toMatchObject({ chatId: '-100777', via: 'app' });
     expect(r.account).toBe('My News');
   });
+
+  it('stops posting to a channel once I am no longer its admin', async () => {
+    const { cookie } = await signUp();
+    const ws = await workspaceOf(cookie);
+    await linkTelegram(ws, '', '557');
+    let mine = 'creator';
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+      if (u.endsWith('/getChat')) return json({ ok: true, result: { id: -100888, title: 'Mine', type: 'channel' } });
+      if (u.endsWith('/getChatMember')) return json({ ok: true, result: { status: body.user_id === 557 ? mine : 'administrator' } });
+      sent.push(`${u} ${String(init?.body ?? '')}`);
+      return json({ ok: true, result: { message_id: 1 } });
+    }));
+    const ch: any = await (await call('/api/channels', { method: 'POST', cookie, body: JSON.stringify({ kind: 'telegram', fields: { chatId: '@minechan' } }) })).json();
+    mine = 'member';
+    const d: any = await (await call('/api/drafts', { method: 'POST', cookie, body: '{}' })).json();
+    await call(`/api/drafts/${d.id}`, { method: 'PATCH', cookie, body: JSON.stringify({ revision: d.revision, platforms: ['telegram'], variants: { telegram: 'Hi' } }) });
+    const res: any = await (await call(`/api/drafts/${d.id}/publish`, { method: 'POST', cookie, body: JSON.stringify({ channelIds: [ch.id] }) })).json();
+    expect(res.posts[0].status).toBe('failed');
+    expect(res.posts[0].error).toContain('no longer an admin');
+    // Only the failure alert to my own chat went out, nothing to the channel.
+    expect(sent.some((u) => u.includes('-100888'))).toBe(false);
+  });
 });

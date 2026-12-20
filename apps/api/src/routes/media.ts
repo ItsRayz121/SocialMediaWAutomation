@@ -7,7 +7,7 @@ import type { AppEnv, Env } from '../env';
 import library from '../../../../catalog/prompts/image.json';
 import { loadChain, readChain } from '../data/chains';
 import { recordUsage } from '../data/usage';
-import { platformReady } from '../data/platform-ai';
+import { platformOn } from '../data/platform-ai';
 import { safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { newId, now } from '../ids';
@@ -52,7 +52,7 @@ media.get('/images/providers', async (c) => {
   const chain = await readChain(c.env, c.var.workspaceId, 'image');
   return c.json({
     stock: Object.values(STOCK_PROVIDERS).filter((p) => available(c.env, p.id)).map(({ id, name, terms }) => ({ id, name, terms })),
-    ai: chain.length > 0 || platformReady(c.env),
+    ai: chain.length > 0 || (await platformOn(c.env)),
     prompts: IMAGE_PROMPTS,
   });
 });

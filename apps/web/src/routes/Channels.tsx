@@ -216,6 +216,25 @@ function OAuthSetup({ kind, onBack }: { kind: ChannelKindInfo; onBack: () => voi
 
   const head = <div className="row"><button type="button" className="linklike" onClick={onBack}>All types</button><strong>{kind.name}</strong></div>;
   if (!info) return <div className="stack">{head}<p className="muted" aria-busy="true">Loading…</p></div>;
+  // Quilark's own app is on and the user has none: one tap to sign in, own app as the advanced route.
+  if (info.shared && !info.app && !editing) {
+    return (
+      <div className="stack">
+        {head}
+        <p className="muted row">
+          Sign in to connect
+          <HelpTip label="How it works">Uses Quilark’s app, so you don’t need a developer account. There’s a daily post limit per account. For more, add your own app.</HelpTip>
+        </p>
+        {kind.needsImage && <p className="muted">Posts here need an image.</p>}
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <div className="row">
+          <button type="button" className="btn btn-quiet" onClick={() => setEditing(true)}>Use my own app</button>
+          <span className="spacer" />
+          <button type="button" className="btn btn-primary" onClick={connect} disabled={busy}><LogIn aria-hidden />{busy ? 'Opening…' : `Sign in with ${info.name}`}</button>
+        </div>
+      </div>
+    );
+  }
   if (info.app && !editing) {
     return (
       <div className="stack">
@@ -257,7 +276,7 @@ function OAuthSetup({ kind, onBack }: { kind: ChannelKindInfo; onBack: () => voi
       </Field>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="row">
-        {info.app && <button type="button" className="btn btn-quiet" onClick={() => setEditing(false)}>Cancel</button>}
+        {(info.app || info.shared) && <button type="button" className="btn btn-quiet" onClick={() => setEditing(false)}>Cancel</button>}
         <span className="spacer" />
         <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save app'}</button>
       </div>

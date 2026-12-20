@@ -4,7 +4,7 @@ import { loadChain, readChain } from '../data/chains';
 import type { AppEnv } from '../env';
 import { keysRepo } from '../data/keys';
 import { allow } from '../data/rate-limit';
-import { isPlatformModel, PLATFORM_KEY, PLATFORM_LIMITS, platformModels, platformReady, platformText, platformUsedToday } from '../data/platform-ai';
+import { isPlatformModel, PLATFORM_KEY, PLATFORM_LIMITS, platformModels, platformOn, platformText, platformUsedToday } from '../data/platform-ai';
 import { recordUsage } from '../data/usage';
 import { now } from '../ids';
 
@@ -21,7 +21,7 @@ interface Link { keyId: string; model: string }
 
 /** The built-in free model: whether it runs here, its models, and today's use against the caps. */
 models.get('/platform-ai', async (c) => {
-  const available = platformReady(c.env);
+  const available = await platformOn(c.env);
   return c.json({
     available,
     text: platformModels('text'),
@@ -98,7 +98,7 @@ models.post('/models/test', async (c) => {
   const fail = (error: string) => c.json({ ok: false, error: error.slice(0, 300) });
 
   if (keyId === PLATFORM_KEY) {
-    if (!platformReady(c.env)) return fail('The free model isn’t available here.');
+    if (!(await platformOn(c.env))) return fail('The free model isn’t available right now.');
     if (!isPlatformModel(kind, model)) return fail('Pick one of the free models.');
     if (kind === 'image') return ok('Ready. Counts toward the daily free images when you use it.');
     try {
