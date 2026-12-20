@@ -1,5 +1,5 @@
 import { IMAGE_PROVIDERS } from '@autopilot/core';
-import { ArrowDown, ArrowUp, Play, Plus, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Play, Plus, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { HelpTip } from '../components/HelpTip';
@@ -74,9 +74,21 @@ function StepCard({ step, keys, platform, onUsed }: { step: Step; keys: KeyOpt[]
   const [out, setOut] = useState<{ text: string; used: string } | null>(null);
   const [running, setRunning] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // Folded steps show a one-line summary. The choice is remembered per step; a step with saved models starts folded.
+  const foldKey = `models:fold:${step.id}`;
+  const [open, setOpen] = useState(true);
+  const fold = (next: boolean) => { setOpen(next); try { localStorage.setItem(foldKey, next ? 'open' : 'closed'); } catch { /* private mode */ } };
 
   // Edits stay locked until the saved chain arrives, so a late response can't overwrite them.
-  useEffect(() => { api<{ chain: ChainLink[] }>(`/api/model-settings/${step.id}`).then((r) => { setChain(r.chain); setLoaded(true); }); }, [step.id]);
+  useEffect(() => {
+    api<{ chain: ChainLink[] }>(`/api/model-settings/${step.id}`).then((r) => {
+      setChain(r.chain);
+      setLoaded(true);
+      let saved: string | null = null;
+      try { saved = localStorage.getItem(foldKey); } catch { /* private mode */ }
+      setOpen(saved ? saved === 'open' : r.chain.length === 0);
+    });
+  }, [step.id]);
 
   useEffect(() => {
     for (const l of chain) {
@@ -108,6 +120,7 @@ function StepCard({ step, keys, platform, onUsed }: { step: Step; keys: KeyOpt[]
       const r = await api<{ chain: ChainLink[] }>(`/api/model-settings/${step.id}`, { method: 'PUT', json: { chain: chain.filter((l) => l.model.trim()) } });
       setChain(r.chain);
       setDirty(false);
+      fold(false); // done with this step: fold it so the next one is in view
       toast('Saved.');
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not save.', true);
@@ -143,15 +156,28 @@ function StepCard({ step, keys, platform, onUsed }: { step: Step; keys: KeyOpt[]
   const freeLeft = platform ? (step.kind === 'image' ? platform.limits.image - platform.used.image : platform.limits.text - platform.used.text) : 0;
   const defaultName = platform ? (step.kind === 'image' ? platform.image : platform.text)[0]?.label : '';
 
+  const nameOf = (l: ChainLink) => lists[l.keyId]?.models.find((m) => m.id === l.model)?.label ?? l.model.split('/').pop() ?? l.model;
+  const emptyText = step.id === 'unslop' ? 'Uses Write’s models.' : platform ? `Uses Quilark free (${defaultName}).` : keys.length ? 'No model yet.' : 'No key that fits this step yet.';
+  const used = chain.filter((l) => l.model.trim());
+  const summary = dirty ? 'Unsaved changes' : used.length ? `${nameOf(used[0]!)}${used.length > 1 ? ` + ${used.length - 1} backup${used.length > 2 ? 's' : ''}` : ''}` : emptyText;
+  const bodyId = `b-${step.id}`;
+
   return (
-    <section className="panel step-card" aria-labelledby={`h-${step.id}`}>
-      <div className="row">
-        <h2 id={`h-${step.id}`}>{step.label}</h2>
+    <section className={`panel step-card${open ? '' : ' is-folded'}`} aria-labelledby={`h-${step.id}`}>
+      <div className="row step-head">
+        <h2 id={`h-${step.id}`} className="step-title">
+          <button type="button" className="step-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => fold(!open)}>
+            <ChevronDown aria-hidden className="step-chev" />
+            {step.label}
+          </button>
+        </h2>
         <HelpTip label={step.label}>{step.help}</HelpTip>
+        {!open && <span className={`step-summary small ${dirty ? 'warn-text' : 'muted'}`}>{summary}</span>}
       </div>
+      <div id={bodyId} className="step-body" hidden={!open}>
       {chain.length === 0 && (
         <p className="muted small">
-          {step.id === 'unslop' ? 'Uses Write’s models.' : platform ? `Uses Quilark free (${defaultName}).` : keys.length ? 'No model yet.' : 'No key that fits this step yet.'}
+          {emptyText}
         </p>
       )}
       {platform && (chain.length === 0 || chain.some((l) => l.keyId === PLATFORM)) && step.id !== 'unslop' && (
@@ -216,6 +242,7 @@ function StepCard({ step, keys, platform, onUsed }: { step: Step; keys: KeyOpt[]
           {out && <div><div className="output">{out.text}</div><p className="small muted">{out.used}</p></div>}
         </div>
       )}
+      </div>
     </section>
   );
 }
