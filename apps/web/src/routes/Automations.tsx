@@ -72,7 +72,7 @@ export function Automations() {
         <h1>
           Automations
           <HelpTip label="About automations">
-            A rule watches your sources. When a new item matches, it writes a draft with your AI key, then asks you or posts on its own.
+            A rule watches your sources. When a new item matches, it writes a draft with your AI key, then asks you or posts on its own. <Link to="/help/guides/automation-flow">How it works</Link>
           </HelpTip>
         </h1>
         {rules && rules.length > 0 && <button className="btn btn-primary" onClick={() => setEditing('new')}><Plus aria-hidden />New rule</button>}
@@ -199,6 +199,11 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Automatic images use only the user's own image keys (Quilark free is for Studio). null = still loading.
+  const [ownImage, setOwnImage] = useState<boolean | null>(null);
+  useEffect(() => {
+    api<{ chain: { keyId: string }[] }>('/api/model-settings/image').then((r) => setOwnImage(r.chain.some((l) => l.keyId !== 'quilark')), () => setOwnImage(false));
+  }, []);
   const textPrompts = useMemo(() => prompts.filter((p) => p.template), [prompts]);
   const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
@@ -298,10 +303,11 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
           <HelpTip label="Unslop">Rewrites drafts that read like AI, with your Unslop models. Uses one more AI call per post.</HelpTip>
         </label>
         <label className="check-row">
-          <input type="checkbox" name="image" defaultChecked={rule?.image ?? false} />
+          <input type="checkbox" name="image" defaultChecked={rule?.image ?? false} disabled={ownImage === false && !rule?.image} />
           <span>Add an image</span>
-          <HelpTip label="Image">Draws a picture of the story with your Images models. Needed for Instagram, Pinterest and TikTok. If it fails, the post goes without one.</HelpTip>
+          <HelpTip label="Image">Draws a picture of the story with your own image key, a few minutes after the text. Needed for Instagram, Pinterest and TikTok. If it fails, the post goes without one.</HelpTip>
         </label>
+        {ownImage === false && <p className="small muted">Needs your own image model. <Link to="/models">Models</Link></p>}
       </fieldset>
 
       <div className="field">

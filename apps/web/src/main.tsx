@@ -52,6 +52,7 @@ const router = createBrowserRouter([
   { path: '/terms', lazy: page(() => import('./routes/Legal'), 'Terms') },
   { path: '/data-deletion', lazy: page(() => import('./routes/Legal'), 'DataDeletion') },
   { path: '/help', lazy: page(() => import('./routes/Help'), 'Help') },
+  { path: '/help/guides/:slug', lazy: page(() => import('./routes/Guide'), 'Guide') },
   {
     element: <Guard><AppShell /></Guard>,
     HydrateFallback: Blank, // nothing to show while a lazy screen loads on first paint

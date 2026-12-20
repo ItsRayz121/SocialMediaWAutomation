@@ -41,6 +41,27 @@
 .help-ext { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--tap); font-size: var(--t-sm); font-weight: 600; }
 .help-ext svg { width: 14px; height: 14px; }
 
+/* Guides (/help/guides/:slug) and the guide list under the topics. */
+.help-toc-h { margin: var(--s4) 0 var(--s2); font-size: var(--t-sm); color: var(--ink-3); font-weight: 600; }
+.help-toc ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s2); }
+.guide-kicker { margin: 0 0 var(--s1); font-size: var(--t-sm); }
+.guide-kicker a { color: var(--pine); }
+.guide .help-doc { max-width: 70ch; }
+.guide .ext { width: 13px; height: 13px; margin-left: 3px; vertical-align: -1px; }
+.guide code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.875em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.guide-table { display: grid; gap: var(--s2); margin: var(--s3) 0; }
+.guide-row { display: grid; gap: var(--s1); padding: var(--s3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
+.guide-name { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.guide-row .small { color: var(--ink-2); }
+.guide-links { display: flex; gap: var(--s4); flex-wrap: wrap; }
+.guide-links a { min-height: 32px; display: inline-flex; align-items: center; color: var(--pine); font-weight: 600; }
+.guide-steps > li + li { margin-top: var(--s3); }
+.guide-note { font-size: var(--t-sm); color: var(--ink-3); }
+.guide-more { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.guide-more h2 { font-size: var(--t-lg); margin: 0 0 var(--s2); }
+.guide-more ul { padding-left: 1.25em; }
+.guide-more a { color: var(--pine); }
+
 .help-foot { display: flex; flex-wrap: wrap; gap: var(--s4); padding-top: var(--s5); border-top: 1px solid var(--line); font-size: var(--t-sm); }
 .help-foot a { color: var(--ink-2); min-height: var(--tap); display: inline-flex; align-items: center; }
 
@@ -52,4 +73,7 @@
   .help-toc a { border: 0; background: none; border-radius: var(--r-control); padding: 0 var(--s3); min-height: 40px; white-space: normal; }
   .help-toc a:hover { background: var(--surface-2); }
   .help-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .help-body.guide { grid-template-columns: minmax(0, 1fr); }
+  .help-toc ul { flex-direction: column; gap: 0; }
+  .guide-row { grid-template-columns: 200px minmax(0, 1fr) auto; align-items: center; gap: var(--s3); }
 }

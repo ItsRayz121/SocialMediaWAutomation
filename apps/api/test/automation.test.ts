@@ -223,6 +223,8 @@ describe('automation cron', () => {
 });
 
 describe('unslop and image switches', () => {
+  // The cron claims the oldest pending run across all workspaces: clear what earlier tests left behind.
+  beforeEach(async () => { await env.DB.prepare("UPDATE automation_run SET status = 'skipped' WHERE status IN ('pending', 'drafting')").run(); });
   const SLOPPY = 'In today’s fast-paced world, robots delve into a rich tapestry of bridges.';
   const CLEAN = 'Robots built a footbridge in Leeds this week.';
   const draftText = async (cookie: string) => {
@@ -254,7 +256,7 @@ describe('unslop and image switches', () => {
 
   it('attaches an image on the next tick, and each tick stays inside the subrequest budget', async () => {
     const u = await setup();
-    await linkTelegram(u.cookie);
+    await linkTelegram(u.cookie, 7000 + Math.floor(Math.random() * 90000));
     const k: any = await (await post(u.cookie, '/api/keys', { provider: 'openai', apiKey: ['sk', 'proj', 'IMAGETEST0123456789abcdef'].join('-') })).json();
     await call('/api/model-settings/image', { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ chain: [{ keyId: k.id, model: 'gpt-image-1' }] }) });
     await makeRule(u, { image: true });
@@ -275,9 +277,69 @@ describe('unslop and image switches', () => {
     expect(botCalls(net, 'sendMessage').at(-1)!.body.text).toContain('Image attached');
   });
 
+  async function imageRule(u: Awaited<ReturnType<typeof setup>>, over: Record<string, unknown> = {}) {
+    await linkTelegram(u.cookie, 7000 + Math.floor(Math.random() * 90000));
+    const k: any = await (await post(u.cookie, '/api/keys', { provider: 'openai', apiKey: ['sk', 'proj', 'IMAGETEST0123456789abcdef'].join('-') })).json();
+    await call('/api/model-settings/image', { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ chain: [{ keyId: k.id, model: 'gpt-image-1' }] }) });
+    const rule = await makeRule(u, { image: true, ...over });
+    await ingestItems(u.sourceId, [story('Robots build a bridge')]);
+    return rule;
+  }
+
+  it('does not post twice when the draft was published from Studio before its image', async () => {
+    const u = await setup();
+    await imageRule(u, { mode: 'auto', maxSlop: 100 });
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('imaging');
+    const runs: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs;
+    expect((await post(u.cookie, `/api/drafts/${runs[0].draftId}/publish`, { channelIds: [u.channel.id] })).status).toBe(200);
+    expect((await runAutomation(env)).outcome).toBe('queued');
+    const n: any = await env.DB.prepare('SELECT COUNT(*) AS n FROM post WHERE draft_id = ?').bind(runs[0].draftId).first();
+    expect(n.n).toBe(1);
+  });
+
+  it('stops at the image tick when the rule was turned off', async () => {
+    const u = await setup();
+    const rule = await imageRule(u, { mode: 'auto', maxSlop: 100 });
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('imaging');
+    await post(u.cookie, `/api/automations/${rule.id}/enabled`, { enabled: false });
+    expect((await runAutomation(env)).outcome).toBe('skipped');
+    const n: any = await env.DB.prepare('SELECT COUNT(*) AS n FROM post WHERE workspace_id = (SELECT workspace_id FROM rule WHERE id = ?)').bind(rule.id).first();
+    expect(n.n).toBe(0);
+  });
+
+  it('automatic images do not use the Studio library allowance', async () => {
+    const u = await setup();
+    await imageRule(u);
+    const ws: any = await env.DB.prepare('SELECT workspace_id FROM channel WHERE id = ?').bind(u.channel.id).first();
+    // Fill the Studio library (40 files).
+    for (let i = 0; i < 40; i++) {
+      await env.DB.prepare("INSERT INTO media (id, workspace_id, kind, mime, size, alt, created_at) VALUES (?, ?, 'upload', 'image/png', 10, '', ?)").bind(`md_fill${i}${Date.now()}`, ws.workspace_id, Date.now()).run();
+    }
+    const net = stubNet();
+    await runAutomation(env);
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect(botCalls(net, 'sendMessage').at(-1)!.body.text).toContain('Image attached');
+    const auto: any = await env.DB.prepare('SELECT COUNT(*) AS n FROM media WHERE workspace_id = ? AND auto = 1').bind(ws.workspace_id).first();
+    expect(auto.n).toBe(1);
+  });
+
+  it('keeps a rewrite only if it still fits the platform', async () => {
+    const u = await setup();
+    await makeRule(u);
+    await ingestItems(u.sourceId, [story('Robots build a bridge')]);
+    const SLOPPY = 'In today’s fast-paced world, robots delve into bridges.';
+    stubNet({ ai: SLOPPY, aiRewrite: 'Robots built a bridge. '.repeat(250) }); // far over Telegram's 4096
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    const runs: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs;
+    const d: any = await (await call(`/api/drafts/${runs[0].draftId}`, { cookie: u.cookie })).json();
+    expect(Object.values(d.variants)[0]).toBe(SLOPPY);
+  });
+
   it('still asks when the image fails, and says why', async () => {
     const u = await setup();
-    await linkTelegram(u.cookie);
+    await linkTelegram(u.cookie, 7000 + Math.floor(Math.random() * 90000));
     await makeRule(u, { image: true });
     await ingestItems(u.sourceId, [story('Robots build a bridge')]);
     // Groq can't draw and there's no built-in model in tests: the image step has no model.
@@ -285,7 +347,7 @@ describe('unslop and image switches', () => {
     expect((await runAutomation(env)).outcome).toBe('imaging');
     expect((await runAutomation(env)).outcome).toBe('awaiting');
     const msg = botCalls(net, 'sendMessage').at(-1)!.body.text as string;
-    expect(msg).toContain('No image: Set an image model in Models first.');
+    expect(msg).toContain('No image: Set an image model with your own key in Models.');
   });
 });
 

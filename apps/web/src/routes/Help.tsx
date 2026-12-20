@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { useSession } from '../lib/session';
 import { SITE } from '../lib/site';
 import '../styles/help.css';
+import { GUIDES } from './Guide';
 
 /**
  * Public help docs at /help. Channel setup is generated from the same connector definitions the app uses,
@@ -54,6 +55,8 @@ export function Help() {
       <main className="help-body">
         <nav className="help-toc" aria-label="Topics">
           <ol>{TOPICS.map((t) => <li key={t.id}><a href={`#${t.id}`}>{t.title}</a></li>)}</ol>
+          <h2 className="help-toc-h" id="guides">Guides</h2>
+          <ul>{GUIDES.map((g) => <li key={g.slug}><Link to={`/help/guides/${g.slug}`}>{g.title}</Link></li>)}</ul>
         </nav>
 
         <article className="help-doc">
@@ -184,6 +187,8 @@ export function Help() {
               <li><b>Quiet hours</b> hold posts until the window ends, in the time zone you pick.</li>
               <li>Rules only react to items that arrive after you create the rule or turn it back on.</li>
               <li>After 3 drafting failures in a row, the rule pauses and tells you once.</li>
+              <li><b>Unslop the text</b> (on by default) rewrites drafts that read like AI. <b>Add an image</b> draws one with your own image key, a few minutes after the text.</li>
+              <li>The whole flow, step by step: <Link to="/help/guides/automation-flow">How automations work</Link>.</li>
             </ul>
             <h3>Telegram</h3>
             <ul>
@@ -202,6 +207,7 @@ export function Help() {
               <li>AI keys shows how many calls and tokens each key used this month, as the provider reports them.</li>
               <li>Keys are encrypted before they are stored, never shown again and never put into prompts. Text from feeds is passed to the AI as quoted material it is told not to follow.</li>
               <li>Any cost of using the AI is on your account with that provider.</li>
+              <li>Guides: <Link to="/help/guides/ai-keys">get an AI key</Link>, <Link to="/help/guides/write-models">Write models</Link>, <Link to="/help/guides/unslop">Unslop</Link>, <Link to="/help/guides/image-models">image models</Link>.</li>
             </ul>
           </Topic>
 

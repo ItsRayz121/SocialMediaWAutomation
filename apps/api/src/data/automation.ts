@@ -115,40 +115,42 @@ async function writeVariants(env: Env, ws: string, rule: RuleRow, platforms: Pla
   const variants: Record<string, string> = {};
   let slop = 0;
   let unslopNote: string | null = null;
-  // At most 3 rewrites per item: with the free model each AI call also costs D1 queries, and a cron run has 50
-  // subrequests in all. Platforms past the third keep their draft as written.
-  let rewrites = 0;
   // Usage is summed and written once per key at the end: D1 writes count toward the cron's subrequest budget.
   const usage = new Map<string, { input: number; output: number; calls: number }>();
+  const count = (o: { used: { keyId?: string }; usage?: { input?: number; output?: number } }) => {
+    if (!o.used.keyId) return;
+    const u = usage.get(o.used.keyId) ?? { input: 0, output: 0, calls: 0 };
+    usage.set(o.used.keyId, { input: u.input + (o.usage?.input ?? 0), output: u.output + (o.usage?.output ?? 0), calls: u.calls + 1 });
+  };
   try {
+    // 1) Every draft first, so a rewrite can never take the last free call a later draft needed.
+    const lints: Partial<Record<PlatformId, ReturnType<typeof lintText>>> = {};
     for (const platform of platforms) {
       const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item });
       const out = await runWithFallback(chain, req);
-      let text = out.text.trim();
-      const count = (o: { used: { keyId?: string }; usage?: { input?: number; output?: number } }) => {
-        if (!o.used.keyId) return;
-        const u = usage.get(o.used.keyId) ?? { input: 0, output: 0, calls: 0 };
-        usage.set(o.used.keyId, { input: u.input + (o.usage?.input ?? 0), output: u.output + (o.usage?.output ?? 0), calls: u.calls + 1 });
-      };
       count(out);
-      let lint = lintText(text, { platform, banned: style.banned });
-      // Unslop: only when the lint finds something, and kept only if it scores no worse. A failed rewrite keeps the
-      // draft (the rule doesn't fail for it) and says so in the approval message.
-      if (unslopChain.length && lint.score > 0 && rewrites < 3) {
-        rewrites++;
-        try {
-          const re = await runWithFallback(unslopChain, buildRewriteRequest({ text, lint, platform, houseStyle: style.houseStyle }));
-          count(re);
-          const rewritten = re.text.trim();
-          const after = rewritten ? lintText(rewritten, { platform, banned: style.banned }) : null;
-          if (after && after.score <= lint.score) { text = rewritten; lint = after; }
-        } catch (e) {
-          unslopNote = `Unslop skipped: ${(e instanceof ProviderError ? e.message : 'failed').slice(0, 160)}`;
-        }
-      }
-      variants[platform] = text;
-      slop = Math.max(slop, lint.score);
+      variants[platform] = out.text.trim();
+      lints[platform] = lintText(variants[platform]!, { platform, banned: style.banned });
     }
+    // 2) Unslop the worst three (each AI call costs subrequests, and with the free model D1 queries too). A rewrite is
+    // kept only if it scores no worse and still fits the platform; a failed one keeps the draft and is noted.
+    const worst = platforms.filter((p) => (lints[p]?.score ?? 0) > 0).sort((a, b) => lints[b]!.score - lints[a]!.score).slice(0, unslopChain.length ? 3 : 0);
+    for (const platform of worst) {
+      const text = variants[platform]!;
+      const lint = lints[platform]!;
+      try {
+        const re = await runWithFallback(unslopChain, buildRewriteRequest({ text, lint, platform, houseStyle: style.houseStyle }));
+        count(re);
+        const rewritten = re.text.trim();
+        const after = rewritten ? lintText(rewritten, { platform, banned: style.banned }) : null;
+        const fits = countFor(platform, rewritten) <= PLATFORMS[platform].limit || countFor(platform, text) > PLATFORMS[platform].limit;
+        if (after && after.score <= lint.score && fits) { variants[platform] = rewritten; lints[platform] = after; }
+      } catch (e) {
+        unslopNote = `Unslop skipped: ${(e instanceof ProviderError ? e.message : 'failed').slice(0, 160)}`;
+        break; // the same chain would fail again for the next platform
+      }
+    }
+    slop = Math.max(0, ...platforms.map((p) => lints[p]?.score ?? 0));
   } finally {
     for (const [keyId, u] of usage) await recordUsage(env, ws, keyId, u, u.calls);
   }
@@ -226,29 +228,51 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 
   return decide(env, { run: { ...claimed, draft_id: draftId, slop: out.slop }, rule, chans, platforms, variants: out.variants, slop: out.slop, over: out.over, title: item.title, url: item.url, notes: [out.unslopNote], hasImage: false });
 }
 
-/** Second tick of a rule with images on: make the image, then ask or post like any other run. */
+/**
+ * Second tick of a rule with images on: make the image, then ask or post like any other run. Never posts twice (the
+ * draft may have been published from Studio meanwhile), keeps an image the user attached, and stops if the rule was
+ * turned off. Anything that throws after the image falls back to asking, so a run can't end up stuck in silence.
+ */
 async function finishWithImage(env: Env, run: RunRow): Promise<'awaiting' | 'queued' | 'skipped'> {
   const ws = run.workspace_id;
   const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(run.rule_id).first<RuleRow>();
-  const draft = await env.DB.prepare('SELECT variants_json, platforms_json, source_title, source_url FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
-    .first<{ variants_json: string; platforms_json: string; source_title: string | null; source_url: string | null }>();
-  if (!rule || !draft) { await setRun(env, run.id, { status: 'skipped', reason: rule ? 'Draft was deleted.' : 'Rule was deleted.' }).run(); return 'skipped'; }
-  // A failed image never fails the run: the draft goes on without one and the message says why.
-  let hasImage = false;
-  let imageNote: string | null = null;
-  const title = draft.source_title ?? run.item_title;
-  const img = await makeAiImage(env, ws, AUTO_IMAGE_STYLE, title.slice(0, 300)).catch(() => ({ error: 'failed' }));
-  if ('row' in img) {
-    await env.DB.prepare('UPDATE draft SET media_json = ? WHERE id = ?').bind(JSON.stringify([img.row.id]), run.draft_id).run();
-    hasImage = true;
-  } else {
-    imageNote = `No image: ${img.error.slice(0, 160)}`;
+  const draft = await env.DB.prepare('SELECT variants_json, platforms_json, media_json, source_title, source_url FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
+    .first<{ variants_json: string; platforms_json: string; media_json: string; source_title: string | null; source_url: string | null }>();
+  const skip = async (reason: string) => { await setRun(env, run.id, { status: 'skipped', reason }).run(); return 'skipped' as const; };
+  if (!rule) return skip('Rule was deleted.');
+  if (!draft) return skip('Draft was deleted.');
+  if (!rule.enabled) return skip('Rule is off.');
+  if (await env.DB.prepare("SELECT 1 FROM post WHERE draft_id = ? AND status != 'canceled' LIMIT 1").bind(run.draft_id).first()) {
+    await setRun(env, run.id, { status: 'queued', reason: 'Already published from Studio.' }).run();
+    return 'queued';
   }
+  const title = draft.source_title ?? run.item_title;
   const variants = JSON.parse(draft.variants_json) as Record<string, string>;
   const platforms = JSON.parse(draft.platforms_json) as PlatformId[];
-  const over = platforms.find((p) => countFor(p, variants[p] ?? '') > PLATFORMS[p].limit);
-  const chans = await ruleChannels(env, rule);
-  return decide(env, { run, rule, chans, platforms, variants, slop: run.slop ?? 0, over, title, url: draft.source_url ?? '', notes: [run.reason, hasImage ? 'Image attached (see it in the app).' : imageNote], hasImage });
+  const msg = { title, text: variants[platforms[0]!] ?? '', slop: run.slop ?? 0, platforms, url: draft.source_url ?? '' };
+  let hasImage = (JSON.parse(draft.media_json || '[]') as string[]).length > 0;
+  let imageNote: string | null = null;
+  try {
+    // Only the user's own image keys: Quilark free isn't used for automatic images.
+    if (!hasImage) {
+      const img = await makeAiImage(env, ws, AUTO_IMAGE_STYLE, title.slice(0, 300), undefined, { auto: true }).catch(() => ({ error: 'failed' }));
+      if ('row' in img) {
+        // Only if the user hasn't attached one in Studio meanwhile.
+        const r = await env.DB.prepare("UPDATE draft SET media_json = ? WHERE id = ? AND media_json = '[]'").bind(JSON.stringify([img.row.id]), run.draft_id).run();
+        hasImage = true;
+        if (!r.meta.changes) await env.DB.prepare('DELETE FROM media WHERE id = ?').bind(img.row.id).run();
+      } else {
+        imageNote = `No image: ${img.error.slice(0, 160)}`;
+      }
+    }
+    const over = platforms.find((p) => countFor(p, variants[p] ?? '') > PLATFORMS[p].limit);
+    const chans = await ruleChannels(env, rule);
+    return await decide(env, { run, rule, chans, platforms, variants, slop: run.slop ?? 0, over, title, url: draft.source_url ?? '', notes: [run.reason, hasImage ? 'Image attached (see it in the app).' : imageNote], hasImage });
+  } catch {
+    await setRun(env, run.id, { status: 'awaiting', reason: 'Something failed while finishing this one. Check it.' }).run();
+    await sendApproval(env, run, rule, { ...msg, note: 'Something failed while finishing this one. Check it in the app.' }).catch(() => undefined);
+    return 'awaiting';
+  }
 }
 
 /** Asks on Telegram / in the app, or queues on autopilot, by the rule's mode and limits. */
@@ -377,11 +401,16 @@ export const AUTOMATION_CRON = '2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
 export async function runAutomation(env: Env) {
   await ensureWebhook(env);
   const t = now();
-  await env.DB.prepare(
+  // Interrupted runs: with a draft they wait for the user (and say so on Telegram), without one they failed.
+  const { results: stuck } = await env.DB.prepare(
     `UPDATE automation_run SET status = CASE WHEN draft_id IS NOT NULL THEN 'awaiting' ELSE 'failed' END,
        reason = CASE WHEN draft_id IS NOT NULL THEN 'Check this one: it was interrupted.' ELSE 'Timed out.' END, updated_at = ?
-     WHERE status = 'drafting' AND updated_at < ?`,
-  ).bind(t, t - STUCK_MS).run();
+     WHERE status = 'drafting' AND updated_at < ? RETURNING *`,
+  ).bind(t, t - STUCK_MS).all<RunRow>();
+  for (const r of stuck.filter((x) => x.draft_id).slice(0, 2)) {
+    const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(r.rule_id).first<RuleRow>();
+    if (rule) await sendApproval(env, r, rule, { title: r.item_title, text: 'This draft was interrupted. Open it in the app to check it.', slop: r.slop ?? 0, platforms: [], url: null }).catch(() => undefined);
+  }
   const scanned = await scanRules(env);
   const claimed = await env.DB.prepare(
     `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (

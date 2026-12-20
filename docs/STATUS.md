@@ -25,7 +25,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 164, api 146, fetcher 7), `npm run typecheck`
+- `npm test` (core 164, api 150, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -152,6 +152,10 @@ Phase 8 (so far):
   - Subrequest budget (free plan, 50 per run, D1 counts): measured in tests with own keys, one platform: 22 (draft + Unslop) and 21 (image tick); a test fails above 45. Free-model calls cache the pause switch and plan per chain, so each costs 1 D1 + the AI call; 5 platforms on the free model with 3 rewrites is ~40 by estimate (not measured: tests have no AI binding).
   - Cost: Unslop adds up to one AI call per platform, so free-model users get about half as many automatic posts a day; an image is ~58 Neurons.
   - Home: "Create an automation" is now a required step; Telegram comes before channels (linking adds the inbox).
+  - **Cross-check (Dec 20, review of the Telegram/models/automation passes), all fixed with tests:** the image tick could post a draft already published from Studio, ran after the rule was turned off, and overwrote an image the user attached; Unslop could swap a draft that fit for one over the network's limit; a rewrite could take the last free call a later draft needed and lose the whole item (now all drafts first, then up to 3 rewrites, worst first); automatic images filled the 40-file Studio library within days; an interrupted image tick went silent (now falls back to asking, and the stuck-run sweep sends the Telegram message).
+  - Automatic images use only the user's own image keys (never Quilark free); the rule's "Add an image" is disabled until an own image model is set. They are `media.auto = 1` (migration 0014): their own allowance of 15 per workspace, outside the 40-file library, and pruned hourly after 3 days unless a queued post or a waiting draft uses them.
+  - Help guides at `/help/guides/:slug` (`routes/Guide.tsx`): Get an AI key (built from `PROVIDERS`: key page, free note, pricing link), Pick a Write model, Unslop, Pick an image model, How automations work. Advice is by model tier, not by price; pricing links checked 2026-12-20. Linked from Help, and inside the (?) tips on Models and Automations.
+  - To ship: `npx wrangler d1 migrations apply quilark --env production --remote` (0014), then build and deploy.
 
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).

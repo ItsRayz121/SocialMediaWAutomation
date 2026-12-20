@@ -7,7 +7,7 @@ import type { AppEnv, Env } from '../env';
 import library from '../../../../catalog/prompts/image.json';
 import { loadChain, readChain } from '../data/chains';
 import { recordUsage } from '../data/usage';
-import { platformOn } from '../data/platform-ai';
+import { PLATFORM_KEY, platformOn } from '../data/platform-ai';
 import { safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { newId, now } from '../ids';
@@ -73,9 +73,17 @@ media.get('/images/stock', async (c) => {
   }
 });
 
-async function checkQuota(env: Env, ws: string, adding: number): Promise<string | null> {
-  const mine = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM media WHERE workspace_id = ?').bind(ws).first<{ n: number; b: number }>();
-  if ((mine?.n ?? 0) >= MAX_FILES) return `Limit is ${MAX_FILES} images. Delete old ones.`;
+const MAX_AUTO_FILES = 15;
+const AUTO_KEEP_MS = 3 * 86_400_000;
+
+async function checkQuota(env: Env, ws: string, adding: number, auto = false): Promise<string | null> {
+  if (auto) {
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM media WHERE workspace_id = ? AND auto = 1').bind(ws).first<{ n: number }>();
+    if ((n?.n ?? 0) >= MAX_AUTO_FILES) return `Automations have ${MAX_AUTO_FILES} images waiting. Older ones go after 3 days.`;
+  }
+  // Studio's library: automation images don't count toward its file limit.
+  const mine = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM media WHERE workspace_id = ? AND auto = 0').bind(ws).first<{ n: number; b: number }>();
+  if (!auto && (mine?.n ?? 0) >= MAX_FILES) return `Limit is ${MAX_FILES} images. Delete old ones.`;
   if ((mine?.b ?? 0) + adding > MAX_WS_BYTES) return 'Image storage is full. Delete old ones.';
   if (adding > 0) {
     const all = await env.DB.prepare('SELECT COALESCE(SUM(size), 0) AS b FROM media').first<{ b: number }>();
@@ -84,17 +92,17 @@ async function checkQuota(env: Env, ws: string, adding: number): Promise<string 
   return null;
 }
 
-async function storeBlob(env: Env, ws: string, kind: string, bytes: Uint8Array, mime: string, alt: string) {
+async function storeBlob(env: Env, ws: string, kind: string, bytes: Uint8Array, mime: string, alt: string, auto = false) {
   const id = newId('md');
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO media (id, workspace_id, kind, mime, size, alt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, ws, kind, mime, bytes.byteLength, alt, now()),
+    env.DB.prepare('INSERT INTO media (id, workspace_id, kind, mime, size, alt, auto, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, ws, kind, mime, bytes.byteLength, alt, auto ? 1 : 0, now()),
     env.DB.prepare('INSERT INTO media_blob (media_id, data) VALUES (?, ?)').bind(id, bytes),
   ]);
   return (await env.DB.prepare(`SELECT ${COLS} FROM media WHERE id = ?`).bind(id).first<MediaRow>())!;
 }
 
 media.get('/media', async (c) => {
-  const { results } = await c.env.DB.prepare(`SELECT ${COLS} FROM media WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ${MAX_FILES}`).bind(c.var.workspaceId).all<MediaRow>();
+  const { results } = await c.env.DB.prepare(`SELECT ${COLS} FROM media WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ${MAX_FILES + MAX_AUTO_FILES}`).bind(c.var.workspaceId).all<MediaRow>();
   return c.json({ media: results.map(mediaOut) });
 });
 
@@ -161,13 +169,14 @@ export const AUTO_IMAGE_STYLE = 'editorial-photo';
  * Draws one image with the workspace's Images chain and stores it. Used by Studio and by automation rules.
  * Errors come back as a value (status + message), never thrown.
  */
-export async function makeAiImage(env: Env, ws: string, prompt: ImagePrompt | string, subject: string, aspect?: Aspect):
+export async function makeAiImage(env: Env, ws: string, prompt: ImagePrompt | string, subject: string, aspect?: Aspect, opts: { auto?: boolean } = {}):
   Promise<{ row: MediaRow } | { error: string; status: 400 | 429 | 502 }> {
   const style = typeof prompt === 'string' ? PROMPT_BY_ID.get(prompt) : prompt;
   if (!style) return { error: 'Pick a style.', status: 400 };
-  const chain = await loadChain(env, ws, 'image');
-  if (!chain.length) return { error: 'Set an image model in Models first.', status: 400 };
-  const quota = await checkQuota(env, ws, MAX_FILE);
+  // Automations draw only with the user's own image keys, never with Quilark free.
+  const chain = (await loadChain(env, ws, 'image')).filter((l) => !opts.auto || l.keyId !== PLATFORM_KEY);
+  if (!chain.length) return { error: opts.auto ? 'Set an image model with your own key in Models.' : 'Set an image model in Models first.', status: 400 };
+  const quota = await checkQuota(env, ws, MAX_FILE, opts.auto);
   if (quota) return { error: quota, status: 400 };
   if (!(await allow(env, `img:${ws}`, 10, 600_000))) return { error: 'Too many images. Try again in a few minutes.', status: 429 };
   const text = buildImagePrompt(style, subject);
@@ -178,7 +187,7 @@ export async function makeAiImage(env: Env, ws: string, prompt: ImagePrompt | st
       const out = link.image ? await link.image(text, shape) : await generateImage(link.cfg, { model: link.model, prompt: text, aspect: shape });
       await recordUsage(env, ws, link.keyId);
       if (out.bytes.byteLength > MAX_FILE) { failures.push(`${link.label ?? link.cfg.provider}: image too large`); continue; }
-      return { row: await storeBlob(env, ws, 'ai', out.bytes, out.mime, subject.slice(0, 200)) };
+      return { row: await storeBlob(env, ws, 'ai', out.bytes, out.mime, subject.slice(0, 200), opts.auto) };
     } catch (e) {
       // ProviderError messages are already redacted against the key.
       failures.push(`${link.label ?? link.cfg.provider}/${link.model}: ${e instanceof ProviderError ? e.message : 'failed'}`);
@@ -210,6 +219,20 @@ media.delete('/media/:id', async (c) => {
 });
 
 /** Files older than 30 days go, unless a scheduled post still needs them. */
+/** Automation images go after 3 days unless a queued post or a draft waiting for approval still uses them. */
+export async function pruneAutoMedia(env: Env) {
+  await env.DB.prepare(
+    `DELETE FROM media WHERE auto = 1 AND created_at < ? AND id NOT IN (
+       SELECT m.id FROM media m JOIN post p ON p.workspace_id = m.workspace_id AND p.status IN ('queued', 'sending') AND instr(p.media_json, m.id) > 0
+       WHERE m.auto = 1
+       UNION
+       SELECT m.id FROM media m JOIN automation_run r ON r.workspace_id = m.workspace_id AND r.status IN ('pending', 'drafting', 'awaiting')
+         JOIN draft d ON d.id = r.draft_id AND instr(d.media_json, m.id) > 0
+       WHERE m.auto = 1
+     )`,
+  ).bind(now() - AUTO_KEEP_MS).run();
+}
+
 export async function pruneOldMedia(env: Env) {
   const cutoff = now() - 30 * 86_400_000;
   await env.DB.prepare(

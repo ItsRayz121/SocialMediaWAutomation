@@ -37,7 +37,7 @@ export function Models() {
       <div className="page-head">
         <h1>
           Models
-          <HelpTip label="Models">Pick a model for each step. If it fails, the next one in the list is tried. “Free” marks are a guide: providers change their free tiers often.</HelpTip>
+          <HelpTip label="Models">Pick a model for each step. If it fails, the next one in the list is tried. “Free” marks are a guide: providers change their free tiers often. Which to pick: <Link to="/help/guides/write-models">Write</Link>, <Link to="/help/guides/unslop">Unslop</Link>, <Link to="/help/guides/image-models">Images</Link>.</HelpTip>
         </h1>
       </div>
       {!ready ? (
