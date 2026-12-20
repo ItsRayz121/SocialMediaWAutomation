@@ -565,3 +565,5 @@ i.slop-ok { background: var(--pine); } i.slop-mid { background: #c9a227; } i.slo
 .swipe[data-swipe='left']::after { content: attr(data-left); left: calc(100% + var(--s3)); }
 .swipe[data-swipe='right']::after { content: attr(data-right); right: calc(100% + var(--s3)); }
 .feed { overflow-x: clip; }
+
+.plan-pick .input { width: auto; min-height: 40px; padding-block: 6px; }

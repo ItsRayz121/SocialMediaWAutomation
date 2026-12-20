@@ -2,6 +2,7 @@ import { ProviderError, sniffImage, type GenerateRequest, type GenerateResult } 
 import type { Env } from '../env';
 import { allow, refund } from './rate-limit';
 import { getSwitch } from './admin';
+import { limitsOf, PLANS } from './plan';
 
 /**
  * The built-in free model: the Worker's own Workers AI binding, so new users can draft without any key.
@@ -22,7 +23,12 @@ export const PLATFORM_TEXT = [
 export const PLATFORM_IMAGE = [
   { id: '@cf/black-forest-labs/flux-1-schnell', label: 'FLUX.1 schnell', kind: 'image' as const, free: true },
 ];
-export const PLATFORM_LIMITS = { text: 25, image: 4 };
+/** The Free plan's daily allowance; a workspace's own plan can raise it (data/plan.ts). */
+export const PLATFORM_LIMITS = { text: PLANS.free.freeText, image: PLANS.free.freeImage };
+export async function platformLimits(env: Env, ws: string) {
+  const l = await limitsOf(env, ws);
+  return { text: l.freeText, image: l.freeImage };
+}
 /** In every "daily free limit used" message, so callers can tell it apart from a real failure. */
 export const FREE_CAP_MARK = 'They reset at 00:00 UTC';
 const DAY = 86_400_000; // fixed windows start at 00:00 UTC, when Cloudflare's allowance resets too
@@ -40,9 +46,10 @@ export const isPlatformModel = (step: 'text' | 'image', model: string) => platfo
 /** Today's count without adding to it. */
 export async function platformUsedToday(env: Env, ws: string): Promise<{ text: number; image: number }> {
   const start = Date.now() - (Date.now() % DAY);
+  const lim = await platformLimits(env, ws);
   const { results } = await env.DB.prepare('SELECT bucket, count FROM rate_limit WHERE bucket IN (?, ?) AND window_start = ?')
     .bind(`pf:text:${ws}`, `pf:img:${ws}`, start).all<{ bucket: string; count: number }>();
-  const get = (b: string) => Math.min(results.find((r) => r.bucket === b)?.count ?? 0, b.includes(':img:') ? PLATFORM_LIMITS.image : PLATFORM_LIMITS.text);
+  const get = (b: string) => Math.min(results.find((r) => r.bucket === b)?.count ?? 0, b.includes(':img:') ? lim.image : lim.text);
   return { text: get(`pf:text:${ws}`), image: get(`pf:img:${ws}`) };
 }
 
@@ -52,8 +59,9 @@ export async function platformText(env: Env, ws: string, req: GenerateRequest): 
   if (!env.AI) throw new ProviderError(400, 'The free model isn’t available here.');
   if (!isPlatformModel('text', req.model)) throw new ProviderError(400, 'Pick one of the free models.');
   if (await getSwitch(env, 'free_ai_paused')) throw paused();
-  if (!(await allow(env, `pf:text:${ws}`, PLATFORM_LIMITS.text, DAY))) {
-    throw new ProviderError(429, `You’ve used today’s ${PLATFORM_LIMITS.text} free drafts. They reset at 00:00 UTC, or add your own key in AI keys.`);
+  const { text: textCap } = await platformLimits(env, ws);
+  if (!(await allow(env, `pf:text:${ws}`, textCap, DAY))) {
+    throw new ProviderError(429, `You’ve used today’s ${textCap} free drafts. They reset at 00:00 UTC, or add your own key in AI keys.`);
   }
   const messages = [...(req.system ? [{ role: 'system', content: req.system }] : []), { role: 'user', content: req.prompt }];
   let r: any;
@@ -74,8 +82,9 @@ export async function platformImage(env: Env, ws: string, model: string, prompt:
   if (!env.AI) throw new ProviderError(400, 'The free model isn’t available here.');
   if (!isPlatformModel('image', model)) throw new ProviderError(400, 'Pick the free image model.');
   if (await getSwitch(env, 'free_ai_paused')) throw paused();
-  if (!(await allow(env, `pf:img:${ws}`, PLATFORM_LIMITS.image, DAY))) {
-    throw new ProviderError(429, `You’ve used today’s ${PLATFORM_LIMITS.image} free images. They reset at 00:00 UTC, or add your own key in AI keys.`);
+  const { image: imageCap } = await platformLimits(env, ws);
+  if (!(await allow(env, `pf:img:${ws}`, imageCap, DAY))) {
+    throw new ProviderError(429, `You’ve used today’s ${imageCap} free images. They reset at 00:00 UTC, or add your own key in AI keys.`);
   }
   let r: any;
   try {

@@ -8,6 +8,7 @@ import type { ChannelRow } from './queue';
 import { appBotToken, appUrl, notify } from './telegram';
 import { seal, unseal } from './vault';
 import { allow, refund } from './rate-limit';
+import { limitsOf } from './plan';
 
 export const redirectUri = (env: Env, p: OAuthPlatform) => `${appUrl(env).replace(/\/+$/, '')}/api/oauth/callback/${p}`;
 
@@ -56,8 +57,9 @@ export async function takeSharedQuota(env: Env, ch: ChannelRow): Promise<(() => 
   if (!s?.enabled) throw new PublishError(403, `Quilark's ${name} app is turned off. Add your own ${name} app in Channels and connect again.`, false);
   const wsBucket = `shared:${p}:${ch.workspace_id}`;
   const allBucket = `shared:${p}`;
-  if (!(await allow(env, wsBucket, s.wsDailyCap, DAY))) {
-    throw new PublishError(429, `You've used today's ${s.wsDailyCap} ${name} posts through Quilark's app. Retry after 00:00 UTC, or add your own ${name} app.`, false);
+  const wsCap = s.wsDailyCap * (await limitsOf(env, ch.workspace_id)).sharedPostsFactor;
+  if (!(await allow(env, wsBucket, wsCap, DAY))) {
+    throw new PublishError(429, `You've used today's ${wsCap} ${name} posts through Quilark's app. Retry after 00:00 UTC, or add your own ${name} app.`, false);
   }
   if (!(await allow(env, allBucket, s.dailyCap, DAY))) {
     await refund(env, wsBucket, DAY);

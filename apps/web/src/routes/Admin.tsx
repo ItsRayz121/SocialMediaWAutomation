@@ -19,7 +19,7 @@ interface SharedApp {
   id: string; name: string; console: string; setup: string; redirectUri: string; usedToday: number; channels: number;
   app: { clientId: string; masked: string; enabled: boolean; wsDailyCap: number; dailyCap: number } | null;
 }
-interface UserRow { id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; admin: boolean }
+interface UserRow { id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; admin: boolean; plan: 'free' | 'pro' }
 
 const toMs = (v: string | number | null) => (v === null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
 const SWITCHES: { id: Switch; label: string; help: string }[] = [
@@ -280,6 +280,16 @@ function UsersPanel() {
     return () => clearTimeout(t);
   }, [q]);
 
+  async function setPlan(u: UserRow, plan: UserRow['plan']) {
+    try {
+      await api(`/api/admin/users/${u.id}/plan`, { method: 'PUT', json: { plan } });
+      setUsers((list) => list?.map((x) => (x.id === u.id ? { ...x, plan } : x)) ?? null);
+      toast(`${u.email} is on ${plan === 'pro' ? 'Pro' : 'Free'}.`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+  }
+
   async function remove() {
     if (!deleting) return;
     try {
@@ -314,6 +324,13 @@ function UsersPanel() {
                     <span className="num">{u.channels} ch · {u.sent7d} sent 7d</span>
                   </div>
                 </div>
+                <label className="plan-pick">
+                  <span className="sr-only">Plan for {u.email}</span>
+                  <select className="input" value={u.plan} onChange={(e) => setPlan(u, e.target.value as UserRow['plan'])}>
+                    <option value="free">Free</option>
+                    <option value="pro">Pro</option>
+                  </select>
+                </label>
                 {!u.admin && <button className="btn btn-ghost btn-icon" onClick={() => { setDeleting(u); setConfirm(''); }} aria-label={`Delete ${u.email}`}><Trash2 aria-hidden /></button>}
               </li>
             );

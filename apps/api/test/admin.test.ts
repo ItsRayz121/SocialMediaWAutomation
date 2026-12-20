@@ -67,6 +67,23 @@ describe('admin access', () => {
   });
 });
 
+describe('plans', () => {
+  it('admin moves a user to Pro, which raises their daily free-model allowance', async () => {
+    const boss = await asAdmin();
+    const u = await signUp();
+    const limits = async () => ((await (await req('/api/platform-ai', { cookie: u.cookie })).json()) as any).limits;
+    expect(await limits()).toEqual({ text: 25, image: 4 });
+    const list: any = await (await req(`/api/admin/users?q=${encodeURIComponent(u.email)}`, { cookie: boss })).json();
+    expect(list.users[0].plan).toBe('free');
+    const id = list.users[0].id;
+    expect((await req(`/api/admin/users/${id}/plan`, { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ plan: 'pro' }) })).status).toBe(404);
+    expect((await req(`/api/admin/users/${id}/plan`, { method: 'PUT', cookie: boss, body: JSON.stringify({ plan: 'gold' }) })).status).toBe(400);
+    expect((await req(`/api/admin/users/${id}/plan`, { method: 'PUT', cookie: boss, body: JSON.stringify({ plan: 'pro' }) })).status).toBe(200);
+    expect(await limits()).toEqual({ text: 75, image: 12 });
+    expect(((await (await req('/api/me', { cookie: u.cookie })).json()) as any).workspace.plan).toBe('pro');
+  });
+});
+
 describe('shared sign-in apps', () => {
   it('lets a user sign in to X with Quilark’s app (PKCE), posts, and enforces the daily cap', async () => {
     const boss = await asAdmin();

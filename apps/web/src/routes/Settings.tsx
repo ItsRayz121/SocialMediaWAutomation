@@ -20,7 +20,7 @@ export function Settings() {
         <TelegramCard />
         <section className="panel settings-card" aria-labelledby="acct-head">
           <h2 id="acct-head">Account</h2>
-          <div className="list-sub"><span>{me?.user.name}</span><span>{me?.user.email}</span></div>
+          <div className="list-sub"><span>{me?.user.name}</span><span>{me?.user.email}</span><span>{me?.workspace.plan === 'pro' ? 'Pro plan' : 'Free plan'}</span></div>
           {me?.emailOn && me.user.emailVerified === false && <VerifyEmail email={me.user.email} />}
           <div className="row">
             <button className="btn btn-quiet" onClick={async () => { await signOut(); nav('/sign-in'); }}><LogOut aria-hidden />Sign out</button>

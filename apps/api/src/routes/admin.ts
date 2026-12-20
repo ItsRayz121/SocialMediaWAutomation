@@ -5,6 +5,7 @@ import { getSwitch, isAdmin, setSwitch, SWITCHES, type Switch } from '../data/ad
 import { audit } from '../data/audit';
 import { redirectUri, sharedAppRow } from '../data/oauth';
 import { PLATFORM_LIMITS } from '../data/platform-ai';
+import { isPlan, PLANS } from '../data/plan';
 import { seal } from '../data/vault';
 import { now } from '../ids';
 import { alertsToday, cloudflareUsage, cronTimes, FREE_LIMITS, usageReady } from '../data/health';
@@ -50,7 +51,7 @@ admin.get('/overview', async (c) => {
     queued: queued?.n ?? 0,
     activeRules: rules?.n ?? 0,
     // Estimated Neurons from the per-call figures in data/platform-ai.ts (~41 a draft, ~58 an image) vs 10,000 a day.
-    freeAi: { text: freeText?.n ?? 0, image: freeImg?.n ?? 0, neurons: Math.round((freeText?.n ?? 0) * 41 + (freeImg?.n ?? 0) * 58), neuronLimit: 10_000, perWorkspace: PLATFORM_LIMITS },
+    freeAi: { text: freeText?.n ?? 0, image: freeImg?.n ?? 0, neurons: Math.round((freeText?.n ?? 0) * 41 + (freeImg?.n ?? 0) * 58), neuronLimit: 10_000, perWorkspace: PLATFORM_LIMITS, plans: PLANS },
     sharedPostsToday: Object.fromEntries(shared.results.map((r) => [r.bucket.slice('shared:'.length), r.count])),
     switches: Object.fromEntries(switches),
   });
@@ -146,10 +147,25 @@ admin.get('/users', async (c) => {
     `SELECT u.id, u.name, u.email, u.createdAt AS created,
        (SELECT COUNT(*) FROM channel ch JOIN workspace w ON w.id = ch.workspace_id WHERE w.owner_id = u.id) AS channels,
        (SELECT COUNT(*) FROM post p JOIN workspace w ON w.id = p.workspace_id WHERE w.owner_id = u.id AND p.status = 'sent' AND p.updated_at > ?2) AS sent7d,
-       (SELECT MAX(s.updatedAt) FROM session s WHERE s.userId = u.id) AS seen
+       (SELECT MAX(s.updatedAt) FROM session s WHERE s.userId = u.id) AS seen,
+       (SELECT CASE WHEN SUM(w.plan = 'pro') > 0 THEN 'pro' ELSE 'free' END FROM workspace w WHERE w.owner_id = u.id) AS plan
      FROM "user" u WHERE (?1 = '' OR lower(u.email) LIKE '%' || ?1 || '%') ORDER BY u.createdAt DESC LIMIT 100`,
-  ).bind(q, now() - 7 * DAY).all<{ id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null }>();
+  ).bind(q, now() - 7 * DAY).all<{ id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; plan: string }>();
   return c.json({ users: results.map((u) => ({ ...u, admin: u.id === c.var.userId })) });
+});
+
+/** Sets the plan on every workspace the user owns. Billing can call the same update later. */
+admin.put('/users/:id/plan', async (c) => {
+  const id = c.req.param('id');
+  const body: any = (await c.req.json().catch(() => null)) ?? {};
+  if (!isPlan(body.plan)) return c.json({ error: 'Pick a plan.' }, 400);
+  const user = await c.env.DB.prepare('SELECT id FROM "user" WHERE id = ?').bind(id).first();
+  if (!user) return c.json({ error: 'Not found' }, 404);
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE workspace SET plan = ? WHERE owner_id = ?').bind(body.plan, id),
+    audit(c.env, c.var.workspaceId, c.var.userId, 'admin.user.plan', `${id}:${body.plan}`),
+  ]);
+  return c.json({ ok: true, plan: body.plan });
 });
 
 /** Deletes another account and its workspaces (same as the user's own Delete account). Type the email to confirm. */

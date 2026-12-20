@@ -4,7 +4,7 @@ import { loadChain, readChain } from '../data/chains';
 import type { AppEnv } from '../env';
 import { keysRepo } from '../data/keys';
 import { allow } from '../data/rate-limit';
-import { isPlatformModel, PLATFORM_KEY, PLATFORM_LIMITS, platformModels, platformOn, platformText, platformUsedToday } from '../data/platform-ai';
+import { isPlatformModel, PLATFORM_KEY, platformLimits, platformModels, platformOn, platformText, platformUsedToday } from '../data/platform-ai';
 import { recordUsage } from '../data/usage';
 import { now } from '../ids';
 
@@ -26,7 +26,7 @@ models.get('/platform-ai', async (c) => {
     available,
     text: platformModels('text'),
     image: platformModels('image'),
-    limits: PLATFORM_LIMITS,
+    limits: await platformLimits(c.env, c.var.workspaceId),
     used: available ? await platformUsedToday(c.env, c.var.workspaceId) : { text: 0, image: 0 },
   });
 });

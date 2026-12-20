@@ -93,7 +93,7 @@ api.get('/me', async (c) => {
   const u = await c.env.DB.prepare('SELECT id, name, email, emailVerified FROM "user" WHERE id = ?').bind(c.var.userId)
     .first<{ id: string; name: string; email: string; emailVerified: number }>();
   const user = u && { id: u.id, name: u.name, email: u.email, emailVerified: !!u.emailVerified };
-  const workspace = await c.env.DB.prepare('SELECT id, name FROM workspace WHERE id = ?').bind(c.var.workspaceId).first();
+  const workspace = await c.env.DB.prepare('SELECT id, name, plan FROM workspace WHERE id = ?').bind(c.var.workspaceId).first();
   return c.json({ user, workspace, emailOn: emailOn(c.env), ...((await isAdmin(c.env, c.var.userId)) && { isAdmin: true }) });
 });
 
