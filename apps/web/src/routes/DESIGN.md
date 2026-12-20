@@ -122,3 +122,10 @@ not on this page.
 - Don't add a second accent colour, gradients or glows.
 - Don't use `→` (the font lacks it) or put long explanations on this page.
 - Don't let the Telegram card cover the window on any width.
+
+## Second pass (2026-12-20)
+Each section is now its library part set in with stir's take.mjs and dressed with the app's tokens, under a `.scope-*`
+wrapper in `styles/landing.css` (the hero window's own UI lives in `styles/landing-demo.css`). Header: frosted 72 px bar
+with a burger and full-screen menu on phones (ref-256 #1). Questions: an accessible accordion, a small label as the
+section title, ruled paper behind it on wide screens (ref-256 #4). Footer: brand blurb, three link columns, a legal row and
+a line pointing to GitHub Issues (ref-257 #7). Titles: Schibsted Grotesk 600, reading text 400 in grey (ref-337 #18).

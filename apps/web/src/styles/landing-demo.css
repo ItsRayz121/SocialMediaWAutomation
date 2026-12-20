@@ -1,0 +1,92 @@
+/* The hero window: Quilark Studio at work (the app's own UI, drawn in code). */
+.demo { position: relative; width: 100%; max-width: 1024px; }
+.app { position: relative; margin: 0; border-radius: 24px; background: var(--surface); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent), 0 40px 80px -40px rgba(24, 32, 29, .35); overflow: hidden; text-align: left; }
+.app__bar { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); }
+.app__lights { display: flex; gap: 7px; margin-right: 6px; }
+.app__lights span { width: 11px; height: 11px; border-radius: 99px; background: var(--surface-2); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .14); }
+.app__back { display: inline-flex; color: var(--ink-3); }
+.app__back svg, .app__btn svg { width: 16px; height: 16px; }
+.app__title { font-weight: 650; font-size: .9375rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.app__saved { font-size: .8125rem; color: var(--ink-3); flex-shrink: 0; }
+@media (max-width: 479px) { .app__saved, .app__lights { display: none; } }
+.app__btn { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 10px; font: 600 .8125rem/1 var(--font); background: var(--surface-2); color: var(--ink); }
+.app__btn-go { background: var(--pine); color: var(--pine-ink); }
+.app__btn.is-pressed { transform: scale(.96); filter: brightness(.94); }
+.app__grid { display: grid; grid-template-columns: 1fr; }
+.app__compose { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.app__seg { display: inline-flex; align-self: flex-start; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface-2); }
+.app__seg span { padding: 5px 12px; border-radius: 8px; font-size: .8125rem; font-weight: 600; color: var(--ink-2); }
+.app__seg span[aria-current] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.app__editor { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.app__text { margin: 0; padding: 14px 16px 18px; font-size: 1rem; line-height: 1.7; color: var(--ink); min-height: 168px; }
+.app__foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px; border-top: 1px solid var(--line); }
+.app__count { font-size: .8125rem; font-variant-numeric: tabular-nums; color: var(--ink-3); margin-right: auto; }
+.app__count.over { color: var(--danger); font-weight: 600; }
+
+/* A flagged phrase: marked like a highlighter (ref-247 #12 band), then struck like a pen (ref-359 #1). */
+.flag { border-radius: 2px; padding: 0 .06em; margin: 0 -.06em; -webkit-box-decoration-break: slice; box-decoration-break: slice;
+  background-image: linear-gradient(var(--ink-2), var(--ink-2)), linear-gradient(color-mix(in srgb, var(--mark) 85%, transparent), color-mix(in srgb, var(--mark) 85%, transparent));
+  background-repeat: no-repeat; background-position: 0 55%, 0 0; background-size: 0% 1.5px, 0% 100%;
+  transition: background-size .45s cubic-bezier(.65, 0, .35, 1), color .3s; }
+.flag.is-marked { background-size: 0% 1.5px, 100% 100%; }
+.flag.is-struck { background-size: 100% 1.5px, 100% 100%; color: var(--ink-3); transition: background-size .6s cubic-bezier(.22, 1, .36, 1), color .3s .3s; }
+.flag.is-struck.is-done { background-image: linear-gradient(var(--ink-3), var(--ink-3)), linear-gradient(color-mix(in srgb, var(--mark) 30%, transparent), color-mix(in srgb, var(--mark) 30%, transparent)); }
+/* The editor's capital: a pine T written over the t once the opening is gone. */
+.cap > i { display: none; font-style: normal; color: var(--pine); font-weight: 650; }
+.cap.is-on > i { display: inline; }
+.cap.is-on > .cap__lo { display: none; }
+
+/* Slop meter: the app's own. */
+.app__side { padding: 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.meter__head { display: flex; align-items: baseline; gap: 8px; }
+.meter__label { font-weight: 650; font-size: .9375rem; }
+.meter__score { margin-left: auto; font-weight: 750; font-size: 1.5rem; line-height: 1; font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; transition: color .3s; }
+.meter__score { overflow: hidden; }
+.meter__num { display: inline-block; animation: num-roll .42s cubic-bezier(.25, .8, .25, 1); }
+@keyframes num-roll { from { transform: translateY(60%); opacity: 0; } to { transform: none; opacity: 1; } }
+.meter__word { font-size: .8125rem; color: var(--ink-3); min-width: 3.6em; }
+.meter__bar { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.meter__bar i { display: block; height: 100%; border-radius: inherit; transform-origin: left; transition: transform .5s var(--ease-soft), background-color .3s; }
+.tone-bad { color: var(--danger); } i.tone-bad { background: var(--danger); }
+.tone-mid { color: #8a6d00; } i.tone-mid { background: #c9a227; }
+.tone-ok { color: var(--pine); } i.tone-ok { background: var(--pine); }
+.meter__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: .8125rem; color: var(--ink-2); }
+.meter__list li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; transition: opacity .35s; }
+.meter__list li.is-fixed { color: var(--ink-3); }
+.meter__list li.is-fixed mark { background: transparent; color: var(--ink-3); text-decoration: line-through; }
+.meter__list mark { background: color-mix(in srgb, var(--mark) 70%, transparent); color: var(--ink); padding: 0 4px; border-radius: 4px; font-weight: 600; }
+.meter__more { display: none; }
+
+/* The satellite: the Telegram message the bot sends. */
+.tg { position: relative; margin: -12px 12px 0 auto; width: min(340px, calc(100% - 24px)); z-index: 2; opacity: 0; transform: translateY(16px) scale(.98); transition: opacity .45s var(--ease-soft), transform .6s var(--ease-soft); }
+.tg.is-on { opacity: 1; transform: none; }
+.tg { background: var(--surface); border-radius: 20px 20px 20px 8px; padding: 6px 6px 8px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent), 0 24px 48px -20px rgba(24, 32, 29, .45); }
+.tg .tg__reply { padding: 0 6px; }
+.tg__bubble { background: var(--surface); border-radius: 14px 14px 14px 4px; padding: 10px 10px 8px; font-size: .875rem; line-height: 1.45; }
+.tg__bubble p { margin: 0 0 6px; }
+.tg__bubble p:last-child { margin: 0; }
+.tg__from { display: flex; align-items: center; gap: 6px; color: var(--pine); font-weight: 700; font-size: .8125rem; }
+.tg__from img { border-radius: 4px; }
+.tg__title { font-weight: 700; }
+.tg__meta { color: var(--ink-3); font-size: .8125rem; }
+.tg__keys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 4px; }
+.tg__keys span { text-align: center; padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--surface) 88%, var(--pine)); color: var(--pine); font-weight: 600; font-size: .8125rem; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent); transition: transform .12s, background-color .2s, color .2s; }
+.tg__keys span.is-pressed { transform: scale(.96); background: var(--pine); color: var(--pine-ink); }
+.tg__reply { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: .8125rem; font-weight: 600; color: var(--pine); min-height: 20px; opacity: 0; transition: opacity .3s; }
+.tg__reply.is-on { opacity: 1; }
+.tg__reply svg { width: 14px; height: 14px; }
+.demo__replay { position: absolute; left: 0; bottom: -36px; background: none; border: 0; padding: 8px 4px; font: 500 .875rem var(--font); color: var(--ink-3); cursor: pointer; opacity: 0; transition: opacity .3s, color .15s; text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 1px; }
+.demo__replay.is-on { opacity: 1; }
+@media (hover: hover) { .demo__replay:hover { color: var(--ink); } }
+
+@media (min-width: 820px) {
+  .app__grid { grid-template-columns: minmax(0, 1fr) 300px; }
+  .app__compose { padding: 20px 24px 24px; }
+  .app__side { border-top: 0; border-left: 1px solid var(--line); padding: 20px; }
+  .app__text { font-size: 1.0625rem; min-height: 200px; }
+  .meter__more { display: block; margin-top: auto; padding-top: 14px; border-top: 1px dashed var(--line); font-size: .8125rem; color: var(--ink-3); line-height: 1.5; }
+  .tg { margin: -14px 24px 0 auto; }
+  .demo__replay { bottom: -40px; }
+}
+@media (min-width: 1180px) { .tg { margin-right: -40px; } }
+

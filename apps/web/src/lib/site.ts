@@ -1,6 +1,7 @@
-/** Product facts shown on public pages. Fill CONTACT before going live: Meta and others require a contact. */
+/** Product facts shown on public pages. Contact is the public issue tracker until a dedicated inbox exists. */
 export const SITE = {
   name: 'Quilark',
-  contact: '', // e.g. privacy@yourdomain.com
+  contact: 'https://github.com/ItsRayz121/SocialMediaWAutomation/issues',
+  contactLabel: 'GitHub Issues',
   updated: '19 December 2026',
 };

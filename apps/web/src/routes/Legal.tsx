@@ -21,7 +21,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const Contact = () => (SITE.contact ? <a href={`mailto:${SITE.contact}`}>{SITE.contact}</a> : <>the contact address on this site</>);
+const Contact = () => <a href={SITE.contact} rel="noopener">{SITE.contactLabel}</a>;
 
 export function Privacy() {
   return (
@@ -87,7 +87,7 @@ export function DataDeletion() {
       <h2>Remove one platform</h2>
       <p>Open Channels and remove the channel. To also revoke access on the platform's side, remove the app in that platform's settings (for example Facebook › Settings › Apps and websites).</p>
       <h2>Can't sign in?</h2>
-      <p>Write to <Contact /> from the email on the account and we will delete it.</p>
+      <p>Open an issue on <Contact /> saying you need an account deleted. Don't post your email or other personal details there: we'll reply and arrange it privately.</p>
     </Page>
   );
 }

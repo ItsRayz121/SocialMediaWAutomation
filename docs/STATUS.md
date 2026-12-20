@@ -102,7 +102,11 @@ Phase 8 (so far):
 - All-pages sweep (Playwright, public/demo/worst/empty accounts × 320/375/430/768/1440): no sideways scroll; remaining flags are line-clamp overflow and hidden content (checked in screenshots) and wide one-line title links of 20–21px (pass WCAG 2.5.8 by spacing).
 - Lighthouse mobile (local, Dec 20, after redesign): landing 92/100/100/100 (was 100/100/100/100; total blocking time ~250 ms from the 413 kB main bundle loading before the lazy landing), help 100/100/100/100.
 - Lighthouse mobile (local, Dec 20, final): landing 92/100/100/100 (TBT ~210 ms), help 100/100/100/100.
-- Not done yet: landing performance back to 100 (split the main bundle), claude-security full scan, deploy of these changes, confirm the contact email. npm audit: 4 moderate in build-only deps (vite-plugin-pwa → workbox-build → glob/minimatch).
+- Dec 20, second pass: contact is GitHub Issues (`SITE.contact`, no email published; deletion requests are arranged privately). Every landing section is now its stir library part set in with take.mjs and dressed (header ref-256 #1 with a phone menu, hero ref-207 #2, steps ref-207 #5, networks ref-268 #7, questions ref-256 #4 as an APG accordion, closing ref-268 #10, footer ref-257 #7). check-page: 3 alerts left, all from its own injected style under our CSP (a plain Playwright run logs nothing).
+- Main bundle 133 → 103 KB gzip: AppShell, Home and sign-in load on demand; Home is component-lazy so signed-out visitors no longer fetch it (or Radix). Below-fold landing sections use `content-visibility: auto`.
+- Lighthouse mobile (local, noisy, median of 5): landing ~93–95 / 100 / 100 / 100, help 97/100/100/100. TBT ~200–250 ms is React starting before first paint; reaching 100 needs a prerendered landing served by the Worker to signed-out visitors (not done).
+- ExpoKit not used: it is for Expo / React Native apps, and Quilark is a Vite + React web PWA.
+- Not done yet: claude-security full scan; landing prerender for perf 100. npm audit: 0 in production deps.
 
 ## Open items for later phases
 - Swipe to dismiss/save in Inbox (buttons work now).

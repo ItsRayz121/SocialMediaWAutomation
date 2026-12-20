@@ -217,7 +217,7 @@ export function Help() {
         <Link to="/privacy">Privacy</Link>
         <Link to="/terms">Terms</Link>
         <Link to="/data-deletion">Delete data</Link>
-        {SITE.contact ? <a href={`mailto:${SITE.contact}`}>{SITE.contact}</a> : null}
+        <a href={SITE.contact} rel="noopener">Contact</a>
       </footer>
     </div>
   );

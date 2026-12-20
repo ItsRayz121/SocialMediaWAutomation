@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, Send, Wand2 } from 'lucide-react';
+import { Check, ChevronLeft, Send, Wand2 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { SITE } from '../lib/site';
@@ -55,27 +55,65 @@ function useSeen<T extends HTMLElement>(threshold = 0.35) {
 
 function Topbar() {
   const [scrolled, setScrolled] = useState(false);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 4);
+    const on = () => setScrolled(window.scrollY > 0);
     on();
     window.addEventListener('scroll', on, { passive: true });
-    return () => window.removeEventListener('scroll', on);
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const close = (e: MediaQueryListEvent) => { if (e.matches) setOpen(false); };
+    wide.addEventListener('change', close);
+    return () => { window.removeEventListener('scroll', on); wide.removeEventListener('change', close); };
   }, []);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('keydown', esc);
+    document.documentElement.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', esc); document.documentElement.style.overflow = ''; };
+  }, [open]);
+  const shut = () => setOpen(false);
   return (
-    <header className={`topbar${scrolled ? ' is-scrolled' : ''}`}>
-      <div className="lp-wrap topbar__row">
-        <a className="topbar__mark" href="#main" aria-label={`${SITE.name}, top of page`}>
-          <img src="/icons/icon.svg" alt="" width="28" height="28" />{SITE.name}
-        </a>
-        <nav className="topbar__nav" aria-label="Page">
-          <a className="topbar__link" href="#how">How it works</a>
-          <a className="topbar__link" href="#networks">Networks</a>
-          <a className="topbar__link" href="#questions">Questions</a>
-          <Link className="topbar__link" to="/help">Help</Link>
-        </nav>
-        <Link className="lp-btn lp-btn-quiet topbar__signin" to="/sign-in">Sign in</Link>
-      </div>
-    </header>
+    <div className="scope-header">
+      <header className={`topbar${scrolled ? ' is-scrolled' : ''}${open ? ' is-open' : ''}`}>
+        <div className="topbar__inner">
+          <div className="topbar__row">
+            <a className="brand" href="#main" aria-label={`${SITE.name}, top of page`} onClick={shut}>
+              <img src="/icons/icon.svg" alt="" width="28" height="28" />{SITE.name}
+            </a>
+            <nav className="topbar__nav" aria-label="Page">
+              <a className="topbar__link" href="#how">How it works</a>
+              <a className="topbar__link" href="#networks">Networks</a>
+              <a className="topbar__link" href="#questions">Questions</a>
+              <Link className="topbar__link" to="/help">Help</Link>
+            </nav>
+            <div className="topbar__actions">
+              <Link className="topbar__link topbar__signin" to="/sign-in">Sign in</Link>
+              <Link className="pill" to="/sign-up">Create account</Link>
+            </div>
+            <button className="topbar__burger" type="button" aria-label={open ? 'Close the menu' : 'Open the menu'} aria-expanded={open} aria-controls="lp-menu" onClick={() => setOpen((o) => !o)}><span /></button>
+          </div>
+        </div>
+        <div className="topbar__panel" id="lp-menu" hidden={!open}>
+          <nav className="panel__nav" aria-label="Page">
+            <a className="topbar__link" href="#how" onClick={shut}>How it works</a>
+            <a className="topbar__link" href="#networks" onClick={shut}>Networks</a>
+            <a className="topbar__link" href="#questions" onClick={shut}>Questions</a>
+            <Link className="topbar__link" to="/help">Help</Link>
+          </nav>
+          <div className="panel__auth">
+            <Link className="topbar__link topbar__signin" to="/sign-in">Sign in</Link>
+            <Link className="pill pill--lime" to="/sign-up">Create a free account</Link>
+          </div>
+          <div className="panel__more">
+            <Link to="/privacy">Privacy</Link>
+            <Link to="/terms">Terms</Link>
+            <a href={SITE.contact} rel="noopener">Contact: {SITE.contactLabel}</a>
+          </div>
+        </div>
+        <div className="topbar__glow" aria-hidden="true" />
+      </header>
+    </div>
   );
 }
 
@@ -83,35 +121,36 @@ function Topbar() {
 
 const TITLE: { w: string; mark?: boolean }[] = [
   { w: 'Turn' }, { w: 'the' }, { w: 'news' }, { w: 'into' }, { w: 'posts' }, { w: 'that' }, { w: 'don’t' },
-  { w: 'sound like a bot.', mark: true },
+  { w: 'sound\u00a0', mark: true }, { w: 'like\u00a0', mark: true }, { w: 'a\u00a0', mark: true }, { w: 'bot.', mark: true },
 ];
+
+const TITLE_TEXT = TITLE.map((t) => t.w.replace('\u00a0', ' ').trim()).join(' ');
 
 function Hero() {
   const [ready, setReady] = useState(false);
   useEffect(() => { const id = requestAnimationFrame(() => setReady(true)); return () => cancelAnimationFrame(id); }, []);
   return (
+    <div className="scope-hero">
     <section className={`hero${ready ? ' is-in' : ''}`} aria-labelledby="hero-title">
-      <div className="lp-wrap hero__in">
+      <div className="hero__in">
         <div className="hero__head">
-          <h1 id="hero-title" className="hero__title">
+          <h1 id="hero-title" className="hero__title" aria-label={TITLE_TEXT}>
             {TITLE.map((t, i) => (
-              <span key={i}>
-                <span className={`hero__word js-tip${t.mark ? ' hero__mark' : ''}`} style={{ '--i': i } as CSSProperties}>{t.w}</span>
-                {i < TITLE.length - 1 ? ' ' : ''}
-              </span>
+              <span key={i} className={`hero__word js-tip${t.mark ? ' hero__mark' : ''}`} style={{ '--i': i } as CSSProperties}>{t.w}</span>
             ))}
           </h1>
-          <p className="hero__sub js-blur">
+          <p className="hero__sub js-blur-down">
             Pick the feeds you follow. {SITE.name} writes a version for each network, flags the phrases that make a post read as machine-written, and posts when you approve. Free, with your own AI key.
           </p>
-          <div className="hero__ctas js-blur">
-            <Link className="lp-btn lp-btn-go" to="/sign-up" data-main-action>Create a free account</Link>
-            <a className="lp-btn lp-btn-quiet" href="#how">See how it works</a>
+          <div className="hero__ctas js-blur-down">
+            <Link className="btn btn--dark" to="/sign-up" data-main-action>Create a free account</Link>
+            <a className="btn btn--grey" href="#how">See how it works</a>
           </div>
         </div>
         <Demo started={ready} />
       </div>
     </section>
+    </div>
   );
 }
 
@@ -221,19 +260,21 @@ function Demo({ started }: { started: boolean }) {
 
 function Steps() {
   return (
-    <section className="steps" id="how" aria-labelledby="how-title">
-      <div className="lp-wrap">
-        <div className="lp-head reveal">
-          <h2 id="how-title" className="lp-h2">From feed to post in three steps</h2>
-          <p className="lp-lede">Set it up once. Then approve from your phone, or let a rule post for you.</p>
+    <div className="scope-steps">
+      <section className="perks" id="how" aria-labelledby="how-title">
+        <div className="perks__in">
+          <div className="perks__head reveal">
+            <h2 id="how-title" className="h2">From feed to post in three steps</h2>
+            <p className="lead">Set it up once. Then approve from your phone, or let a rule post for you.</p>
+          </div>
+          <div className="perks__grid">
+            <SourcesCard />
+            <VersionsCard />
+            <QueueCard />
+          </div>
         </div>
-        <div className="steps__grid">
-          <SourcesCard />
-          <VersionsCard />
-          <QueueCard />
-        </div>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }
 
@@ -242,7 +283,7 @@ function Perk({ title, text, children, i, refEl, seen }: { title: string; text: 
     <article className={`perk reveal${seen ? ' is-in' : ''}`} style={{ '--stagger': i } as CSSProperties} ref={refEl}>
       <h3>{title}</h3>
       <p>{text}</p>
-      <div className="perk__stage" aria-hidden><div className="perk__panel">{children}</div></div>
+      <div className="perk__stage" aria-hidden><div className="panel perk__panel">{children}</div></div>
     </article>
   );
 }
@@ -335,18 +376,19 @@ const NETS: Net[] = [
 
 function Networks() {
   return (
-    <section className="nets" id="networks" aria-labelledby="nets-title">
-      <div className="lp-wrap">
-        <div className="lp-head reveal">
-          <h2 id="nets-title" className="lp-h2">Posts to 14 networks, and anywhere else by hand</h2>
-          <p className="lp-lede">What each one needs, before you start.</p>
+    <div className="scope-networks">
+      <section className="versus" id="networks" aria-labelledby="nets-title">
+        <div className="versus__head reveal">
+          <p className="eyebrow">Where it posts</p>
+          <h2 id="nets-title" className="h2">14 networks, and anywhere else by hand</h2>
+          <p className="lede">What each one needs, before you start.</p>
         </div>
-        <div className="versus versus__box reveal">
+        <div className="versus__box reveal zoom">
           <table>
-            <thead><tr><th scope="col">Network</th><th scope="col">How it connects</th><th scope="col">What you need</th></tr></thead>
+            <thead><tr><th scope="col">Network</th><th scope="col"><b>How it connects</b></th><th scope="col" className="us"><b>What you need</b></th></tr></thead>
             <tbody>
               {NETS.map((n) => (
-                <tr key={n.name} className={n.hand ? 'is-hand' : undefined}>
+                <tr key={n.name} className={n.hand ? 'sum' : undefined}>
                   <td>
                     <span className="net">
                       {n.logos.length > 0 && (
@@ -356,15 +398,16 @@ function Networks() {
                     </span>
                   </td>
                   <td>{n.how}</td>
-                  <td>{n.need}</td>
+                  <td className="us">{n.need}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="nets__note reveal">Network names and logos belong to their owners. {SITE.name} isn’t made or endorsed by any of them. Step-by-step setup for each one is in <Link to="/help#channels">Help</Link>.</p>
-      </div>
-    </section>
+        <div className="versus__more reveal"><span className="versus__slot"><Link to="/help#channels">Setup steps for each network</Link></span></div>
+        <p className="versus__note">Network names and logos belong to their owners. {SITE.name} isn’t made or endorsed by any of them.</p>
+      </section>
+    </div>
   );
 }
 
@@ -375,7 +418,8 @@ const QA: { q: string; a: ReactNode }[] = [
     q: 'What is the slop score?',
     a: <>
       <p>A count of the habits that make a post read as machine-written: stock words like <mark>delve</mark> or <mark>game-changer</mark>, openers like “In today’s world”, “It’s not just X, it’s Y”, sign-offs like “Thoughts?”, and piles of hashtags, emoji or exclamation marks.</p>
-      <p>Each find adds points. Under 10 is clean, 60 and over is heavy. It runs in your browser as you type, and Unslop rewrites the draft with your AI model.</p>
+      <div className="hint"><b>Scale</b><div>Each find adds points. Under 10 is clean, 60 and over is heavy.</div></div>
+      <p>It runs in your browser as you type, and Unslop rewrites the draft with your AI model.</p>
     </>,
   },
   {
@@ -401,70 +445,100 @@ const QA: { q: string; a: ReactNode }[] = [
 ];
 
 function Questions() {
+  const [open, setOpen] = useState<Set<number>>(() => new Set([0]));
+  const toggle = (i: number) => setOpen((o) => { const n = new Set(o); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   return (
-    <section className="faq" id="questions" aria-labelledby="faq-title">
-      <div className="lp-wrap">
-        <div className="lp-head reveal"><h2 id="faq-title" className="lp-h2">Questions</h2></div>
+    <div className="scope-questions">
+      <section className="faq" id="questions" aria-labelledby="faq-title">
+        <h2 id="faq-title" className="eyebrow">Questions</h2>
         <div className="faq__box">
-          {QA.map((x, i) => (
-            <details className="faq__item reveal" key={x.q} open={i === 0} style={{ '--stagger': Math.min(i, 4) } as CSSProperties}>
-              <summary><h3>{x.q}</h3><span className="faq__chev" aria-hidden><ChevronDown /></span></summary>
-              <div className="faq__a">{x.a}</div>
-            </details>
-          ))}
+          <ul>
+            {QA.map((x, i) => {
+              const on = open.has(i);
+              return (
+                <li className={`faq__item reveal${on ? ' is-open' : ''}`} key={x.q} style={{ '--stagger': Math.min(i, 4) } as CSSProperties}>
+                  <h3 className="faq__h">
+                    <button type="button" className="faq__q" id={`faq-q-${i}`} aria-expanded={on} aria-controls={`faq-a-${i}`} onClick={() => toggle(i)}>
+                      <span className="faq__label">{x.q}</span>
+                      <span className="faq__chev" aria-hidden><svg width="12" height="7" fill="none"><path stroke="currentColor" d="m1 1 4.27 4.29a1 1 0 0 0 1.41 0L11 1" /></svg></span>
+                    </button>
+                  </h3>
+                  <div className="faq__a" id={`faq-a-${i}`} role="region" aria-labelledby={`faq-q-${i}`}>{x.a}</div>
+                </li>
+              );
+            })}
+          </ul>
         </div>
         <p className="faq__more">More in <Link to="/help">Help</Link>.</p>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }
 
 function Finale() {
   return (
-    <section className="finale" aria-labelledby="finale-title">
-      <div className="finale__glow" aria-hidden />
-      <div className="lp-wrap finale__in">
-        <h2 id="finale-title">Your next post, minus the filler.</h2>
-        <p className="finale__text">A free account, your own AI key, and the networks you already use.</p>
-        <div className="finale__acts"><Link className="lp-btn lp-btn-go" to="/sign-up">Create a free account</Link></div>
-        <p className="finale__fine">Already have one? <Link to="/sign-in">Sign in</Link></p>
-      </div>
-    </section>
+    <div className="scope-closing">
+      <section className="finale" aria-labelledby="finale-title">
+        <div className="finale__glow" aria-hidden />
+        <div className="finale__in">
+          <p className="finale__kicker">Free, with your own AI key</p>
+          <h2 id="finale-title">Your next post, minus the filler.</h2>
+          <p className="finale__text">Bring the feeds you read and the networks you already use. Approve from your phone.</p>
+          <div className="finale__acts">
+            <Link className="finale__go" to="/sign-up">Create a free account</Link>
+            <Link className="finale__see" to="/help">Read the guide</Link>
+          </div>
+          <p className="finale__fine">Already have one? <Link to="/sign-in">Sign in</Link></p>
+        </div>
+      </section>
+    </div>
   );
 }
 
 function Footer() {
   return (
-    <footer className="foot">
-      <div className="lp-wrap">
-        <div className="foot__grid">
-          <div className="foot__brand">
-            <span className="topbar__mark"><img src="/icons/icon.svg" alt="" width="28" height="28" />{SITE.name}</span>
-            <p>{SITE.name} turns the news you follow into posts for every network, and flags AI filler before anything goes out. Say it “quill-lark”.</p>
+    <div className="scope-footer">
+      <footer className="footer">
+        <div className="wrap footer__inner">
+          <div className="footer__grid">
+            <div className="footer__about">
+              <a className="brand" href="#main" aria-label={`${SITE.name}, top of page`}>
+                <img className="brand__mark" src="/icons/icon.svg" alt="" width="24" height="24" />
+                <span className="brand__word">{SITE.name}</span>
+              </a>
+              <p className="footer__pitch">{SITE.name} turns the news you follow into posts for every network, and flags AI filler before anything goes out. Say it “quill-lark”.</p>
+            </div>
+            <nav className="footer__col" aria-labelledby="foot-product">
+              <h2 className="footer__heading" id="foot-product">Product</h2>
+              <ul>
+                <li><a href="#how">How it works</a></li>
+                <li><a href="#networks">Networks</a></li>
+                <li><a href="#questions">Questions</a></li>
+              </ul>
+            </nav>
+            <nav className="footer__col" aria-labelledby="foot-start">
+              <h2 className="footer__heading" id="foot-start">Get started</h2>
+              <ul>
+                <li><Link to="/sign-up">Create an account</Link></li>
+                <li><Link to="/sign-in">Sign in</Link></li>
+                <li><Link to="/help">Help</Link></li>
+              </ul>
+            </nav>
+            <nav className="footer__col" aria-labelledby="foot-legal">
+              <h2 className="footer__heading" id="foot-legal">Your data</h2>
+              <ul>
+                <li><Link to="/privacy">Privacy</Link></li>
+                <li><Link to="/data-deletion">Delete your data</Link></li>
+              </ul>
+            </nav>
           </div>
-          <nav aria-labelledby="foot-product">
-            <h2 id="foot-product">Product</h2>
-            <ul>
-              <li><a href="#how">How it works</a></li>
-              <li><a href="#networks">Networks</a></li>
-              <li><a href="#questions">Questions</a></li>
-              <li><Link to="/help">Help</Link></li>
-            </ul>
-          </nav>
-          <nav aria-labelledby="foot-legal">
-            <h2 id="foot-legal">Legal</h2>
-            <ul>
-              <li><Link to="/privacy">Privacy</Link></li>
-              <li><Link to="/terms">Terms</Link></li>
-              <li><Link to="/data-deletion">Delete your data</Link></li>
-            </ul>
-          </nav>
+          <div className="footer__base">
+            <p className="footer__copy">© 2026 {SITE.name}</p>
+            <div className="footer__legal"><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link></div>
+            <p className="footer__aside">A question or a bug? <a href={SITE.contact} rel="noopener">Open an issue on {SITE.contactLabel}</a>.</p>
+          </div>
         </div>
-        <div className="foot__base">
-          <span>© 2026 {SITE.name}</span>
-          {SITE.contact ? <a href={`mailto:${SITE.contact}`}>{SITE.contact}</a> : <span data-provisional>[contact email to be confirmed]</span>}
-        </div>
-      </div>
-    </footer>
+      </footer>
+    </div>
   );
 }
