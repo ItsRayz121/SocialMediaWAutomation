@@ -110,7 +110,9 @@ Phase 8 (so far):
   - Rulings: `_headers` doesn't apply to Worker responses (Cloudflare docs), so `/` sets the same CSP and headers itself; a test keeps them equal to `public/_headers`. The CSP blocks `style=""` attributes in static HTML, so the landing's per-item delays and widths moved to `landing.css` (nth-child); the prerender fails the build if a style attribute comes back. `/index.html` is always the app, because the service worker precaches it as its shell (it was caching the landing page). Service worker: `directoryIndex` off and `/` denylisted, so `/` always reaches the Worker; the installed app starts at `/?app`, which still works offline. The landing page doesn't register the service worker (~100 ms long task); the app does.
   - Free-plan cost: every `/` visit is now one Worker request (before: a free static asset). CPU is a cookie regex plus one asset fetch (~1 ms). Even 10,000 bot hits a day is 10% of the 100,000 requests/day limit; the crons use 576/day.
   - Lighthouse mobile (local, 5 runs): landing 97/96/100/99/100 performance (median 99, was 93–95), 100/100/100 for the rest; TBT 20–230 ms. What's left is the first layout of the page (~400 ms at 4× CPU), spread across all sections; removing any one section or the fonts, filters, 3D or text-wrap changed nothing measurable.
-- Not done yet: claude-security full scan. npm audit: 0 in production deps.
+- Prebuilt landing deployed 2026-12-20 12:22 UTC (Worker version 05e7e2a3); live `/` returns landing.html with the CSP headers.
+- Telegram checked 2026-12-20: the Worker registered the webhook itself (`app_setting.tg_webhook` is written only after `setWebhook` succeeds), unsigned webhook calls get 403, bot is @quilark_Bot. No chat linked yet: Settings → Telegram → send the code to the bot.
+- Not done yet: claude-security full scan (needs the Workflow tool: enable "Dynamic workflows" in /config, new session). npm audit: 0 in production deps.
 
 ## Open items for later phases
 - Swipe to dismiss/save in Inbox (buttons work now).
