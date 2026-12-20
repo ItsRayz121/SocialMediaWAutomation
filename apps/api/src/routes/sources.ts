@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import {
-  assertPublicUrl, discoverSource, fillTemplate, maskSecret, matchesKeywords, parseKeywords, searchCatalog,
+  assertPublicUrl, discoverSource, fillTemplate, maskSecret, matchesKeywords, parseKeywords, searchCatalog, seedsFor, topTerms,
   UnsafeUrlError, type CatalogSource,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
@@ -94,6 +94,41 @@ sources.get('/catalog', async (c) => {
 sources.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(`${SELECT_WS} WHERE ws.workspace_id = ? ORDER BY ws.created_at DESC`).bind(c.var.workspaceId).all<WsSourceRow>();
   return c.json({ sources: results.map(toPublic) });
+});
+
+/**
+ * Word suggestions for Keywords / Hide words: common words in a source's latest headlines (`id` = one of mine,
+ * `catalogId` = a catalogue source, nothing = all of mine), plus starter words from its catalogue topics.
+ * Only public sources and the workspace's own are read.
+ */
+sources.get('/sources/terms', async (c) => {
+  const ws = c.var.workspaceId;
+  const id = str(c.req.query('id'));
+  const catalogId = str(c.req.query('catalogId'));
+  let titles: { title: string }[] = [];
+  let topics: string[] = [];
+  if (id) {
+    const row = await c.env.DB.prepare('SELECT ws.source_id, s.catalog_id FROM workspace_source ws JOIN source s ON s.id = ws.source_id WHERE ws.id = ? AND ws.workspace_id = ?')
+      .bind(id, ws).first<{ source_id: string; catalog_id: string | null }>();
+    if (!row) return c.json({ error: 'Not found' }, 404);
+    topics = (row.catalog_id && CATALOG_BY_ID.get(row.catalog_id)?.topics) || [];
+    titles = (await c.env.DB.prepare('SELECT title FROM item WHERE source_id = ? ORDER BY sort_at DESC LIMIT 200').bind(row.source_id).all<{ title: string }>()).results;
+  } else if (catalogId) {
+    const cat = CATALOG_BY_ID.get(catalogId);
+    if (!cat) return c.json({ error: 'Unknown source.' }, 400);
+    topics = cat.topics;
+    if (!cat.params?.length && cat.cost === 'free') {
+      titles = (await c.env.DB.prepare(
+        'SELECT i.title FROM item i JOIN source s ON s.id = i.source_id WHERE s.url = ? AND s.owner_workspace_id IS NULL ORDER BY i.sort_at DESC LIMIT 200',
+      ).bind(cat.url).all<{ title: string }>()).results;
+    }
+  } else {
+    titles = (await c.env.DB.prepare(
+      `SELECT i.title FROM item i JOIN workspace_source ws ON ws.source_id = i.source_id
+       WHERE ws.workspace_id = ? AND ws.enabled = 1 ORDER BY i.sort_at DESC LIMIT 300`,
+    ).bind(ws).all<{ title: string }>()).results;
+  }
+  return c.json({ terms: topTerms(titles.map((r) => r.title)), seeds: seedsFor(topics) });
 });
 
 sources.post('/sources/connect', async (c) => {

@@ -4,6 +4,8 @@ import type { AppEnv } from '../env';
 import { audit } from '../data/audit';
 import { keysRepo, toPublic } from '../data/keys';
 import { allow } from '../data/rate-limit';
+import { PLATFORM_KEY } from '../data/platform-ai';
+import { usageThisMonth } from '../data/usage';
 
 export const keys = new Hono<AppEnv>();
 
@@ -41,8 +43,8 @@ function validateNew(body: any): { ok: true; value: { provider: ProviderId; labe
 keys.get('/providers', (c) => c.json({ providers: Object.values(PROVIDERS) }));
 
 keys.get('/keys', async (c) => {
-  const { results } = await keysRepo.list(c.env, c.var.workspaceId);
-  return c.json({ keys: results.map(toPublic) });
+  const [{ results }, usage] = await Promise.all([keysRepo.list(c.env, c.var.workspaceId), usageThisMonth(c.env, c.var.workspaceId)]);
+  return c.json({ keys: results.map((r) => ({ ...toPublic(r), usage: usage[r.id] ?? null })), platformUsage: usage[PLATFORM_KEY] ?? null });
 });
 
 keys.post('/keys', async (c) => {
@@ -94,15 +96,5 @@ keys.post('/keys/:id/test', async (c) => {
     const status = e instanceof ProviderError ? e.status : 0;
     const message = e instanceof ProviderError ? e.message : 'Could not reach provider.';
     return c.json({ ok: false, status, error: message });
-  }
-});
-
-keys.get('/keys/:id/models', async (c) => {
-  const cfg = await withConfig(c, c.req.param('id'));
-  if (!cfg) return c.json(bad('Not found'), 404);
-  try {
-    return c.json({ models: await listModels(cfg) });
-  } catch (e) {
-    return c.json(bad(e instanceof ProviderError ? e.message : 'Could not reach provider.'), 502);
   }
 });

@@ -6,7 +6,7 @@ const headers = (cfg: ProviderConfig) => ({ 'x-api-key': cfg.apiKey, 'anthropic-
 
 export async function anthropicListModels(cfg: ProviderConfig): Promise<ModelInfo[]> {
   const data = await callJson(`${BASE}/models?limit=100`, { headers: headers(cfg) }, cfg.apiKey);
-  return (data?.data ?? []).map((m: any) => ({ id: String(m.id), label: String(m.display_name ?? m.id) }));
+  return (data?.data ?? []).map((m: any) => ({ id: String(m.id), label: String(m.display_name ?? m.id), kind: 'text' as const }));
 }
 
 export async function anthropicGenerate(cfg: ProviderConfig, req: GenerateRequest): Promise<GenerateResult> {

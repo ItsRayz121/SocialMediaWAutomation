@@ -60,8 +60,8 @@ export function Help() {
           <Topic id="start" title="Get started">
             <p>Five steps from a new account to your first post.</p>
             <ol className="help-steps">
-              <li><b>Add an AI key.</b> Go to <Link to="/keys">AI keys</Link> and paste a key from any provider you use. Groq, Google Gemini and Cloudflare Workers AI have free tiers.</li>
-              <li><b>Pick your models.</b> In <Link to="/models">Models</Link>, choose which model writes drafts, which one runs Unslop, and (optional) which one makes images. Add a backup model in case the first one fails.</li>
+              <li><b>AI is ready.</b> {SITE.name} free writes drafts with no key, up to a daily limit. For more, go to <Link to="/keys">AI keys</Link> and paste a key from any provider you use. Groq, Google Gemini, OpenRouter and Cloudflare Workers AI have free tiers.</li>
+              <li><b>Pick your models.</b> In <Link to="/models">Models</Link>, search the models your key offers for each step: Write, Unslop and Images. Only models that fit the step are listed. Tap the lightning icon to test one. Add a backup in case the first one fails.</li>
               <li><b>Follow some sources.</b> In <Link to="/sources">Sources</Link>, pick from the catalogue or paste a link. New items arrive in your <Link to="/inbox">Inbox</Link>.</li>
               <li><b>Write a draft.</b> Tap Draft on an Inbox item. {SITE.name} writes a version for each network you pick, in <Link to="/studio">Studio</Link>.</li>
               <li><b>Connect a channel and publish.</b> Add one in <Link to="/channels">Channels</Link>, then Publish from the draft. No channel yet? Share by hand from any draft.</li>
@@ -106,7 +106,7 @@ export function Help() {
             <ul>
               <li><b>Stock:</b> search Openverse and Wikimedia Commons, plus Pexels, Pixabay and Unsplash when the server has their keys. Each pick keeps its creator, licence and credit line.</li>
               <li><b>Cards:</b> make a text card in your colours, sized for each network.</li>
-              <li><b>AI images:</b> made with your own key, using the image model you picked in Models.</li>
+              <li><b>AI images:</b> a few a day with {SITE.name} free, or with your own key and the image model you picked in Models.</li>
               <li><b>Uploads:</b> PNG, JPEG, WebP or GIF up to 1.5 MB each, 40 files at a time. Files are removed after 30 days unless a scheduled post uses them.</li>
               <li>Instagram, Pinterest and TikTok need an image to post. Instagram needs a JPEG.</li>
             </ul>
@@ -197,7 +197,9 @@ export function Help() {
           <Topic id="ai" title="AI keys and models">
             <ul>
               <li>Supported: OpenAI, Anthropic, Google Gemini, Groq, Mistral, xAI, DeepSeek, OpenRouter, Together AI, Fireworks, Cloudflare Workers AI, or any OpenAI-compatible endpoint.</li>
-              <li>Each step (Write, Unslop, Images) has a chain of models. If the first fails, the next one runs.</li>
+              <li><b>{SITE.name} free</b> needs no key: a built-in model with a daily limit per workspace (25 drafts and 4 images), reset at 00:00 UTC.</li>
+              <li>Each step (Write, Unslop, Images) has a chain of models. If the first fails, the next one runs. Models lists only what fits each step, marks free ones, and has a Free only filter. Free marks are a guide: providers change their free tiers often.</li>
+              <li>AI keys shows how many calls and tokens each key used this month, as the provider reports them.</li>
               <li>Keys are encrypted before they are stored, never shown again and never put into prompts. Text from feeds is passed to the AI as quoted material it is told not to follow.</li>
               <li>Any cost of using the AI is on your account with that provider.</li>
             </ul>

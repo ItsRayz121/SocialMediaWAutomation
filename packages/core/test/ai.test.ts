@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { listModels, generateText, runWithFallback, ProviderError, PROVIDERS } from '../src/ai';
+import { listModels, generateText, runWithFallback, ProviderError, PROVIDERS, modelsForStep, kindFromName, keyFreeTier } from '../src/ai';
 import { UnsafeUrlError } from '../src/net';
 
 const KEY = ['sk', 'test', 'abcdefgh12345678'].join('-'); // fake
@@ -36,7 +36,7 @@ describe('openai-compatible', () => {
     const models = await listModels({ provider: 'groq', apiKey: KEY });
     expect(calls[0]!.url).toBe('https://api.groq.com/openai/v1/models');
     expect(header(calls[0]!, 'authorization')).toBe(`Bearer ${KEY}`);
-    expect(models).toEqual([{ id: 'llama-3.3-70b', label: 'llama-3.3-70b' }]);
+    expect(models).toEqual([{ id: 'llama-3.3-70b', label: 'llama-3.3-70b', kind: 'text', free: true }]);
   });
   it('generates text via chat/completions', async () => {
     const calls = mockFetch(() => json({ choices: [{ message: { content: 'Hello' } }], usage: { prompt_tokens: 3, completion_tokens: 1 } }));
@@ -68,6 +68,50 @@ describe('openai-compatible', () => {
   });
 });
 
+describe('model kinds', () => {
+  it('sorts OpenRouter models by output and price, and spots free keys', async () => {
+    mockFetch((url) => url.endsWith('/key')
+      ? json({ data: { is_free_tier: true } })
+      : json({ data: [
+        { id: 'meta/llama:free', architecture: { output_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } },
+        { id: 'openai/gpt-x', architecture: { output_modalities: ['text'] }, pricing: { prompt: '0.000002', completion: '0.000008' } },
+        { id: 'google/gemini-image', architecture: { output_modalities: ['image', 'text'] }, pricing: { prompt: '0.0000003', completion: '0.0000025' } },
+        { id: 'openai/text-embedding-3', architecture: { output_modalities: ['embeddings'] } },
+      ] }));
+    const cfg = { provider: 'openrouter' as const, apiKey: KEY };
+    const all = await listModels(cfg);
+    expect(modelsForStep(all, 'text').map((m) => [m.id, m.free])).toEqual([['meta/llama:free', true], ['openai/gpt-x', false]]);
+    expect(modelsForStep(all, 'image').map((m) => m.id)).toEqual(['google/gemini-image']);
+    expect(await keyFreeTier(cfg)).toBe(true);
+  });
+  it('reads Together’s bare array and its type field', async () => {
+    mockFetch(() => json([
+      { id: 'meta-llama/Llama-3.3-70B', type: 'chat' },
+      { id: 'black-forest-labs/FLUX.1-schnell', type: 'image' },
+      { id: 'BAAI/bge-large', type: 'embedding' },
+    ]));
+    const all = await listModels({ provider: 'together', apiKey: KEY });
+    expect(modelsForStep(all, 'text').map((m) => m.id)).toEqual(['meta-llama/Llama-3.3-70B']);
+    expect(modelsForStep(all, 'image').map((m) => m.id)).toEqual(['black-forest-labs/FLUX.1-schnell']);
+  });
+  it('guesses kinds from names when the list says nothing', () => {
+    expect(kindFromName('gpt-image-1')).toBe('image');
+    expect(kindFromName('whisper-large-v3')).toBe('other');
+    expect(kindFromName('text-embedding-3-small')).toBe('other');
+    expect(kindFromName('llama-3.3-70b-versatile')).toBe('text');
+  });
+  it('lists Gemini Imagen models for images only', async () => {
+    mockFetch(() => json({ models: [
+      { name: 'models/imagen-4.0-generate', displayName: 'Imagen 4', supportedGenerationMethods: ['predict'] },
+      { name: 'models/gemini-2.5-flash', displayName: 'Flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.5-flash-preview-tts', displayName: 'TTS', supportedGenerationMethods: ['generateContent'] },
+    ] }));
+    const all = await listModels({ provider: 'gemini', apiKey: KEY });
+    expect(modelsForStep(all, 'image').map((m) => m.id)).toEqual(['imagen-4.0-generate']);
+    expect(modelsForStep(all, 'text').map((m) => [m.id, m.free])).toEqual([['gemini-2.5-flash', true]]);
+  });
+});
+
 describe('anthropic', () => {
   it('sends x-api-key and version, parses content blocks', async () => {
     const calls = mockFetch(() => json({ content: [{ type: 'text', text: 'Hi' }, { type: 'text', text: ' there' }], usage: { input_tokens: 4, output_tokens: 2 } }));
@@ -81,7 +125,7 @@ describe('anthropic', () => {
   });
   it('lists models', async () => {
     mockFetch(() => json({ data: [{ id: 'claude-x', display_name: 'Claude X' }] }));
-    expect(await listModels({ provider: 'anthropic', apiKey: KEY })).toEqual([{ id: 'claude-x', label: 'Claude X' }]);
+    expect(await listModels({ provider: 'anthropic', apiKey: KEY })).toEqual([{ id: 'claude-x', label: 'Claude X', kind: 'text' }]);
   });
 });
 
@@ -100,7 +144,7 @@ describe('gemini', () => {
       { name: 'models/gemini-x', displayName: 'Gemini X', supportedGenerationMethods: ['generateContent'] },
       { name: 'models/embed', displayName: 'Embed', supportedGenerationMethods: ['embedContent'] },
     ] }));
-    expect(await listModels({ provider: 'gemini', apiKey: KEY })).toEqual([{ id: 'gemini-x', label: 'Gemini X' }]);
+    expect(await listModels({ provider: 'gemini', apiKey: KEY })).toEqual([{ id: 'gemini-x', label: 'Gemini X', kind: 'text' }]);
   });
 });
 

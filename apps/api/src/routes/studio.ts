@@ -6,6 +6,7 @@ import {
 import type { AppEnv, Env } from '../env';
 import library from '../../../../catalog/prompts/text.json';
 import { loadChain } from '../data/chains';
+import { recordUsage } from '../data/usage';
 import { allow } from '../data/rate-limit';
 import { newId, now } from '../ids';
 
@@ -249,6 +250,7 @@ studio.post('/drafts/:id/generate', async (c) => {
   });
   try {
     const out = await runWithFallback(await loadChain(c.env, c.var.workspaceId, 'draft'), req);
+    await recordUsage(c.env, c.var.workspaceId, out.used.keyId, out.usage);
     return c.json({ text: out.text.trim(), used: out.used, failures: out.failures.map(({ provider, model, status, error }) => ({ provider, model, status, error })) });
   } catch (e) {
     const r = aiError(e);
@@ -266,10 +268,10 @@ studio.post('/drafts/:id/rewrite', async (c) => {
   if (!(await allow(c.env, `gen:${c.var.workspaceId}`, 20, 60_000))) return c.json({ error: 'Too many requests. Try again in a minute.' }, 429);
   const style = await getStyle(c.env, c.var.workspaceId);
   const before = lintText(text, { platform: body.platform, banned: style.banned });
-  let chain = await loadChain(c.env, c.var.workspaceId, 'unslop');
-  if (!chain.length) chain = await loadChain(c.env, c.var.workspaceId, 'draft');
+  const chain = await loadChain(c.env, c.var.workspaceId, 'unslop'); // falls back to Write's chain
   try {
     const out = await runWithFallback(chain, buildRewriteRequest({ text, lint: before, platform: body.platform, houseStyle: style.houseStyle }));
+    await recordUsage(c.env, c.var.workspaceId, out.used.keyId, out.usage);
     const rewritten = out.text.trim();
     const after = lintText(rewritten, { platform: body.platform, banned: style.banned });
     return c.json({ text: rewritten, used: out.used, before: before.score, after: after.score });

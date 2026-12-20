@@ -6,6 +6,8 @@ import {
 import type { AppEnv, Env } from '../env';
 import library from '../../../../catalog/prompts/image.json';
 import { loadChain, readChain } from '../data/chains';
+import { recordUsage } from '../data/usage';
+import { platformReady } from '../data/platform-ai';
 import { safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { newId, now } from '../ids';
@@ -50,7 +52,7 @@ media.get('/images/providers', async (c) => {
   const chain = await readChain(c.env, c.var.workspaceId, 'image');
   return c.json({
     stock: Object.values(STOCK_PROVIDERS).filter((p) => available(c.env, p.id)).map(({ id, name, terms }) => ({ id, name, terms })),
-    ai: chain.length > 0,
+    ai: chain.length > 0 || platformReady(c.env),
     prompts: IMAGE_PROMPTS,
   });
 });
@@ -157,13 +159,14 @@ media.post('/media/generate', async (c) => {
   const failures: string[] = [];
   for (const link of chain) {
     try {
-      const out = await generateImage(link.cfg, { model: link.model, prompt: text, aspect });
-      if (out.bytes.byteLength > MAX_FILE) { failures.push(`${link.cfg.provider}: image too large`); continue; }
+      const out = link.image ? await link.image(text, aspect) : await generateImage(link.cfg, { model: link.model, prompt: text, aspect });
+      await recordUsage(c.env, c.var.workspaceId, link.keyId);
+      if (out.bytes.byteLength > MAX_FILE) { failures.push(`${link.label ?? link.cfg.provider}: image too large`); continue; }
       const row = await storeBlob(c.env, c.var.workspaceId, 'ai', out.bytes, out.mime, subject.slice(0, 200));
       return c.json(mediaOut(row), 201);
     } catch (e) {
       // ProviderError messages are already redacted against the key.
-      failures.push(`${link.cfg.provider}/${link.model}: ${e instanceof ProviderError ? e.message : 'failed'}`);
+      failures.push(`${link.label ?? link.cfg.provider}/${link.model}: ${e instanceof ProviderError ? e.message : 'failed'}`);
     }
   }
   return c.json({ error: `All image models failed. ${failures.join('; ')}`.slice(0, 600) }, 502);

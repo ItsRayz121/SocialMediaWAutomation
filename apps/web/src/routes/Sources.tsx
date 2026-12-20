@@ -1,9 +1,11 @@
+import { topTerms } from '@autopilot/core';
 import { Check, Globe, Newspaper, Pencil, Plus, RotateCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CostChip } from '../components/CostChip';
 import { Field } from '../components/Field';
 import { HelpTip } from '../components/HelpTip';
 import { Sheet } from '../components/Sheet';
+import { TagInput } from '../components/TagInput';
 import { useToast } from '../components/Toast';
 import { api, type CatalogSource, type Discovered, type MySource } from '../lib/api';
 import { ago, keywords } from '../lib/time';
@@ -213,14 +215,31 @@ function Catalogue({ onConnect, onAdded }: { onConnect: (s: CatalogSource) => vo
   );
 }
 
-function KeywordFields({ include = [], exclude = [] }: { include?: string[]; exclude?: string[] }) {
+// Common filler in feeds that people usually hide.
+const HIDE_SEEDS = ['sponsored', 'deal', 'deals', 'podcast', 'opinion', 'quiz', 'horoscope', 'giveaway', 'live blog', 'newsletter'];
+
+/**
+ * Keywords and Hide words as tap-to-add chips. Suggestions: common words in the source's latest headlines
+ * (`query` asks the server; `titles` are counted here when the source isn't saved yet) plus topic starters.
+ */
+function KeywordFields({ include = [], exclude = [], query, titles }: { include?: string[]; exclude?: string[]; query?: string; titles?: string[] }) {
+  const [terms, setTerms] = useState<string[]>(() => (titles ? topTerms(titles) : []));
+  const [seeds, setSeeds] = useState<string[]>([]);
+  useEffect(() => {
+    if (query === undefined) return;
+    let live = true;
+    api<{ terms: string[]; seeds: string[] }>(`/api/sources/terms?${query}`)
+      .then((r) => { if (live) { setTerms(r.terms); setSeeds(r.seeds); } })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [query]);
   return (
     <>
-      <Field label="Keywords" help={KEYWORD_HELP} hint="Comma separated. Optional.">
-        <input className="input" name="include" defaultValue={include.join(', ')} autoCapitalize="off" />
+      <Field label="Keywords" help={KEYWORD_HELP} hint="Optional. Tap a suggestion or type your own.">
+        <TagInput name="include" label="Keywords" defaultValue={include} suggestions={[...terms, ...seeds]} />
       </Field>
-      <Field label="Hide words" help={EXCLUDE_HELP} hint="Comma separated. Optional.">
-        <input className="input" name="exclude" defaultValue={exclude.join(', ')} autoCapitalize="off" />
+      <Field label="Hide words" help={EXCLUDE_HELP} hint="Optional.">
+        <TagInput name="exclude" label="Hide words" defaultValue={exclude} suggestions={HIDE_SEEDS} />
       </Field>
     </>
   );
@@ -266,7 +285,7 @@ function Connect({ src, onDone }: { src: CatalogSource; onDone: () => void }) {
           <input className="input" name="apiKey" type="password" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
         </Field>
       )}
-      <KeywordFields />
+      <KeywordFields query={`catalogId=${encodeURIComponent(src.id)}`} />
       {error && <p className="field-error" role="alert">{error}</p>}
       <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button>
     </form>
@@ -316,7 +335,7 @@ function AddUrl({ onDone }: { onDone: () => void }) {
           <Field label="Name">
             <input className="input" name="label" defaultValue={found.title} maxLength={80} required />
           </Field>
-          <KeywordFields />
+          <KeywordFields titles={found.items.map((i) => i.title)} />
           {error && <p className="field-error" role="alert">{error}</p>}
           <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Saving…' : 'Add source'}</button>
         </form>
@@ -334,7 +353,7 @@ function Edit({ s, onDone }: { s: MySource; onDone: () => void }) {
   return (
     <form className="stack" onSubmit={onSubmit}>
       <Field label="Name"><input className="input" name="label" defaultValue={s.label} maxLength={80} required /></Field>
-      <KeywordFields include={s.include} exclude={s.exclude} />
+      <KeywordFields include={s.include} exclude={s.exclude} query={`id=${encodeURIComponent(s.id)}`} />
       {s.masked && (
         <Field label="Replace API key" hint="Optional.">
           <input className="input" name="apiKey" type="password" placeholder={s.masked} autoComplete="off" spellCheck={false} />

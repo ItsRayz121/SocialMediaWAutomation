@@ -37,9 +37,15 @@ export interface GenerateResult {
   usage?: { input: number; output: number };
 }
 
+export type ModelKind = 'text' | 'image' | 'other';
+
 export interface ModelInfo {
   id: string;
   label: string;
+  /** What the model makes. Missing means unknown (treated as text). */
+  kind?: ModelKind;
+  /** Best guess that it runs on the provider's free tier. Missing means unknown. */
+  free?: boolean;
 }
 
 export class ProviderError extends Error {

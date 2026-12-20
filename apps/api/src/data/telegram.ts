@@ -72,3 +72,39 @@ export async function ensureWebhook(env: Env): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * A Telegram channel that posts with the app's own bot instead of the user's. Allowed only for the workspace's
+ * linked Telegram account, and for a channel or group only when that account is its creator or an admin and the bot
+ * is in it. Returns the config to store (`owner` ties it to the linked account) and a display name.
+ */
+export async function appBotChannel(env: Env, ws: string, chatId: string): Promise<{ config: Record<string, string>; account: string }> {
+  if (!env.TG_BOT_TOKEN) throw new Error('The Quilark bot isn’t set up on this server. Add your own bot token.');
+  const link = await linkedChat(env, ws);
+  if (!link) throw new Error('Link Telegram in Settings first, or add your own bot token.');
+  const token = env.TG_BOT_TOKEN;
+  if (chatId === 'me') {
+    return { config: { chatId: link.chat_id, via: 'app', owner: link.chat_id }, account: link.username ? `@${link.username}` : 'Your Telegram chat' };
+  }
+  let you: { status?: string };
+  try {
+    you = await tgCall<{ status: string }>(token, 'getChatMember', { chat_id: chatId, user_id: Number(link.chat_id) });
+  } catch {
+    throw new Error('The Quilark bot can’t see that chat. Add it to the channel or group as an admin first.');
+  }
+  if (you.status !== 'creator' && you.status !== 'administrator') throw new Error('Only an admin of that channel or group can post to it here.');
+  const botId = Number(token.split(':')[0]);
+  const bot = await tgCall<{ status: string; can_post_messages?: boolean }>(token, 'getChatMember', { chat_id: chatId, user_id: botId }).catch(() => null);
+  if (!bot || bot.status === 'left' || bot.status === 'kicked') throw new Error('Add the Quilark bot to that chat first.');
+  const chat = await tgCall<{ id: number; title?: string; username?: string; type: string }>(token, 'getChat', { chat_id: chatId });
+  if (chat.type === 'channel' && bot.status !== 'administrator') throw new Error('Make the Quilark bot an admin of the channel so it can post.');
+  return { config: { chatId: String(chat.id), via: 'app', owner: link.chat_id }, account: chat.title ?? (chat.username ? `@${chat.username}` : String(chat.id)) };
+}
+
+/** The bot token for an app-bot channel, refused once the Telegram link that made it is gone or changed. */
+export async function appBotToken(env: Env, ws: string, config: Record<string, string>): Promise<string> {
+  if (!env.TG_BOT_TOKEN) throw new Error('The Quilark bot isn’t set up on this server.');
+  const link = await linkedChat(env, ws);
+  if (!link || link.chat_id !== config.owner) throw new Error('Your Telegram link changed. Link Telegram in Settings again, then add this channel again.');
+  return env.TG_BOT_TOKEN;
+}

@@ -1,6 +1,7 @@
 import { assertPublicUrl } from '../net';
 import { callJson } from './http';
 import { PROVIDERS } from './providers';
+import { freeGuess, fromOpenAiEntry } from './classify';
 import type { GenerateRequest, GenerateResult, ModelInfo, ProviderConfig } from './types';
 
 export function openAiBaseUrl(cfg: ProviderConfig): string {
@@ -21,12 +22,18 @@ const auth = (cfg: ProviderConfig) => ({ authorization: `Bearer ${cfg.apiKey}`, 
 export async function openAiListModels(cfg: ProviderConfig): Promise<ModelInfo[]> {
   const base = openAiBaseUrl(cfg);
   if (cfg.provider === 'cloudflare') {
-    const url = `https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/ai/models/search?task=Text%20Generation`;
-    const data = await callJson(url, { headers: auth(cfg) }, cfg.apiKey);
-    return (data?.result ?? []).map((m: any) => ({ id: String(m.name), label: String(m.name) }));
+    const search = (task: string) => callJson(`https://api.cloudflare.com/client/v4/accounts/${cfg.accountId}/ai/models/search?task=${encodeURIComponent(task)}`, { headers: auth(cfg) }, cfg.apiKey);
+    const [text, image] = await Promise.all([search('Text Generation'), search('Text-to-Image').catch(() => null)]);
+    const pick = (data: any, kind: 'text' | 'image'): ModelInfo[] => (data?.result ?? []).map((m: any) => {
+      const id = String(m.name);
+      return { id, label: id, kind, free: freeGuess('cloudflare', id) ?? false };
+    });
+    return [...pick(text, 'text'), ...pick(image, 'image')];
   }
   const data = await callJson(`${base}/models`, { headers: auth(cfg) }, cfg.apiKey);
-  return (data?.data ?? []).map((m: any) => ({ id: String(m.id), label: String(m.name ?? m.id) }));
+  // Together returns a bare array; everyone else wraps it in { data }.
+  const list: any[] = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+  return list.map((m) => fromOpenAiEntry(cfg.provider, m)).filter((m) => m.id);
 }
 
 export async function openAiGenerate(cfg: ProviderConfig, req: GenerateRequest): Promise<GenerateResult> {
@@ -42,4 +49,18 @@ export async function openAiGenerate(cfg: ProviderConfig, req: GenerateRequest):
   const text = String(data?.choices?.[0]?.message?.content ?? '');
   const u = data?.usage;
   return u ? { text, usage: { input: u.prompt_tokens ?? 0, output: u.completion_tokens ?? 0 } } : { text };
+}
+
+/**
+ * OpenRouter says whether a key has never bought credits (`is_free_tier`). Such keys can only use `:free` models.
+ * Returns undefined for other providers or when the check fails.
+ */
+export async function keyFreeTier(cfg: ProviderConfig): Promise<boolean | undefined> {
+  if (cfg.provider !== 'openrouter') return undefined;
+  try {
+    const data = await callJson(`${PROVIDERS.openrouter.baseUrl}/key`, { headers: auth(cfg) }, cfg.apiKey);
+    return typeof data?.data?.is_free_tier === 'boolean' ? data.data.is_free_tier : undefined;
+  } catch {
+    return undefined;
+  }
 }

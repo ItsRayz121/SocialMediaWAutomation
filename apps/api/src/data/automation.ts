@@ -6,6 +6,7 @@ import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
 import { loadChain } from './chains';
+import { recordUsage } from './usage';
 import { channelPlatform, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
 import { appUrl, closeMessage, ensureWebhook, linkedChat, notify } from './telegram';
 
@@ -105,15 +106,26 @@ async function writeVariants(env: Env, ws: string, rule: RuleRow, platforms: Pla
   const prompt = await resolvePrompt(env, ws, rule.prompt_id);
   if (!prompt) throw new ProviderError(400, 'The rule’s prompt was deleted.');
   const chain = (await loadChain(env, ws, 'draft')).slice(0, CHAIN_LINKS);
-  if (!chain.length) throw new ProviderError(400, 'Add an AI key and pick a draft model first.');
+  if (!chain.length) throw new ProviderError(400, 'Add an AI key and pick a Write model first.');
   const style = await getStyle(env, ws);
   const variants: Record<string, string> = {};
   let slop = 0;
-  for (const platform of platforms) {
-    const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item });
-    const text = (await runWithFallback(chain, req)).text.trim();
-    variants[platform] = text;
-    slop = Math.max(slop, lintText(text, { platform, banned: style.banned }).score);
+  // Usage is summed and written once per key at the end: D1 writes count toward the cron's subrequest budget.
+  const usage = new Map<string, { input: number; output: number; calls: number }>();
+  try {
+    for (const platform of platforms) {
+      const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item });
+      const out = await runWithFallback(chain, req);
+      const text = out.text.trim();
+      if (out.used.keyId) {
+        const u = usage.get(out.used.keyId) ?? { input: 0, output: 0, calls: 0 };
+        usage.set(out.used.keyId, { input: u.input + (out.usage?.input ?? 0), output: u.output + (out.usage?.output ?? 0), calls: u.calls + 1 });
+      }
+      variants[platform] = text;
+      slop = Math.max(slop, lintText(text, { platform, banned: style.banned }).score);
+    }
+  } finally {
+    for (const [keyId, u] of usage) await recordUsage(env, ws, keyId, u, u.calls);
   }
   const over = platforms.find((p) => countFor(p, variants[p] ?? '') > PLATFORMS[p].limit);
   return { variants, slop, over };

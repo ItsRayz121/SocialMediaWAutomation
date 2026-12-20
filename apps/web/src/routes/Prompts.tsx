@@ -1,5 +1,5 @@
 import { PLATFORMS } from '@autopilot/core';
-import { Copy, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Field } from '../components/Field';
 import { HelpTip } from '../components/HelpTip';
@@ -10,6 +10,12 @@ import { keywords } from '../lib/time';
 
 type Tab = 'library' | 'mine' | 'style';
 const VARS = '{source} {source_title} {source_summary} {source_url} {platform} {platform_limits} {tone} {audience}';
+
+// Starting point for a prompt written from scratch.
+const BLANK: Prompt = {
+  id: '', name: '', goal: '', platforms: ['any'], system: '',
+  template: 'Write a {platform} post about {source_title}.\n\n{source_summary}\n\nLink: {source_url}\nStay within {platform_limits}. Tone: {tone}. For: {audience}.',
+};
 
 const platformsLabel = (p: Prompt) => (p.platforms.includes('any') ? 'Any platform' : p.platforms.map((x) => PLATFORMS[x as PlatformId].name).join(', '));
 
@@ -42,7 +48,8 @@ export function Prompts() {
   return (
     <>
       <div className="page-head">
-        <h1>Prompts<HelpTip label="About prompts">Instructions the AI follows when it writes. Copy one to change it. Your style applies to every prompt.</HelpTip></h1>
+        <h1>Prompts<HelpTip label="About prompts">Instructions the AI follows when it writes. Copy one to change it, or write your own. Your style applies to every prompt.</HelpTip></h1>
+        {tab === 'mine' && data && data.mine.length > 0 && <button className="btn btn-primary" onClick={() => setEditing(BLANK)}><Plus aria-hidden />New</button>}
       </div>
       <div className="seg" role="tablist" aria-label="Prompts view">
         <button role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')}>Library</button>
@@ -58,7 +65,10 @@ export function Prompts() {
             <div className="panel empty">
               <Sparkles aria-hidden />
               <h2>No prompts of your own</h2>
-              <button className="btn btn-primary" onClick={() => setTab('library')}>Copy one from the library</button>
+              <div className="row row-wrap">
+                <button className="btn btn-primary" onClick={() => setTab('library')}>Copy one from the library</button>
+                <button className="btn btn-quiet" onClick={() => setEditing(BLANK)}><Plus aria-hidden />Write your own</button>
+              </div>
             </div>
           );
         }
@@ -89,8 +99,8 @@ export function Prompts() {
           </div>
         )}
       </Sheet>
-      <Sheet open={!!editing} onClose={() => setEditing(null)} title="Edit prompt">
-        {editing && <EditPrompt p={editing} onSaved={async () => { setEditing(null); toast('Saved.'); await load(); }} onDelete={() => remove(editing)} />}
+      <Sheet open={!!editing} onClose={() => setEditing(null)} title={editing?.id ? 'Edit prompt' : 'New prompt'}>
+        {editing && <EditPrompt p={editing} onSaved={async () => { setEditing(null); toast('Saved.'); setTab('mine'); await load(); }} onDelete={() => remove(editing)} />}
       </Sheet>
     </>
   );
@@ -109,7 +119,8 @@ function EditPrompt({ p, onSaved, onDelete }: { p: Prompt; onSaved: () => void; 
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     try {
-      await api(`/api/prompts/${p.id}`, { method: 'PATCH', json: { ...f, platforms } });
+      if (p.id) await api(`/api/prompts/${p.id}`, { method: 'PATCH', json: { ...f, platforms } });
+      else await api('/api/prompts', { method: 'POST', json: { ...f, platforms } });
       onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save.');
@@ -136,7 +147,7 @@ function EditPrompt({ p, onSaved, onDelete }: { p: Prompt; onSaved: () => void; 
       </div>
       {error && <p className="field-error" role="alert">{error}</p>}
       <button className="btn btn-primary btn-block">Save prompt</button>
-      <button type="button" className="btn btn-ghost btn-block danger-text" onClick={onDelete}><Trash2 aria-hidden />Delete prompt</button>
+      {p.id && <button type="button" className="btn btn-ghost btn-block danger-text" onClick={onDelete}><Trash2 aria-hidden />Delete prompt</button>}
     </form>
   );
 }

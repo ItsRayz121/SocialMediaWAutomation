@@ -21,7 +21,10 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 export interface Me { user: { id: string; name: string; email: string }; workspace: { id: string; name: string } }
 export type Cost = 'free' | 'free_key' | 'paid';
 export interface Provider { id: string; name: string; kind: string; cost: Cost; freeNote?: string; keyUrl?: string; needsAccountId?: boolean; needsBaseUrl?: boolean }
-export interface AiKey { id: string; provider: string; label: string; masked: string; baseUrl: string | null; accountId: string | null; createdAt: number; lastTestedAt: number | null; lastTestOk: boolean | null }
+export interface AiUsage { calls: number; input: number; output: number }
+export interface AiKey { id: string; provider: string; label: string; masked: string; baseUrl: string | null; accountId: string | null; createdAt: number; lastTestedAt: number | null; lastTestOk: boolean | null; usage?: AiUsage | null }
+export interface PlatformModel { id: string; label: string; free?: boolean }
+export interface PlatformAi { available: boolean; text: PlatformModel[]; image: PlatformModel[]; limits: { text: number; image: number }; used: { text: number; image: number } }
 export interface ChainLink { keyId: string; model: string }
 
 export interface CatalogParam { name: string; label: string; pattern: string; placeholder?: string; default?: string }

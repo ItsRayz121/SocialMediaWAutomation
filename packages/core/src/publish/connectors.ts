@@ -31,8 +31,8 @@ export interface ChannelKindInfo {
 
 export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
   telegram: { id: 'telegram', name: 'Telegram', platform: 'telegram', images: 'bytes', fields: [
-    { name: 'botToken', label: 'Bot token', secret: true, placeholder: '123456:ABC…', help: 'Create a bot with @BotFather, then add it to your channel as an admin.' },
-    { name: 'chatId', label: 'Channel or chat', placeholder: '@mychannel or -100…', help: 'A public channel name with @, or the numeric chat ID.' },
+    { name: 'chatId', label: 'Post to', placeholder: 'me, @mychannel or -100…', help: '“me” posts to your own chat with the Quilark bot. For a channel or group, add the Quilark bot to it as an admin, then use @name or the numeric ID. You must be an admin there too.' },
+    { name: 'botToken', label: 'Your own bot token', secret: true, optional: true, placeholder: '123456:ABC…', help: 'Leave empty to post with the Quilark bot (link Telegram in Settings first). Or create a bot with @BotFather and add it to your channel as an admin.' },
   ] },
   discord: { id: 'discord', name: 'Discord', platform: 'discord', images: 'bytes', fields: [
     { name: 'webhookUrl', label: 'Webhook URL', secret: true, placeholder: 'https://discord.com/api/webhooks/…', help: 'Channel settings › Integrations › Webhooks › New webhook › Copy URL.' },
@@ -104,6 +104,12 @@ export function validateChannel(kind: ChannelKind, input: Record<string, unknown
   switch (kind) {
     case 'telegram': {
       const chatId = s(input.chatId); const botToken = s(input.botToken);
+      // No token: the app's own bot posts. The server then checks the user's linked Telegram account (see the API).
+      if (!botToken) {
+        if (chatId.toLowerCase() === 'me' || chatId === '') return { ok: true, config: { chatId: 'me', via: 'app' }, secret: '' };
+        if (!/^(@[A-Za-z][A-Za-z0-9_]{4,31}|-?\d{1,20})$/.test(chatId)) return bad('Use me, @channelname or a numeric chat ID.');
+        return { ok: true, config: { chatId, via: 'app' }, secret: '' };
+      }
       if (!/^\d{5,12}:[A-Za-z0-9_-]{30,50}$/.test(botToken)) return bad('That bot token looks wrong.');
       if (!/^(@[A-Za-z][A-Za-z0-9_]{4,31}|-?\d{1,20})$/.test(chatId)) return bad('Use @channelname or a numeric chat ID.');
       return { ok: true, config: { chatId }, secret: botToken };

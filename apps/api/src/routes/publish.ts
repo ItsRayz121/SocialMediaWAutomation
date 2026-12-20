@@ -7,6 +7,7 @@ import {
 } from '../data/queue';
 import { seal } from '../data/vault';
 import { freshSecret } from '../data/oauth';
+import { appBotChannel } from '../data/telegram';
 import { newId, now } from '../ids';
 
 export { runScheduled } from '../data/queue';
@@ -34,14 +35,24 @@ publish.post('/channels', async (c) => {
   if ((count?.n ?? 0) >= MAX_CHANNELS) return c.json({ error: `Limit is ${MAX_CHANNELS} channels.` }, 400);
   if (!(await allow(c.env, `chan:${c.var.workspaceId}`, 10, 10 * 60_000))) return c.json({ error: 'Too many tries. Try again in a few minutes.' }, 429);
   let account = '';
-  try {
-    account = (await checkChannel(kind, v.config, v.secret)).name ?? '';
-  } catch (e) {
-    return c.json({ error: `Check failed: ${errText(e)}` }, 400);
+  if (kind === 'telegram' && v.config.via === 'app') {
+    try {
+      const r = await appBotChannel(c.env, c.var.workspaceId, v.config.chatId!);
+      v.config = r.config;
+      account = r.account;
+    } catch (e) {
+      return c.json({ error: e instanceof Error ? e.message : 'Check failed.' }, 400);
+    }
+  } else {
+    try {
+      account = (await checkChannel(kind, v.config, v.secret)).name ?? '';
+    } catch (e) {
+      return c.json({ error: `Check failed: ${errText(e)}` }, 400);
+    }
   }
   const id = newId('ch');
   const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 60) : account || CHANNEL_KINDS[kind].name;
-  const masked = kind === 'x' ? 'four keys' : v.secret ? maskSecret(v.secret) : 'none';
+  const masked = kind === 'x' ? 'four keys' : v.secret ? maskSecret(v.secret) : v.config.via === 'app' ? 'Quilark bot' : 'none';
   await c.env.DB.prepare(
     'INSERT INTO channel (id, workspace_id, kind, label, account, config_json, secret_ciphertext, secret_masked, last_ok_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).bind(id, c.var.workspaceId, kind, label, account.slice(0, 120), JSON.stringify(v.config), await seal(c.env, v.secret), masked, now(), now()).run();

@@ -1,4 +1,5 @@
 import { callJson } from './http';
+import { freeGuess } from './classify';
 import type { GenerateRequest, GenerateResult, ModelInfo, ProviderConfig } from './types';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
@@ -6,9 +7,20 @@ const headers = (cfg: ProviderConfig) => ({ 'x-goog-api-key': cfg.apiKey, 'conte
 
 export async function geminiListModels(cfg: ProviderConfig): Promise<ModelInfo[]> {
   const data = await callJson(`${BASE}/models?pageSize=200`, { headers: headers(cfg) }, cfg.apiKey);
-  return (data?.models ?? [])
-    .filter((m: any) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
-    .map((m: any) => ({ id: String(m.name).replace(/^models\//, ''), label: String(m.displayName ?? m.name) }));
+  const out: ModelInfo[] = [];
+  for (const m of data?.models ?? []) {
+    const id = String(m.name).replace(/^models\//, '');
+    const methods: string[] = m.supportedGenerationMethods ?? [];
+    const label = String(m.displayName ?? id);
+    // Images go through Imagen's :predict (see images/generate.ts); text through generateContent.
+    if (methods.includes('predict') && /imagen/i.test(id)) out.push({ id, label, kind: 'image' });
+    else if (methods.includes('generateContent')) {
+      const kind = /image|tts|audio|live|embedding|aqa|robotics|computer-use/i.test(id) ? 'other' : 'text';
+      const free = freeGuess('gemini', id);
+      out.push({ id, label, kind, ...(free !== undefined && { free }) });
+    }
+  }
+  return out;
 }
 
 export async function geminiGenerate(cfg: ProviderConfig, req: GenerateRequest): Promise<GenerateResult> {

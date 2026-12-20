@@ -122,7 +122,47 @@ describe('model settings', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).includes('groq') ? json({ error: { message: 'busy' } }, 429) : json({ choices: [{ message: { content: 'Drafted.' } }] })));
     const res: any = await (await call('/api/generate-test', { method: 'POST', cookie, body: JSON.stringify({ step: 'draft', prompt: 'Say hi' }) })).json();
     expect(res.text).toBe('Drafted.');
-    expect(res.used).toEqual({ provider: 'openrouter', model: 'b' });
+    expect(res.used).toEqual({ provider: 'openrouter', model: 'b', keyId: k2.id });
     expect(res.failures).toHaveLength(1);
+    // Counted against the key that answered, shown on AI keys.
+    const list: any = await (await call('/api/keys', { cookie })).json();
+    expect(list.keys.find((k: any) => k.id === k2.id).usage).toEqual({ calls: 1, input: 0, output: 0 });
+    expect(list.keys.find((k: any) => k.id === k1.id).usage).toBeNull();
+  });
+
+  it('lists a key’s models per step and tests one model', async () => {
+    const { cookie } = await signUp();
+    const k: any = await (await addKey(cookie, { provider: 'openrouter', label: 'OR' })).json();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith('/key')) return json({ data: { is_free_tier: false } });
+      if (u.endsWith('/models')) return json({ data: [
+        { id: 'a:free', architecture: { output_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } },
+        { id: 'img', architecture: { output_modalities: ['image'] }, pricing: { prompt: '1', completion: '1' } },
+      ] });
+      return json({ choices: [{ message: { content: 'OK' } }], usage: { prompt_tokens: 5, completion_tokens: 1 } });
+    }));
+    const text: any = await (await call(`/api/keys/${k.id}/models?step=draft`, { cookie })).json();
+    expect(text.models.map((m: any) => m.id)).toEqual(['a:free']);
+    expect(text.freeTier).toBe(false);
+    const img: any = await (await call(`/api/keys/${k.id}/models?step=image`, { cookie })).json();
+    expect(img.models.map((m: any) => m.id)).toEqual(['img']);
+    const t: any = await (await call('/api/models/test', { method: 'POST', cookie, body: JSON.stringify({ step: 'draft', keyId: k.id, model: 'a:free' }) })).json();
+    expect(t.ok).toBe(true);
+    const list: any = await (await call('/api/keys', { cookie })).json();
+    expect(list.keys[0].usage).toEqual({ calls: 1, input: 5, output: 1 });
+  });
+
+  it('reports a failing model and keeps the built-in model off when it isn’t bound', async () => {
+    const { cookie } = await signUp();
+    const k: any = await (await addKey(cookie)).json();
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { message: 'model not found' } }, 404)));
+    const t: any = await (await call('/api/models/test', { method: 'POST', cookie, body: JSON.stringify({ step: 'draft', keyId: k.id, model: 'nope' }) })).json();
+    expect(t.ok).toBe(false);
+    expect(t.error).toContain('model not found');
+    const p: any = await (await call('/api/platform-ai', { cookie })).json();
+    expect(p.available).toBe(false);
+    const saved = await call('/api/model-settings/draft', { method: 'PUT', cookie, body: JSON.stringify({ chain: [{ keyId: 'quilark', model: 'some-other-model' }] }) });
+    expect(saved.status).toBe(400);
   });
 });

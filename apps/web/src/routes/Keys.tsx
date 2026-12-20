@@ -5,7 +5,14 @@ import { Field } from '../components/Field';
 import { HelpTip } from '../components/HelpTip';
 import { Sheet } from '../components/Sheet';
 import { useToast } from '../components/Toast';
-import { api, type AiKey, type Provider } from '../lib/api';
+import { api, type AiKey, type AiUsage, type Provider } from '../lib/api';
+
+const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+/** "12 calls · 34K tokens" this month. Tokens only when the provider reports them. */
+function usageText(u: AiUsage) {
+  const tokens = u.input + u.output;
+  return `${u.calls} ${u.calls === 1 ? 'call' : 'calls'}${tokens ? ` · ${compact.format(tokens)} tokens` : ''}`;
+}
 
 function Status({ k }: { k: AiKey }) {
   if (k.lastTestOk === null) return <><span className="dot" aria-hidden />Not tested</>;
@@ -15,13 +22,14 @@ function Status({ k }: { k: AiKey }) {
 export function Keys() {
   const toast = useToast();
   const [keys, setKeys] = useState<AiKey[] | null>(null);
+  const [platformUsage, setPlatformUsage] = useState<AiUsage | null>(null);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<AiKey | null>(null);
   const [deleting, setDeleting] = useState<AiKey | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
 
-  const load = () => api<{ keys: AiKey[] }>('/api/keys').then((r) => setKeys(r.keys));
+  const load = () => api<{ keys: AiKey[]; platformUsage?: AiUsage | null }>('/api/keys').then((r) => { setKeys(r.keys); setPlatformUsage(r.platformUsage ?? null); });
   useEffect(() => {
     void load();
     api<{ providers: Provider[] }>('/api/providers').then((r) => setProviders(r.providers));
@@ -76,7 +84,7 @@ export function Keys() {
             <li key={k.id} className="list-row">
               <div className="list-main">
                 <div className="list-title">{k.label}</div>
-                <div className="list-sub">{k.label !== pName(k.provider) && <span>{pName(k.provider)}</span>}<span className="num">{k.masked}</span><span className="row"><Status k={k} /></span></div>
+                <div className="list-sub">{k.label !== pName(k.provider) && <span>{pName(k.provider)}</span>}<span className="num">{k.masked}</span><span className="row"><Status k={k} /></span>{k.usage && <span className="num">{usageText(k.usage)}</span>}</div>
               </div>
               <button className="btn btn-ghost btn-icon" onClick={() => test(k)} disabled={testing === k.id} aria-label={`Test ${k.label}`}><Zap aria-hidden /></button>
               <button className="btn btn-ghost btn-icon" onClick={() => setEditing(k)} aria-label={`Edit ${k.label}`}><Pencil aria-hidden /></button>
@@ -84,6 +92,13 @@ export function Keys() {
             </li>
           ))}
         </ul>
+      )}
+
+      {platformUsage && (
+        <p className="small muted usage-note">
+          Quilark free this month: <span className="num">{usageText(platformUsage)}</span>
+          <HelpTip label="Usage">Counted from what each provider reports, this calendar month (UTC). Check your provider's dashboard for the exact bill.</HelpTip>
+        </p>
       )}
 
       <Sheet open={adding} onClose={() => setAdding(false)} title="Add AI key">

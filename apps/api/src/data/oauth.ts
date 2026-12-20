@@ -7,6 +7,7 @@ import { now } from '../ids';
 import type { ChannelRow } from './queue';
 import { appUrl, notify } from './telegram';
 import { seal, unseal } from './vault';
+import { appBotToken } from './telegram';
 
 export const redirectUri = (env: Env, p: OAuthPlatform) => `${appUrl(env).replace(/\/+$/, '')}/api/oauth/callback/${p}`;
 
@@ -32,6 +33,16 @@ async function saveTokens(env: Env, ch: ChannelRow, p: OAuthPlatform, t: TokenSe
 
 /** The channel's secret, renewing sign-in tokens first when they are about to run out. */
 export async function freshSecret(env: Env, ch: ChannelRow): Promise<string> {
+  if (ch.kind === 'telegram') {
+    const config = JSON.parse(ch.config_json) as Record<string, string>;
+    if (config.via === 'app') {
+      try {
+        return await appBotToken(env, ch.workspace_id, config);
+      } catch (e) {
+        throw new PublishError(403, e instanceof Error ? e.message : 'Telegram link missing.', false);
+      }
+    }
+  }
   const secret = await unseal(env, ch.secret_ciphertext);
   if (!isOAuthPlatform(ch.kind)) return secret;
   const p = ch.kind;
