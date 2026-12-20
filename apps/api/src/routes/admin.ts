@@ -7,6 +7,7 @@ import { redirectUri, sharedAppRow } from '../data/oauth';
 import { PLATFORM_LIMITS } from '../data/platform-ai';
 import { seal } from '../data/vault';
 import { now } from '../ids';
+import { alertsToday, cloudflareUsage, cronTimes, FREE_LIMITS, usageReady } from '../data/health';
 
 /** Everyone but the admin gets a plain 404, so the panel's existence isn't advertised. */
 export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -122,6 +123,14 @@ admin.delete('/apps/:platform', async (c) => {
     audit(c.env, c.var.workspaceId, c.var.userId, 'admin.app.delete', p),
   ]);
   return c.json({ ok: true });
+});
+
+/** Crons, Cloudflare usage against the free limits, and today's alerts. */
+admin.get('/health', async (c) => {
+  let usage = null;
+  let usageError: string | null = null;
+  try { usage = await cloudflareUsage(c.env, c.req.query('fresh') === '1'); } catch (e) { usageError = e instanceof Error ? e.message : 'Could not read usage.'; }
+  return c.json({ crons: await cronTimes(c.env), usage, usageReady: usageReady(c.env), usageError, limits: FREE_LIMITS, alerts: await alertsToday(c.env), telegram: !!c.env.TG_BOT_TOKEN });
 });
 
 admin.put('/switches', async (c) => {

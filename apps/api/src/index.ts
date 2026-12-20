@@ -20,6 +20,7 @@ import { getSwitch, isAdmin } from './data/admin';
 import { emailOn } from './data/email';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
 import { mediaKey } from './data/oauth';
+import { heartbeat, HEALTH_CRON, runHealthCheck } from './data/health';
 import { verifyMediaPath } from '@autopilot/core';
 import { servePage } from './landing';
 
@@ -111,13 +112,18 @@ app.onError((err, c) => {
 });
 
 // Crons (wrangler.jsonc): the publisher on */5, automations on the minutes between. Each gets its own subrequest budget.
-// Logs counts only, never post text or errors with data.
+// Logs counts only, never post text or errors with data. Health runs hourly with its own budget. Each run first leaves
+// a heartbeat, so Admin and the health cron can tell when one stops.
 const scheduled: ExportedHandlerScheduledHandler<AppEnv['Bindings']> = (event, env, ctx) => {
-  if (event.cron === AUTOMATION_CRON) {
-    ctx.waitUntil(runAutomation(env).then((t) => { if (t.scanned || t.outcome) console.log('automation', JSON.stringify(t)); }));
+  if (event.cron === HEALTH_CRON) {
+    ctx.waitUntil(runHealthCheck(env).then((t) => { if (t.alerts) console.log('health', JSON.stringify(t)); }));
     return;
   }
-  ctx.waitUntil(runScheduled(env).then((t) => { if (t.sent || t.retry || t.failed) console.log('cron', JSON.stringify(t)); }));
+  if (event.cron === AUTOMATION_CRON) {
+    ctx.waitUntil(heartbeat(env, 'automation').then(() => runAutomation(env)).then((t) => { if (t.scanned || t.outcome) console.log('automation', JSON.stringify(t)); }));
+    return;
+  }
+  ctx.waitUntil(heartbeat(env, 'publisher').then(() => runScheduled(env)).then((t) => { if (t.sent || t.retry || t.failed) console.log('cron', JSON.stringify(t)); }));
 };
 
 export default Object.assign(app, { scheduled });

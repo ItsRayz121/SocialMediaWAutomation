@@ -18,6 +18,8 @@ export interface Env {
   AI?: { run(model: string, input: unknown): Promise<any> }; // Workers AI binding (production only): the built-in free model
   RESEND_API_KEY?: string; // account email (verification, reset). Worker secret. Off when unset (data/email.ts).
   EMAIL_FROM?: string; // var, e.g. "Quilark <hello@quilark.xyz>"
+  CF_API_TOKEN?: string; // Account Analytics: Read only. Worker secret. Lets the admin see usage (data/health.ts).
+  CF_ACCOUNT_ID?: string; // var
   ADMIN_EMAIL?: string; // the one admin account's email. Worker secret (see data/admin.ts).
   APP_URL?: string; // public app address for links in messages; defaults to BETTER_AUTH_URL
 }

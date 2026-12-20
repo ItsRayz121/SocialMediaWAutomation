@@ -17,7 +17,7 @@
   ],
   // 1) Publisher: sends due posts. 2) Automations: scans rules, drafts one item. 288 runs/day each (2 of the 5 free
   // cron triggers); both exit after a few small queries when there is nothing to do. Keep 2) equal to AUTOMATION_CRON.
-  "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"] },
+  "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *", "4 * * * *"] },
   "vars": {
     "ENVIRONMENT": "development",
     "BETTER_AUTH_URL": "http://localhost:8787",
@@ -31,7 +31,7 @@
       "d1_databases": [
         { "binding": "DB", "database_name": "quilark", "database_id": "8235df9e-c1a0-4bb1-861a-dd4481cba337", "migrations_dir": "migrations" }
       ],
-      "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"] },
+      "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *", "4 * * * *"] },
       // The built-in free model (src/data/platform-ai.ts). Production only: local dev and tests run without it.
       "ai": { "binding": "AI" },
       "vars": {

@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, Pencil, Search, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Pencil, RotateCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Navigate } from 'react-router';
 import { Field } from '../components/Field';
@@ -35,6 +35,7 @@ export function Admin() {
     <>
       <div className="page-head"><h1>Admin</h1></div>
       <OverviewPanel />
+      <HealthPanel />
       <AppsPanel />
       <UsersPanel />
     </>
@@ -81,6 +82,70 @@ function OverviewPanel() {
           </label>
         ))}
       </div>
+    </section>
+  );
+}
+
+interface Health {
+  crons: Record<'publisher' | 'automation' | 'health', number | null>;
+  usage: { requests: number; errors: number; rowsRead: number; rowsWritten: number; dbBytes: number; neurons: number; at: number } | null;
+  usageReady: boolean; usageError: string | null; alerts: string[]; telegram: boolean;
+  limits: { requests: number; rowsRead: number; rowsWritten: number; dbBytes: number; neurons: number };
+}
+const METERS: { key: keyof Health['limits']; label: string; bytes?: boolean }[] = [
+  { key: 'requests', label: 'Worker requests' }, { key: 'rowsRead', label: 'D1 rows read' }, { key: 'rowsWritten', label: 'D1 rows written' },
+  { key: 'neurons', label: 'AI Neurons' }, { key: 'dbBytes', label: 'Database size', bytes: true },
+];
+const fmt = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+const mb = (b: number) => `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`;
+
+/** Crons and the Cloudflare free limits for today (UTC). Alerts go to the admin's Telegram once a day each. */
+function HealthPanel() {
+  const [h, setH] = useState<Health | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback((fresh = false) => {
+    setBusy(true);
+    return api<Health>(`/api/admin/health${fresh ? '?fresh=1' : ''}`).then(setH).finally(() => setBusy(false));
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  if (!h) return <section className="panel admin-card muted" aria-busy="true">Loading…</section>;
+  return (
+    <section className="panel admin-card" aria-labelledby="h-health">
+      <div className="row">
+        <h2 id="h-health" className="row">
+          Health
+          <HelpTip label="Health">Free-plan limits reset at 00:00 UTC. Past 50%, 75% and 90% you get a Telegram message (link Telegram in Settings). Limits as of Dec 2026; check Cloudflare’s pricing pages.</HelpTip>
+        </h2>
+        <span className="spacer" />
+        <button className="btn btn-ghost btn-icon" onClick={() => void load(true)} disabled={busy} aria-label="Refresh usage"><RotateCw aria-hidden /></button>
+      </div>
+      <div className="list-sub">
+        {(['publisher', 'automation', 'health'] as const).map((c) => {
+          const t = h.crons[c];
+          const late = t !== null && Date.now() - t > (c === 'health' ? 2 * 3_600_000 : 20 * 60_000);
+          return <span key={c} className="row"><span className={`dot ${t === null ? '' : late ? 'dot-bad' : 'dot-ok'}`} aria-hidden />{c} {t ? ago(t) : 'not yet'}</span>;
+        })}
+      </div>
+      {h.usage ? (
+        <div className="meters">
+          {METERS.map((m) => {
+            const v = h.usage![m.key];
+            const pct = Math.min(100, (v / h.limits[m.key]) * 100);
+            return (
+              <div key={m.key} className="meter">
+                <div className="row small"><span>{m.label}</span><span className="spacer" /><span className="num muted">{m.bytes ? `${mb(v)} / ${mb(h.limits[m.key])}` : `${fmt.format(v)} / ${fmt.format(h.limits[m.key])}`}</span></div>
+                <div className="progress" role="progressbar" aria-label={m.label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+                  <i className={pct >= 75 ? 'is-bad' : ''} style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+            );
+          })}
+          <p className="small muted">Updated {ago(h.usage.at)}{h.usage.errors ? ` · ${h.usage.errors} Worker errors today` : ''}</p>
+        </div>
+      ) : (
+        <p className="small muted">{h.usageError ?? (h.usageReady ? 'No data yet.' : 'Add the CF_API_TOKEN secret (Account Analytics: Read) and CF_ACCOUNT_ID var to see usage.')}</p>
+      )}
+      {h.alerts.length > 0 && <p className="small text-bad">Alerts today: {h.alerts.join(', ')}</p>}
     </section>
   );
 }
