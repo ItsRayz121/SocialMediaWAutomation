@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { SITE } from '../lib/site';
 
 function Page({ title, children }: { title: string; children: ReactNode }) {
@@ -75,9 +75,30 @@ export function Terms() {
   );
 }
 
+/** When Meta sends a deletion request, the person gets a link here with ?code=… to see that it was done. */
+function DeletionStatus({ code }: { code: string }) {
+  const [state, setState] = useState<'loading' | 'done' | 'unknown'>('loading');
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    fetch(`/api/public/deletion/${encodeURIComponent(code)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { at?: number } | null) => { if (d?.at) { setAt(d.at); setState('done'); } else setState('unknown'); }, () => setState('unknown'));
+  }, [code]);
+  return (
+    <p className="notice" role="status">
+      {state === 'loading' ? 'Checking your request…' : state === 'done'
+        ? `Request ${code}: done on ${new Date(at).toLocaleDateString()}. Channels connected through that Meta account were removed.`
+        : `We can't find request ${code}. Check the code, or contact us below.`}
+    </p>
+  );
+}
+
 export function DataDeletion() {
+  const [params] = useSearchParams();
+  const code = params.get('code');
   return (
     <Page title="Delete your data">
+      {code && <DeletionStatus code={code} />}
       <h2>Delete everything</h2>
       <ol>
         <li>Sign in and open Settings.</li>
@@ -85,7 +106,7 @@ export function DataDeletion() {
       </ol>
       <p>This removes your account, workspace, keys, channels, sign-in tokens, drafts, images, rules and Telegram link right away.</p>
       <h2>Remove one platform</h2>
-      <p>Open Channels and remove the channel. To also revoke access on the platform's side, remove the app in that platform's settings (for example Facebook › Settings › Apps and websites).</p>
+      <p>Open Channels and remove the channel. To also revoke access on the platform's side, remove the app in that platform's settings (for example Facebook › Settings › Apps and websites). When you remove {SITE.name} there, Meta tells us and we delete the channels it made for you.</p>
       <h2>Can't sign in?</h2>
       <p>Open an issue on <Contact /> saying you need an account deleted. Don't post your email or other personal details there: we'll reply and arrange it privately.</p>
     </Page>

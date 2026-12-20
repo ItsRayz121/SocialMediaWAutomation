@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import {
   authorizeUrl, exchangeCode, hardExpiry, isOAuthPlatform, listAccounts, maskSecret, OAUTH_PROVIDERS, parseSubreddit,
-  pkceFromState, PublishError, validateOAuthApp, type OAuthAccount, type OAuthPlatform, type TokenSet,
+  FB_GRAPH, pkceFromState, PublishError, validateOAuthApp, type OAuthAccount, type OAuthPlatform, type TokenSet,
 } from '@autopilot/core';
 import { createAuth } from '../auth';
 import type { AppEnv, Env } from '../env';
@@ -122,8 +122,15 @@ oauth.post('/oauth/grants/:id', async (c) => {
   if (!tokens.access) return c.json({ error: 'No access to that page. Connect again.' }, 400);
   const source: AppSource = g.app_source === 'shared' ? 'shared' : 'own';
   const app = await getApp(c.env, ws, p, source);
+  // Facebook channels post as a page; Meta's deletion callback names the person, so keep their id too.
+  let metaUserId = '';
+  if (p === 'facebook' && sec.tokens.access) {
+    const me = await fetch(`${FB_GRAPH}/me?fields=id&access_token=${encodeURIComponent(sec.tokens.access)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { id?: string } | null;
+    metaUserId = me?.id ? String(me.id) : '';
+  }
   const config: Record<string, string> = {
     accountId: acct.id, clientId: app?.clientId ?? '', ...(source === 'shared' ? { appSource: 'shared' } : {}), ...(sub ? { subreddit: sub } : {}),
+    ...(metaUserId ? { metaUserId } : {}),
   };
   const account = sub ? `${acct.name} → r/${sub}` : acct.name;
   const sealed = await seal(c.env, JSON.stringify(tokens));

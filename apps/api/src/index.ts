@@ -16,6 +16,7 @@ import { telegram, telegramWebhook } from './routes/telegram';
 import { oauth, oauthCallback } from './routes/oauth';
 import { account } from './routes/account';
 import { admin } from './routes/admin';
+import { deletionStatus, meta } from './routes/meta';
 import { getSwitch, isAdmin } from './data/admin';
 import { emailOn } from './data/email';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
@@ -36,7 +37,7 @@ app.use('/api/*', securityHeaders);
 app.use('/api/*', (c, next) =>
   c.req.path.startsWith('/api/ingest')
     ? ingestLimit(c, next)
-    : c.req.path === '/api/telegram/webhook'
+    : c.req.path === '/api/telegram/webhook' || c.req.path.startsWith('/api/meta/') // Telegram and Meta servers, signed
     ? browserLimit(c, next)
     : originCheck(c, async () => {
       // bodyLimit answers 413 by returning a Response: keep it, or Hono reports an unfinished context (500).
@@ -47,6 +48,11 @@ app.use('/api/*', (c, next) =>
 app.route('/api/ingest', ingest);
 app.route('/api/telegram/webhook', telegramWebhook);
 app.route('/api/oauth/callback', oauthCallback);
+app.route('/api/meta', meta);
+app.get('/api/public/deletion/:code', async (c) => {
+  const s = await deletionStatus(c.env, c.req.param('code'));
+  return s ? c.json({ status: 'done', at: s.at, removed: s.removed }) : c.json({ error: 'Unknown code.' }, 404);
+});
 
 // Signed one-hour links to uploaded images, for platforms that fetch images themselves. Nothing else is public.
 app.get('/m/:id/:exp/:sig', async (c) => {
