@@ -1,5 +1,5 @@
 import {
-  Bot, CalendarClock, CircleHelp, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, ShieldCheck, Sparkles, Workflow,
+  Bot, CalendarClock, History, CircleHelp, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, ShieldCheck, Sparkles, Workflow,
 } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -21,6 +21,7 @@ const CONTENT: Item[] = [
   { to: '/channels', label: 'Channels', icon: Radio },
   { to: '/automations', label: 'Automations', icon: Workflow },
   { to: '/prompts', label: 'Prompts', icon: Sparkles },
+  { to: '/activity', label: 'Activity', icon: History },
 ];
 const AI: Item[] = [
   { to: '/keys', label: 'AI keys', icon: KeyRound },

@@ -21,7 +21,7 @@ const BOT = env.TG_BOT_TOKEN!;
 const post = (cookie: string, path: string, body: unknown = {}) => call(path, { method: 'POST', cookie, body: JSON.stringify(body) });
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 
-interface Net { ai: string; aiStatus: number; channelStatus: number; calls: { url: string; body: any }[] }
+interface Net { ai: string; aiStatus: number; aiMsg?: string; channelStatus: number; calls: { url: string; body: any }[] }
 /** One fetch stub for the AI provider, the posting channel and the companion bot. */
 function stubNet(over: Partial<Net> = {}): Net {
   const net: Net = { ai: 'Clear short update about the story.', aiStatus: 200, channelStatus: 200, calls: [], ...over };
@@ -31,7 +31,7 @@ function stubNet(over: Partial<Net> = {}): Net {
     try { body = JSON.parse(String(init.body)); } catch { /* form data */ }
     net.calls.push({ url, body });
     if (url.includes('api.groq.com')) {
-      return net.aiStatus === 200 ? json({ choices: [{ message: { content: net.ai } }] }) : json({ error: { message: 'bad key' } }, net.aiStatus);
+      return net.aiStatus === 200 ? json({ choices: [{ message: { content: net.ai } }] }) : json({ error: { message: net.aiMsg ?? 'bad key' } }, net.aiStatus);
     }
     if (url.includes(`bot${BOT}/`)) return json({ ok: true, result: url.endsWith('/sendMessage') ? { message_id: 500 + net.calls.length } : true });
     if (url.includes(`bot${CH_TOKEN}/`)) {
@@ -195,6 +195,18 @@ describe('automation cron', () => {
     expect(r.pausedReason).toBeTruthy();
     expect(botCalls(net, 'sendMessage').some((c) => c.body.text.startsWith('Rule paused'))).toBe(true);
     expect(JSON.stringify(net.calls.filter((c) => c.url.includes(`bot${BOT}`)))).not.toContain(KEY);
+  });
+});
+
+describe('free model limit in automations', () => {
+  it('marks runs capped, not failed, when the free daily drafts are used, so the rule keeps going', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 10 });
+    await ingestItems(u.sourceId, [story('Robots x'), story('Robots y'), story('Robots z')]);
+    stubNet({ aiStatus: 429, aiMsg: 'You’ve used today’s 25 free drafts. They reset at 00:00 UTC, or add your own key in AI keys.' });
+    for (let i = 0; i < 3; i++) expect((await runAutomation(env)).outcome).toBe('capped');
+    const r: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).rules.find((x: any) => x.id === rule.id);
+    expect(r.enabled).toBe(true);
   });
 });
 

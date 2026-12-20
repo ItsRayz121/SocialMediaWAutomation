@@ -68,6 +68,7 @@ const router = createBrowserRouter([
       { path: '/queue', lazy: page(() => import('./routes/Queue'), 'Queue') },
       { path: '/channels', lazy: page(() => import('./routes/Channels'), 'Channels') },
       { path: '/automations', lazy: page(() => import('./routes/Automations'), 'Automations') },
+      { path: '/activity', lazy: page(() => import('./routes/Activity'), 'Activity') },
       { path: '/settings', lazy: page(() => import('./routes/Settings'), 'Settings') },
       { path: '/admin', lazy: page(() => import('./routes/Admin'), 'Admin') },
       { path: '*', element: <Navigate to="/" replace /> },

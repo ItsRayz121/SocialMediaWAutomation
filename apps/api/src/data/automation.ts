@@ -7,6 +7,7 @@ import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
 import { loadChain } from './chains';
 import { recordUsage } from './usage';
+import { FREE_CAP_MARK } from './platform-ai';
 import { channelPlatform, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
 import { appUrl, closeMessage, ensureWebhook, linkedChat, notify } from './telegram';
 
@@ -169,6 +170,11 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 
     out = await writeVariants(env, ws, rule, platforms, item);
   } catch (e) {
     const reason = e instanceof ProviderError ? e.message : 'Drafting failed.';
+    // The free model's daily limit isn't the rule's fault: note it, don't count it toward pausing the rule.
+    if (reason.includes(FREE_CAP_MARK)) {
+      await setRun(env, claimed.id, { status: 'capped', reason: 'Quilark free’s daily drafts are used. Resets at 00:00 UTC, or add your own key.' }).run();
+      return 'capped';
+    }
     await setRun(env, claimed.id, { status: 'failed', reason }).run();
     await noteFailure(env, rule, reason);
     return 'failed';

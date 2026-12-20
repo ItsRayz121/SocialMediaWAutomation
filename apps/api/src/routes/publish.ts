@@ -9,6 +9,7 @@ import { seal } from '../data/vault';
 import { freshSecret } from '../data/oauth';
 import { appBotChannel } from '../data/telegram';
 import { newId, now } from '../ids';
+import { audit } from '../data/audit';
 
 export { runScheduled } from '../data/queue';
 
@@ -53,9 +54,12 @@ publish.post('/channels', async (c) => {
   const id = newId('ch');
   const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 60) : account || CHANNEL_KINDS[kind].name;
   const masked = kind === 'x' ? 'four keys' : v.secret ? maskSecret(v.secret) : v.config.via === 'app' ? 'Quilark bot' : 'none';
-  await c.env.DB.prepare(
-    'INSERT INTO channel (id, workspace_id, kind, label, account, config_json, secret_ciphertext, secret_masked, last_ok_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).bind(id, c.var.workspaceId, kind, label, account.slice(0, 120), JSON.stringify(v.config), await seal(c.env, v.secret), masked, now(), now()).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      'INSERT INTO channel (id, workspace_id, kind, label, account, config_json, secret_ciphertext, secret_masked, last_ok_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).bind(id, c.var.workspaceId, kind, label, account.slice(0, 120), JSON.stringify(v.config), await seal(c.env, v.secret), masked, now(), now()),
+    audit(c.env, c.var.workspaceId, c.var.userId, 'channel.create', id),
+  ]);
   return c.json(channelOut((await c.env.DB.prepare('SELECT * FROM channel WHERE id = ?').bind(id).first<ChannelRow>())!), 201);
 });
 
@@ -75,7 +79,9 @@ publish.post('/channels/:id/check', async (c) => {
 
 publish.delete('/channels/:id', async (c) => {
   const res = await c.env.DB.prepare('DELETE FROM channel WHERE id = ? AND workspace_id = ?').bind(c.req.param('id'), c.var.workspaceId).run();
-  return res.meta.changes ? c.body(null, 204) : c.json({ error: 'Not found' }, 404);
+  if (!res.meta.changes) return c.json({ error: 'Not found' }, 404);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'channel.delete', c.req.param('id')).run();
+  return c.body(null, 204);
 });
 
 // ---------- Publish ----------

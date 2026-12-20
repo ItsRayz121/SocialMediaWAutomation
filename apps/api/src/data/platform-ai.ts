@@ -23,6 +23,8 @@ export const PLATFORM_IMAGE = [
   { id: '@cf/black-forest-labs/flux-1-schnell', label: 'FLUX.1 schnell', kind: 'image' as const, free: true },
 ];
 export const PLATFORM_LIMITS = { text: 25, image: 4 };
+/** In every "daily free limit used" message, so callers can tell it apart from a real failure. */
+export const FREE_CAP_MARK = 'They reset at 00:00 UTC';
 const DAY = 86_400_000; // fixed windows start at 00:00 UTC, when Cloudflare's allowance resets too
 
 export const platformReady = (env: Env) => Boolean(env.AI);

@@ -16,6 +16,7 @@ import { telegram, telegramWebhook } from './routes/telegram';
 import { oauth, oauthCallback } from './routes/oauth';
 import { account } from './routes/account';
 import { admin } from './routes/admin';
+import { activity } from './routes/activity';
 import { deletionStatus, meta } from './routes/meta';
 import { getSwitch, isAdmin } from './data/admin';
 import { emailOn } from './data/email';
@@ -107,6 +108,7 @@ api.route('/', telegram);
 api.route('/', oauth);
 api.route('/', account);
 api.route('/admin', admin);
+api.route('/', activity);
 
 app.route('/api', api);
 
