@@ -33,7 +33,8 @@ export async function verifySignedRequest(env: Env, signed: string): Promise<{ u
   let data: any;
   try { data = JSON.parse(new TextDecoder().decode(fromB64url(payload))); } catch { return null; }
   if (data?.algorithm?.toUpperCase() !== 'HMAC-SHA256' || !data.user_id) return null;
-  const want = fromB64url(sig);
+  let want: Uint8Array;
+  try { want = fromB64url(sig); } catch { return null; }
   for (const p of META) {
     const app = await sharedAppRow(env, p);
     if (!app) continue;

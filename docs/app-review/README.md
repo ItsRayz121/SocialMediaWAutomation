@@ -42,7 +42,7 @@ Record on a phone-sized window, 1–2 minutes, no cuts:
 
 - Console: https://developer.x.com/en/portal/dashboard. Project → App → User authentication settings: OAuth 2.0,
   type **Web App**, permissions **Read and write**, callback = redirect URL, website = `https://APP`.
-- Scopes requested: `tweet.read tweet.write users.read offline.access`.
+- Scopes requested: `tweet.read tweet.write users.read media offline.access` (`media` lets posts carry images; X sign-ins made before it was added need a reconnect to post images).
 - No review, but **pay-per-use**: buy credits and set a monthly spending limit in the console. About $0.015 a post and
   $0.20 a post with a link (third-party sources, Dec 2026; check X's pricing page). Keep Admin's daily caps low.
 

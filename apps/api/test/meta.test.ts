@@ -34,6 +34,8 @@ describe('Meta callbacks', () => {
 
     expect((await post('/api/meta/data-deletion', await signed({ algorithm: 'HMAC-SHA256', user_id: '1784' }, 'wrong-secret-123456'))).status).toBe(400);
     expect((await post('/api/meta/data-deletion', 'garbage')).status).toBe(400);
+    const good = await signed({ algorithm: 'HMAC-SHA256', user_id: '1' });
+    expect((await post('/api/meta/data-deletion', `%%%!.${good.split('.')[1]}`)).status).toBe(400); // undecodable signature
 
     const r: any = await (await post('/api/meta/data-deletion', await signed({ algorithm: 'HMAC-SHA256', user_id: '1784', issued_at: 1 }))).json();
     expect(r.confirmation_code).toMatch(/^[a-f0-9]{20}$/);
