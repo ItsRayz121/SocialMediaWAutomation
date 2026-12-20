@@ -7,7 +7,8 @@ import { allow } from './rate-limit';
  *
  * Budget (Cloudflare docs, checked 2026-12-20): the Workers Free plan includes 10,000 Neurons a day per account and
  * further calls fail with an error; nothing is billed. Gemma 4 26B costs 9,091 Neurons per M input and 27,273 per M
- * output tokens, so a typical draft (~1,500 in, ~500 out) is ~27 Neurons: roughly 370 drafts a day across all users.
+ * output tokens. It reasons before answering (a one-line reply used 375 output tokens in production), so a draft
+ * (~1,500 in, ~1,000 out) is ~41 Neurons: roughly 240 drafts a day across all users.
  * FLUX.1 schnell at 1024², 4 steps is ~58 Neurons: roughly 170 images a day. The per-workspace caps below stop one
  * workspace from using the shared allowance up. Only the models listed here can be picked, so no one can choose an
  * expensive model on the shared account.
@@ -47,7 +48,7 @@ export async function platformText(env: Env, ws: string, req: GenerateRequest): 
   const messages = [...(req.system ? [{ role: 'system', content: req.system }] : []), { role: 'user', content: req.prompt }];
   let r: any;
   try {
-    r = await env.AI.run(req.model, { messages, max_tokens: Math.min(req.maxTokens ?? 900, 1500), ...(req.temperature !== undefined && { temperature: req.temperature }) });
+    r = await env.AI.run(req.model, { messages, max_tokens: Math.min(req.maxTokens ?? 1200, 2000), ...(req.temperature !== undefined && { temperature: req.temperature }) });
   } catch {
     throw busy();
   }

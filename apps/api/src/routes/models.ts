@@ -102,7 +102,8 @@ models.post('/models/test', async (c) => {
     if (!isPlatformModel(kind, model)) return fail('Pick one of the free models.');
     if (kind === 'image') return ok('Ready. Counts toward the daily free images when you use it.');
     try {
-      const r = await platformText(c.env, c.var.workspaceId, { model, prompt: 'Reply with the single word OK.', maxTokens: 16 });
+      // Gemma 4 reasons before it answers (~300+ tokens even for one word), so a tiny limit returns nothing.
+      const r = await platformText(c.env, c.var.workspaceId, { model, prompt: 'Reply with the single word OK.', maxTokens: 600 });
       await recordUsage(c.env, c.var.workspaceId, PLATFORM_KEY, r.usage);
       return ok('Works.');
     } catch (e) {
