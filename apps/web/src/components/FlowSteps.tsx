@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Channel, FlowLive, FlowRun, FlowStory, MySource, Prompt, Rule } from '../lib/api';
 import { ago } from '../lib/time';
+import { PlatformPreview } from './PlatformPreview';
 import { SlopChip } from './SlopMeter';
 
 export type FlowData = { rules: Rule[]; sources: MySource[]; channels: Channel[]; prompts: Prompt[]; telegram: boolean };
@@ -46,6 +47,25 @@ function RunRow({ r, note, chip }: { r: FlowRun; note?: ReactNode; chip?: boolea
   );
 }
 
+type Post = FlowRun['posts'][number] & { title: string; draftId: string | null };
+
+/** A queued or sent post, with a look at the finished thing. */
+function PostRow({ p, first }: { p: Post; first: boolean }) {
+  const [open, setOpen] = useState(first);
+  return (
+    <div className="list-main">
+      <div className="list-title" dir="auto">{p.draftId ? <Link to={`/studio/${p.draftId}`}>{p.title}</Link> : p.title}</div>
+      <div className="list-sub">
+        <span>{p.channel}</span><span>{p.status === 'queued' && p.at <= Date.now() ? 'within 5 min' : ago(p.at)}</span>
+        {p.url && <a href={p.url} target="_blank" rel="noopener noreferrer">Open</a>}
+        <button className="linklike" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide post' : 'See post'}</button>
+      </div>
+      {p.error && <p className="field-error">{p.error}</p>}
+      {open && <PlatformPreview platform={p.platform} text={p.text} name={p.channel} image={p.image ?? undefined} />}
+    </div>
+  );
+}
+
 function StoryRow({ s, onWrite, writing }: { s: FlowStory; onWrite?: (s: FlowStory) => void; writing?: boolean }) {
   return (
     <>
@@ -84,16 +104,8 @@ export function stepsFor(rule: Rule, d: FlowData, live: FlowLive | null, write: 
   const queued = posts.filter((p) => p.status === 'queued' || p.status === 'sending');
   const sent = posts.filter((p) => p.status === 'sent');
   const failed = posts.filter((p) => p.status === 'failed');
-  const postRow = (p: (typeof posts)[number]) => (
-    <div className="list-main">
-      <div className="list-title" dir="auto">{p.draftId ? <Link to={`/studio/${p.draftId}`}>{p.title}</Link> : p.title}</div>
-      <div className="list-sub">
-        <span>{p.channel}</span><span>{p.status === 'queued' && p.at <= Date.now() ? 'within 5 min' : ago(p.at)}</span>
-        {p.url && <a href={p.url} target="_blank" rel="noopener noreferrer">Open</a>}
-      </div>
-      {p.error && <p className="field-error">{p.error}</p>}
-    </div>
-  );
+  const newest = queued[0]?.id ?? sent[0]?.id;
+  const postRow = (p: Post) => <PostRow p={p} first={p.id === newest || p.id === sent[0]?.id} />;
 
   return [
     {
@@ -135,7 +147,7 @@ export function stepsFor(rule: Rule, d: FlowData, live: FlowLive | null, write: 
     },
     {
       id: 'image', icon: ImagePlus, title: 'Image', to: '/automations', change: 'Image', off: !rule.image,
-      detail: !rule.image ? 'Off' : rule.imageFrom === 'site' ? 'The story’s own picture' : 'Drawn by your AI image model',
+      detail: !rule.image ? 'Off' : rule.imageFrom === 'site' ? 'The story’s picture, or a headline card' : 'Drawn by your AI image model',
       count: live && (rule.image || pictured.length) ? (drawing.length ? `Adding ${drawing.length}` : `${pictured.length} of ${written.length}`) : undefined,
       tone: drawing.length ? 'now' : undefined, busy: drawing.length > 0, exit: live && rule.image ? { label: 'Text only', count: bare.length } : undefined,
       body: (rule.image || pictured.length > 0) && written.length > 0 && (

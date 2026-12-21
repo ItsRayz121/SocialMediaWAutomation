@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import {
-  attributionLine, buildImagePrompt, buildStockRequest, findSiteImages, generateImage, isForwarder, parseStock, ProviderError, siteName,
+  attributionLine, cardHtml, buildImagePrompt, buildStockRequest, findSiteImages, generateImage, isForwarder, parseStock, ProviderError, siteName,
   sniffImage, stockHostAllowed,
   STOCK_PROVIDERS, type Aspect, type ImagePrompt, type StockImage, type StockProviderId,
 } from '@autopilot/core';
@@ -122,14 +122,17 @@ export async function makeSiteImage(env: Env, ws: string, pageUrl: string | null
   if (quota) return { error: quota };
   const tries: string[] = [];
   let from = pageUrl ?? feedImage ?? '';
+  let inside: string | undefined; // the first picture in the article, when the page names none as its own
   if (pageUrl && !isForwarder(pageUrl)) {
     try {
       const p = await pageImages(pageUrl);
       from = p.url;
+      inside = p.images.find((i) => i.kind === 'page')?.url;
       tries.push(...p.images.filter((i) => i.kind === 'main').slice(0, 2).map((i) => i.url));
     } catch { /* the feed's picture may still work */ }
   }
   if (feedImage && !tries.includes(feedImage)) tries.push(feedImage);
+  if (!tries.length && inside) tries.push(inside);
   let link: string | null = null;
   for (const url of tries) {
     try {
@@ -143,6 +146,30 @@ export async function makeSiteImage(env: Env, ws: string, pageUrl: string | null
   }
   if (link) return { row: await storeLink(env, ws, link, alt.slice(0, 200), from) };
   return { error: tries.length ? 'The story’s picture could not be downloaded.' : 'The story’s page has no picture.' };
+}
+
+// Browser Run is free for 10 minutes a day. A card takes a few seconds, so this stays well inside it.
+const CARDS_A_DAY = 60;
+
+/** A headline card for a story with no usable picture. An error (never a throw) when it can't be made. */
+export async function makeHeadlineCard(env: Env, ws: string, title: string, pageUrl: string | null): Promise<{ row: MediaRow } | { error: string }> {
+  if (!env.BROWSER) return { error: 'Headline cards are off.' };
+  const quota = await checkQuota(env, ws, MAX_FILE, true);
+  if (quota) return { error: quota };
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM media WHERE kind = 'card' AND auto = 1 AND created_at > ?").bind(now() - 86_400_000).first<{ n: number }>();
+  if ((n?.n ?? 0) >= CARDS_A_DAY) return { error: 'Today’s headline cards are used.' };
+  try {
+    const res = await env.BROWSER.quickAction('screenshot', {
+      html: cardHtml({ title, kicker: siteName(pageUrl ?? '') }), setJavaScriptEnabled: false, viewport: { width: 1200, height: 675 }, screenshotOptions: { type: 'png' },
+    });
+    if (!res.ok) { console.error('card', res.status); return { error: 'The headline card could not be made.' }; }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const mime = sniffImage(bytes);
+    if (!mime || bytes.byteLength > MAX_AUTO_FILE) return { error: 'The headline card could not be made.' };
+    return { row: await storeBlob(env, ws, 'card', bytes, mime, title.slice(0, 200), true) };
+  } catch {
+    return { error: 'The headline card could not be made.' };
+  }
 }
 
 const MAX_AUTO_FILES = 15;

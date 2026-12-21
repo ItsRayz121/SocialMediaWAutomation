@@ -15,6 +15,8 @@ export interface Env {
   TG_BOT_TOKEN?: string; // the app's own companion bot. Worker secret only.
   TG_WEBHOOK_SECRET?: string; // sent by Telegram in x-telegram-bot-api-secret-token. Worker secret only.
   TG_BOT_USERNAME?: string; // public bot name for t.me links (var)
+  /** Cloudflare Browser Run (production only): photographs headline cards. Free plan: 10 minutes a day. */
+  BROWSER?: { quickAction(action: 'screenshot', opts: Record<string, unknown>): Promise<Response> };
   AI?: { run(model: string, input: unknown): Promise<any> }; // Workers AI binding (production only): the built-in free model
   RESEND_API_KEY?: string; // account email (verification, reset). Worker secret. Off when unset (data/email.ts).
   EMAIL_FROM?: string; // var, e.g. "Quilark <hello@quilark.xyz>"

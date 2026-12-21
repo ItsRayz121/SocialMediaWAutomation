@@ -315,7 +315,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       <div className="field">
         <div className="field-label">
           <span id="image-label">Image</span>
-          <HelpTip label="Image">From story: the official picture on the story’s page, free, with a credit line when it fits. AI: drawn with your own image key. Added a few minutes after the text. Instagram, Pinterest and TikTok need one.</HelpTip>
+          <HelpTip label="Image">From story: the official picture on the story’s page, free, with a credit line when it fits. No picture there? A card with the headline. AI: drawn with your own image key. Added a few minutes after the text. Instagram, Pinterest and TikTok need one.</HelpTip>
         </div>
         <div className="seg" role="radiogroup" aria-labelledby="image-label">
           {([['off', 'None'], ['site', 'From story'], ['ai', 'AI']] as const).map(([v, text]) => (

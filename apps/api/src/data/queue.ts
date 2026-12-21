@@ -147,8 +147,10 @@ export async function sendPost(env: Env, p: PostRow): Promise<'sent' | 'retry' |
     giveBack = await takeSharedQuota(env, ch);
     const secret = await freshSecret(env, ch);
     const images = await imagesFor(env, p.workspace_id, ch.kind, JSON.parse(p.media_json));
+    const inbox = isInbox(ch);
+    const story = inbox ? await env.DB.prepare('SELECT source_url AS url FROM draft WHERE id = ?').bind(p.draft_id).first<{ url: string | null }>() : null;
     const r = await publishTo(ch.kind, JSON.parse(ch.config_json), secret, {
-      id: p.id, text: p.text, images, ...(isInbox(ch) && { buttons: postKeyboard(p.id, p.draft_id, appUrl(env), p.text) }),
+      id: p.id, text: p.text, images, ...(inbox && { buttons: postKeyboard(p.id, p.draft_id, appUrl(env), p.text, story?.url) }),
     });
     giveBack = null;
     await env.DB.batch([

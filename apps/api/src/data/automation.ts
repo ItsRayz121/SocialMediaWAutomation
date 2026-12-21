@@ -5,7 +5,7 @@ import {
 import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
-import { AUTO_IMAGE_STYLE, makeAiImage, makeSiteImage } from '../routes/media';
+import { AUTO_IMAGE_STYLE, makeAiImage, makeHeadlineCard, makeSiteImage } from '../routes/media';
 import { loadChain } from './chains';
 import { recordUsage } from './usage';
 import { isFreeLimit } from './platform-ai';
@@ -277,7 +277,12 @@ async function finishWithImage(env: Env, run: RunRow): Promise<Decided> {
       const make = rule.image_from === 'site'
         ? makeSiteImage(env, ws, draft.source_url, draft.image_url, title)
         : makeAiImage(env, ws, AUTO_IMAGE_STYLE, title.slice(0, 300), undefined, { auto: true });
-      const img = await make.catch(() => ({ error: 'failed' }));
+      let img = await make.catch(() => ({ error: 'failed' }));
+      // No picture to take: a card with the headline. If that fails too, the first reason is the useful one.
+      if (rule.image_from === 'site' && !('row' in img)) {
+        const card = await makeHeadlineCard(env, ws, title, draft.source_url);
+        if ('row' in card) img = card;
+      }
       if ('row' in img) {
         // Only if the user hasn't attached one in Studio meanwhile.
         const r = await env.DB.prepare("UPDATE draft SET media_json = ? WHERE id = ? AND media_json = '[]'").bind(JSON.stringify([img.row.id]), run.draft_id).run();

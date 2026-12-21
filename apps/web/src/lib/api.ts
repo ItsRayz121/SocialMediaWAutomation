@@ -105,7 +105,7 @@ export interface AutomationRun {
 export interface FlowStory { id: string; title: string; url: string; source: string; at: number; note: string; taken: boolean }
 export interface FlowRun {
   id: string; title: string; status: AutomationRun['status']; reason: string | null; slop: number | null; draftId: string | null; at: number; hasImage: boolean;
-  posts: { id: string; status: 'queued' | 'sending' | 'sent' | 'failed'; channelId: string; channel: string; url: string | null; error: string | null; at: number }[];
+  posts: { id: string; status: 'queued' | 'sending' | 'sent' | 'failed'; channelId: string; channel: string; platform: PlatformId; text: string; image: string | null; url: string | null; error: string | null; at: number }[];
 }
 /** One rule's pipeline right now (the last 24 hours). */
 export interface FlowLive {

@@ -13,6 +13,20 @@ export const CARD_THEMES: CardTheme[] = [
 
 export const cardSizeFor = (p: PlatformId): [number, number] => PLATFORMS[p].image;
 
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** A headline card as a page, for the server to photograph (automations). Studio draws its own on a canvas. */
+export function cardHtml(o: { title: string; kicker: string; theme?: CardTheme }): string {
+  const t = o.theme ?? CARD_THEMES[1]!;
+  const n = o.title.length;
+  const size = n <= 50 ? 84 : n <= 90 ? 70 : n <= 140 ? 58 : 48;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
+*{box-sizing:border-box;margin:0}body{width:1200px;height:675px;padding:64px;background:${t.bg};color:${t.ink};font-family:Inter,"Helvetica Neue",Arial,"Noto Sans",sans-serif;overflow:hidden}
+div{height:100%;padding-left:40px;border-left:8px solid ${t.accent};display:flex;flex-direction:column;justify-content:space-between}
+p{font-size:32px;font-weight:600;color:${t.accent}}h1{font-size:${size}px;line-height:1.14;letter-spacing:-.02em;font-weight:700;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden}
+</style></head><body><div><p>${esc(o.kicker)}</p><h1 dir="auto">${esc(o.title.slice(0, 300))}</h1></div></body></html>`;
+}
+
 /** Word wrap for canvas text. `measure` returns the drawn width of a string. */
 export function wrapText(text: string, measure: (s: string) => number, maxWidth: number, maxLines: number): string[] {
   const out: string[] = [];

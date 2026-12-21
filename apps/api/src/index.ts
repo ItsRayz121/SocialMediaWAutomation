@@ -22,6 +22,7 @@ import { getSwitch, isAdmin } from './data/admin';
 import { emailOn } from './data/email';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
 import { mediaKey } from './data/oauth';
+import { FEED_CRON, fillFeedGap } from './data/sources';
 import { heartbeat, HEALTH_CRON, runHealthCheck } from './data/health';
 import { verifyMediaPath } from '@autopilot/core';
 import { servePage } from './landing';
@@ -125,6 +126,10 @@ app.onError((err, c) => {
 const scheduled: ExportedHandlerScheduledHandler<AppEnv['Bindings']> = (event, env, ctx) => {
   if (event.cron === HEALTH_CRON) {
     ctx.waitUntil(runHealthCheck(env).then((t) => { if (t.alerts) console.log('health', JSON.stringify(t)); }));
+    return;
+  }
+  if (event.cron === FEED_CRON) {
+    ctx.waitUntil(fillFeedGap(env).then((added) => { if (added) console.log('feed', added); }));
     return;
   }
   if (event.cron === AUTOMATION_CRON) {

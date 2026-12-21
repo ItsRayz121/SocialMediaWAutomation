@@ -247,7 +247,7 @@ function AutomationFlow() {
           <li><b>A rule matches.</b> Each rule watches its sources for its match words and skips its skip words. It only reacts to stories that arrive after you create it or turn it back on. To use any other story, open <b>My flow</b> › Words match and tap <b>Write it</b>.</li>
           <li><b>Write.</b> Every five minutes, one matched story is drafted for each network in the rule, with the rule’s prompt and your Write models.</li>
           <li><b>Unslop</b> (if on). Drafts that score above 0 are rewritten and kept only if they get better and still fit.</li>
-          <li><b>Image</b> (if on). About five minutes later, the story’s own picture is attached, or one is drawn with your image model.</li>
+          <li><b>Image</b> (if on). About five minutes later, the story’s own picture is attached (or a card with its headline when it has none), or one is drawn with your image model.</li>
           <li><b>Ask me or Autopilot.</b>
             <ul>
               <li><b>Ask me:</b> the post arrives in your Telegram chat with the {SITE.name} bot (and in Automations) with buttons: Approve, In 1 hour, Copy, Regenerate (up to 3 times), Unslop, Skip, and Edit to open it in Studio.</li>

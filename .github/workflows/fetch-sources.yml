@@ -1,10 +1,11 @@
 # Fetches public sources (never user secrets) and posts them to the Worker's signed /api/ingest.
-# Budget: public repo = free minutes. Private repo: ~1 min/run x 24 x 30 = ~720 of 2,000 free min/month.
+# Budget: public repo = free minutes. Private repo: up to ~1 min/run x 72 x 30 = ~2,160, over the 2,000 free min/month: go back to hourly.
 # Skipped entirely until the repo variable INGEST_URL and secret INGEST_SECRET are set.
 name: fetch-sources
 on:
   schedule:
-    - cron: '17 * * * *'
+    # GitHub skips and delays many of these. Asking three times an hour gets more through; a run with nothing due is short.
+    - cron: '7,27,47 * * * *'
   workflow_dispatch:
 permissions:
   contents: read

@@ -11,7 +11,7 @@ const SHOW = 30;
 interface StoryRow {
   id: string; title: string; summary: string; url: string; fetched_at: number; wsid: string; label: string; inc: string; exc: string; state: string | null; run: string | null;
 }
-interface FlowPost { id: string; draft_id: string; status: string; result_url: string | null; error: string | null; scheduled_at: number; updated_at: number; channel_id: string; channel: string | null }
+interface FlowPost { id: string; draft_id: string; status: string; result_url: string | null; error: string | null; scheduled_at: number; updated_at: number; channel_id: string; channel: string | null; platform: string; text: string; image: string | null }
 
 /** Why this rule doesn't take a story by itself, or null when its words match. */
 function whyNot(s: StoryRow, rule: { include: string[]; exclude: string[] }): string | null {
@@ -47,8 +47,10 @@ export async function flowOf(env: Env, rule: RuleRow) {
        WHERE r.rule_id = ?1 AND ${active} ORDER BY r.updated_at DESC LIMIT 100`,
     ).bind(rule.id, since),
     env.DB.prepare(
-      `SELECT p.id, p.draft_id, p.status, p.result_url, p.error, p.scheduled_at, p.updated_at, p.channel_id, c.label AS channel
+      `SELECT p.id, p.draft_id, p.status, p.result_url, p.error, p.scheduled_at, p.updated_at, p.channel_id, c.label AS channel, p.platform, substr(p.text, 1, 1500) AS text,
+         CASE WHEN m.id IS NULL THEN NULL WHEN m.kind = 'stock' THEN COALESCE(m.thumb, m.url) ELSE '/api/media/' || m.id || '/file' END AS image
        FROM automation_run r JOIN post p ON p.draft_id = r.draft_id LEFT JOIN channel c ON c.id = p.channel_id
+         LEFT JOIN media m ON m.id = json_extract(p.media_json, '$[0]') AND m.workspace_id = p.workspace_id
        WHERE r.rule_id = ?1 AND ${active} AND p.status != 'canceled' ORDER BY p.updated_at DESC LIMIT 200`,
     ).bind(rule.id, since),
     env.DB.prepare('SELECT w.id, s.last_fetched_at AS at FROM workspace_source w JOIN source s ON s.id = w.source_id WHERE w.workspace_id = ? AND w.enabled = 1').bind(ws),
@@ -83,7 +85,7 @@ export async function flowOf(env: Env, rule: RuleRow) {
       id: r.id, title: r.item_title, status: r.status, reason: r.reason, slop: r.slop, draftId: r.draft_id, at: r.updated_at,
       hasImage: (JSON.parse(r.media_json || '[]') as string[]).length > 0,
       posts: posts.results.filter((p) => p.draft_id === r.draft_id)
-        .map((p) => ({ id: p.id, status: p.status, channelId: p.channel_id, channel: p.channel ?? 'Removed channel', url: p.result_url, error: p.error, at: p.status === 'queued' ? p.scheduled_at : p.updated_at })),
+        .map((p) => ({ id: p.id, status: p.status, channelId: p.channel_id, channel: p.channel ?? 'Removed channel', platform: p.platform, text: p.text, image: p.image, url: p.result_url, error: p.error, at: p.status === 'queued' ? p.scheduled_at : p.updated_at })),
     })),
   };
 }

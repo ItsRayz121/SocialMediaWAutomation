@@ -47,7 +47,7 @@ export function parseStart(text: unknown): string | null {
   return m ? (m[1] ?? '') : null;
 }
 
-export interface TgButton { text: string; callback_data?: string; web_app?: { url: string }; copy_text?: { text: string } }
+export interface TgButton { text: string; callback_data?: string; url?: string; web_app?: { url: string }; copy_text?: { text: string } }
 
 /** Opens a screen of the app inside Telegram. null without https (localhost): Telegram refuses those buttons. */
 export const appButton = (text: string, appUrl: string, to = '/'): TgButton | null =>
@@ -77,12 +77,13 @@ export function approvalKeyboard(runId: string, draftId: string, appUrl: string,
 }
 
 /** Under a post in the user's own chat. */
-export function postKeyboard(postId: string, draftId: string, appUrl: string, text: string) {
+export function postKeyboard(postId: string, draftId: string, appUrl: string, text: string, storyUrl?: string | null) {
   const rows: TgButton[][] = [
     [copyButton(text, 'pc', postId), { text: 'Regenerate', callback_data: callbackData('pr', postId) }, { text: 'Unslop', callback_data: callbackData('pu', postId) }],
   ];
   const edit = appButton('Edit', appUrl, `/studio/${draftId}`);
-  if (edit) rows.push([edit]);
+  const last = [edit, /^https?:\/\//.test(storyUrl ?? '') ? { text: 'Read story', url: storyUrl! } : null].filter((b): b is TgButton => !!b);
+  if (last.length) rows.push(last);
   return { inline_keyboard: rows };
 }
 

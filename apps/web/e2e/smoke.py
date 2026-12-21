@@ -272,10 +272,11 @@ with sync_playwright() as p:
     no_hscroll(page, 'automations'); shot(page, 'm-automations')
     # ---- My flow ----
     page.goto(BASE + '/flow'); page.wait_for_load_state('networkidle')
-    expect(page.locator('.flow .flow-node')).to_have_count(8)
+    expect(page.locator('.flow [data-node].flow-node')).to_have_count(8)
     no_hscroll(page, 'flow'); shot(page, 'm-flow')
     page.get_by_role('button', name='Words match').click()
-    expect(page.locator('dialog[open]')).to_contain_text('Change: Match words'); page.keyboard.press('Escape')
+    expect(page.locator('dialog[open] .flow-items > li')).to_have_count(8)
+    expect(page.locator('#flow-words')).to_contain_text('Change: Match words'); page.keyboard.press('Escape')
     # ---- Settings ----
     page.goto(BASE + '/settings'); page.wait_for_load_state('networkidle')
     page.get_by_role('heading', name='Telegram').wait_for()

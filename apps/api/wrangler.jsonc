@@ -15,9 +15,9 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "quilark", "database_id": "local-dev-placeholder", "migrations_dir": "migrations" }
   ],
-  // 1) Publisher: sends due posts. 2) Automations: scans rules, drafts one item. 288 runs/day each (2 of the 5 free
-  // cron triggers); both exit after a few small queries when there is nothing to do. Keep 2) equal to AUTOMATION_CRON.
-  "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *", "4 * * * *"] },
+  // 1) Publisher: sends due posts. 2) Automations: scans rules, drafts one item. 4th: reads one overdue feed. 288 runs/day each (4 of the 5
+  // free cron triggers, with the hourly health check); all exit after a few small queries when there is nothing to do. Keep 2) equal to AUTOMATION_CRON.
+  "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *", "4 * * * *", "4,9,14,19,24,29,34,39,44,49,54,59 * * * *"] },
   "vars": {
     "ENVIRONMENT": "development",
     "BETTER_AUTH_URL": "http://localhost:8787",
@@ -31,9 +31,11 @@
       "d1_databases": [
         { "binding": "DB", "database_name": "quilark", "database_id": "8235df9e-c1a0-4bb1-861a-dd4481cba337", "migrations_dir": "migrations" }
       ],
-      "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *", "4 * * * *"] },
+      "triggers": { "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *", "4 * * * *", "4,9,14,19,24,29,34,39,44,49,54,59 * * * *"] },
       // The built-in free model (src/data/platform-ai.ts). Production only: local dev and tests run without it.
       "ai": { "binding": "AI" },
+      // Photographs headline cards (routes/media.ts makeHeadlineCard). Free: 10 browser minutes a day.
+      "browser": { "binding": "BROWSER" },
       "vars": {
         "ENVIRONMENT": "production",
         "BETTER_AUTH_URL": "https://quilark.quilark.workers.dev",

@@ -56,7 +56,7 @@ export async function rewritePost(
   ]);
 
   const token = env.TG_BOT_TOKEN!;
-  const common = { chat_id: msg.chatId, reply_markup: postKeyboard(p.id, p.draft_id, appUrl(env), full) };
+  const common = { chat_id: msg.chatId, reply_markup: postKeyboard(p.id, p.draft_id, appUrl(env), full, d.source_url) };
   if (msg.messageId && (!msg.photo || full.length <= CAPTION_MAX)) {
     try {
       await tgCall(token, msg.photo ? 'editMessageCaption' : 'editMessageText', { ...common, message_id: msg.messageId, ...(msg.photo ? { caption: full } : { text: full.slice(0, 4096) }) });

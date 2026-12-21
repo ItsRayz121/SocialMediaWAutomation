@@ -182,6 +182,13 @@ Phase 8 (so far):
   - Missing picture: CryptoPotato's PNG was 1,548,146 bytes, over the 1.5 MB cap. The cap for automatic pictures is now 1.9 MB (a D1 row holds 2 MB); a bigger or refused one is kept as a link (`media.kind = 'stock'`, provider `web`) that Telegram loads itself. If Telegram can't, the text goes out alone. Blockworks sends no picture in its feed and blocks its pages, so its stories stay text only.
   - Studio › Publish picks the channel by itself when there is only one.
 
+- **Side panel, post previews, headline cards, fresher news (Dec 21).** No migration.
+  - `/flow`: a box, or "Step list", opens a side panel with every step as a list (`FlowList.tsx`). Queued and posted rows show the finished post with its picture ("See post").
+  - Headline cards: Image = From story, but no picture could be taken: `makeHeadlineCard` photographs `cardHtml` with Cloudflare Browser Run (`BROWSER`, production only; free for 10 minutes a day; capped at 60 cards a day for the whole app). If that fails the post goes out as text.
+  - Pictures inside an article are used when the page names none as its own and the feed has none.
+  - Feeds: a fourth cron (`FEED_CRON`, every 5 min, 288 runs a day) reads one shared source not read for 55 minutes, up to 300 KB. That covers about 12 sources an hour; more sources lean on GitHub, which is now asked three times an hour. Failures there aren't recorded. Free CPU is 10 ms a run, so watch the Worker's "exceeded CPU" count.
+  - Telegram: posts in the user's own chat also have "Read story".
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

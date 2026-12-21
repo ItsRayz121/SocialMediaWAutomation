@@ -103,6 +103,8 @@ describe('telegram helpers', () => {
   });
 
   it('copies short text straight from the button, and asks the bot for long text', () => {
+    expect(postKeyboard('po_1', 'dr_1', 'https://app.example', 'x', 'https://news.example/a').inline_keyboard[1]).toMatchObject([{ text: 'Edit' }, { text: 'Read story', url: 'https://news.example/a' }]);
+    expect(JSON.stringify(postKeyboard('po_1', 'dr_1', 'https://app.example', 'x', 'javascript:alert(1)'))).not.toContain('Read story');
     const copy = (text: string) => postKeyboard('po_1', 'dr_1', 'https://app.example', text).inline_keyboard[0]![0];
     expect(copy('x'.repeat(256))).toEqual({ text: 'Copy', copy_text: { text: 'x'.repeat(256) } });
     expect(copy('x'.repeat(257))).toEqual({ text: 'Copy', callback_data: 'pc:po_1' });

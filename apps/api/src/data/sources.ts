@@ -81,8 +81,29 @@ export function pruneOldItems(env: Env) {
   ).bind(now() - PRUNE_AFTER_MS).run();
 }
 
+/** Must match the fourth entry of triggers.crons in wrangler.jsonc. */
+export const FEED_CRON = '4,9,14,19,24,29,34,39,44,49,54,59 * * * *';
+const OVERDUE_MS = 55 * 60_000;
+// Parsing is CPU work and the free plan allows 10 ms a run, so big feeds stay with the GitHub fetcher.
+const GAP_MAX_BYTES = 300_000;
+
+/**
+ * GitHub starts the hourly fetch hours late, so this reads one overdue shared source every 5 minutes. It has a cron
+ * of its own: running out of CPU here can't stop a post. A failure isn't recorded, as the GitHub fetcher may still
+ * reach a site that refuses us; the random pick keeps one such site from blocking the rest.
+ */
+export async function fillFeedGap(env: Env): Promise<number> {
+  const s = await env.DB.prepare(
+    `SELECT s.* FROM source s WHERE s.owner_workspace_id IS NULL AND s.kind != 'api' AND s.fail_count < 5 AND s.last_fetched_at < ?
+       AND EXISTS (SELECT 1 FROM workspace_source w WHERE w.source_id = s.id AND w.enabled = 1) ORDER BY RANDOM() LIMIT 1`,
+  ).bind(now() - OVERDUE_MS).first<SourceRow>();
+  if (!s) return 0;
+  const r = await fetchSource(env, s, GAP_MAX_BYTES);
+  return r.ok ? recordResult(env, s.id, r) : 0;
+}
+
 /** Worker-side fetch of one source (refresh button, keyed APIs). */
-export async function fetchSource(env: Env, s: SourceRow): Promise<FetchResult> {
+export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Promise<FetchResult> {
   let secret: string | undefined;
   try {
     if (s.kind === 'api') {
@@ -100,7 +121,7 @@ export async function fetchSource(env: Env, s: SourceRow): Promise<FetchResult> 
     const cond: Record<string, string> = {};
     if (s.etag) cond['if-none-match'] = s.etag;
     if (s.last_modified) cond['if-modified-since'] = s.last_modified;
-    const res = await safeFetch(s.url, { headers: cond });
+    const res = await safeFetch(s.url, { headers: cond, maxBytes });
     if (res.status === 304) return { ok: true, notModified: true, items: [] };
     const items = s.kind === 'sitemap' ? parseSitemap(res.body) : parseFeed(res.body).items;
     return { ok: true, items, etag: res.etag, lastModified: res.lastModified };

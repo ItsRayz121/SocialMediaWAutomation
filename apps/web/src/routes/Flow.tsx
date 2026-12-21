@@ -1,6 +1,8 @@
+import { List } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { FlowChart } from '../components/FlowChart';
+import { FlowList } from '../components/FlowList';
 import { stepsFor, type FlowData, type StepId } from '../components/FlowSteps';
 import { HelpTip } from '../components/HelpTip';
 import { Sheet } from '../components/Sheet';
@@ -19,6 +21,7 @@ export function Flow() {
   const [live, setLive] = useState<Record<string, FlowLive>>({});
   const [stale, setStale] = useState(false);
   const [open, setOpen] = useState<StepId | null>(null);
+  const [panel, setPanel] = useState(false);
   const [writing, setWriting] = useState<string | null>(null);
   useEffect(() => {
     Promise.all([
@@ -63,12 +66,11 @@ export function Flow() {
   }
 
   const steps = d && rule ? stepsFor(rule, d, now, write, writing) : [];
-  const shown = steps.find((s) => s.id === open);
 
   return (
     <div className="flow-page">
       <div className="page-head">
-        <h1>My flow<HelpTip label="My flow">Your stories from the last 24 hours, from source to post. The numbers update by themselves while this is open, and a line moves while something is on its way. Tap any box to see what is in it. Write it, inside Words match, turns any story into a post. <Link to="/help/guides/automation-flow">Full guide</Link></HelpTip></h1>
+        <h1>My flow<HelpTip label="My flow">Your stories from the last 24 hours, from source to post. The numbers update by themselves while this is open, and a line moves while something is on its way. Tap any box, or Step list, to see what is in each step. Write it, inside Words match, turns any story into a post. <Link to="/help/guides/automation-flow">Full guide</Link></HelpTip></h1>
       </div>
       {failed ? <div className="panel empty"><p className="muted">Could not load. Reload to try again.</p></div>
         : !d ? <div className="panel empty muted" aria-busy="true">Loading…</div>
@@ -88,16 +90,14 @@ export function Flow() {
             {(!rule.enabled || rule.pausedReason) && (
               <Link className="notice" to="/automations"><span>{rule.pausedReason ? `Paused: ${rule.pausedReason}` : `${rule.name} is off`}</span></Link>
             )}
-            <p className="small muted flow-live">{stale ? 'Can’t refresh. Trying again.' : 'Live · last 24 hours'}</p>
-            <FlowChart name={rule.name} steps={steps} onOpen={setOpen} />
-            <Sheet open={!!shown} onClose={() => setOpen(null)} title={shown?.title ?? ''}>
-              {shown && (
-                <div className="flow-body">
-                  <p className="small muted">{shown.detail}</p>
-                  {shown.body || <p className="small muted">{now ? 'Nothing here in the last 24 hours' : 'Loading…'}</p>}
-                  <Link className="btn btn-quiet btn-sm" to={shown.to}>Change: {shown.change}</Link>
-                </div>
-              )}
+            <div className="row">
+              <p className="small muted">{stale ? 'Can’t refresh. Trying again.' : 'Live · last 24 hours'}</p>
+              <span className="spacer" />
+              <button className="btn btn-quiet btn-sm" aria-haspopup="dialog" onClick={() => { setOpen(null); setPanel(true); }}><List aria-hidden />Step list</button>
+            </div>
+            <FlowChart name={rule.name} steps={steps} onOpen={(id) => { setOpen(id); setPanel(true); }} />
+            <Sheet side open={panel} onClose={() => setPanel(false)} title={rule.name}>
+              <FlowList steps={steps} open={open} onOpen={setOpen} loaded={!!now} />
             </Sheet>
           </>
         )}
