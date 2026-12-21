@@ -94,7 +94,7 @@ Phase 8 (so far):
 - Help at `/help` (public, static): 9 topics; channel setup is rendered from `CHANNEL_KINDS` and `OAUTH_PROVIDERS`, so it can't drift from the forms. Linked from the landing, the sidebar and the More sheet.
 - Lighthouse mobile (local): landing 100/96/96/92 → 100/100/100/100 (perf/a11y/best/SEO); privacy 100/100/100/100; sign-in 100/100/100/100 after adding a main landmark. Fixes: `--ink-3` darkened to #5e6863 (AA on all surfaces), robots.txt, no 401 for signed-out visitors (session asks `/api/auth/get-session` first).
 - Gitleaks: history clean; files only `apps/api/.dev.vars` (gitignored). npm audit: 0 in production deps; 4 moderate in dev tooling (glob/minimatch), fix needs a breaking upgrade, left.
-- **Live: https://quilark.quilark.workers.dev** (Worker `quilark`, D1 `quilark`, env `production` in `wrangler.jsonc`). Deploy: `npm run build -w apps/web` then `npx wrangler deploy --env production` in `apps/api`; migrations: `npx wrangler d1 migrations apply quilark --env production --remote`.
+- **Live: https://quilark.xyz** (old address https://quilark.quilark.workers.dev still works) (Worker `quilark`, D1 `quilark`, env `production` in `wrangler.jsonc`). Deploy: `npm run build -w apps/web` then `npx wrangler deploy --env production` in `apps/api`; migrations: `npx wrangler d1 migrations apply quilark --env production --remote`.
 - Secrets set in Cloudflare (VAULT_KEY, BETTER_AUTH_SECRET, INGEST_SECRET, TG_BOT_TOKEN, TG_WEBHOOK_SECRET); GitHub has secret INGEST_SECRET and variable INGEST_URL, so the hourly fetcher runs. Values were generated and piped straight in; they exist nowhere else. Rotating VAULT_KEY needs VAULT_KEYS_OLD (see env.ts).
 - Telegram can't be reached from the dev machine's network, so the Worker registers its own webhook (`ensureWebhook`, on the automation cron, only when URL/secret/token change; `scripts/telegram-webhook.mjs` still works elsewhere).
 - Custom domain quilark.xyz: when bought, add it to the Worker (Workers → quilark → Domains), then set BETTER_AUTH_URL, APP_URL and TRUSTED_ORIGINS in `env.production` to it, deploy, and update INGEST_URL on GitHub. OAuth redirect URLs change with it.
@@ -199,7 +199,7 @@ Phase 8 (so far):
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.
-- Custom domain (then Bot Fight Mode and an auth rate-limit rule; set `BETTER_AUTH_URL`/`APP_URL` and update each network app's redirect URL).
+- Custom domain is on (Dec 21): Worker custom domain `quilark.xyz` in `wrangler.jsonc`; www and http forward to it (zone settings). Next: Bot Fight Mode and an auth rate-limit rule. New network apps use `https://quilark.xyz/api/oauth/callback/<network>`. The registration is at Name.com (bought through Vercel); it can move to Cloudflare Registrar from about 19 Feb 2027.
 - Turn email on: Resend key + `EMAIL_FROM` on the custom domain.
 - Payments for Pro (Stripe or Lemon Squeezy) writing `workspace.plan`.
 - TikTok privacy picker if TikTok's audit asks for it; free FLUX images are always square.

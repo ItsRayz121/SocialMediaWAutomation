@@ -28,6 +28,9 @@
   "env": {
     "production": {
       "name": "quilark",
+      // workers.dev stays on: old links, the news fetcher and open sessions still use it.
+      "workers_dev": true,
+      "routes": [{ "pattern": "quilark.xyz", "custom_domain": true }],
       "d1_databases": [
         { "binding": "DB", "database_name": "quilark", "database_id": "8235df9e-c1a0-4bb1-861a-dd4481cba337", "migrations_dir": "migrations" }
       ],
@@ -38,9 +41,9 @@
       "browser": { "binding": "BROWSER" },
       "vars": {
         "ENVIRONMENT": "production",
-        "BETTER_AUTH_URL": "https://quilark.quilark.workers.dev",
-        "APP_URL": "https://quilark.quilark.workers.dev",
-        "TRUSTED_ORIGINS": "https://quilark.quilark.workers.dev",
+        "BETTER_AUTH_URL": "https://quilark.xyz",
+        "APP_URL": "https://quilark.xyz",
+        "TRUSTED_ORIGINS": "https://quilark.xyz,https://quilark.quilark.workers.dev",
         "TG_BOT_USERNAME": "quilark_Bot"
       }
     }
