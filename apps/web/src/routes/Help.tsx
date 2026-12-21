@@ -194,7 +194,7 @@ export function Help() {
             <h3>Telegram</h3>
             <ul>
               <li><b>Start in Telegram:</b> open the bot and tap Start. Your account is made for you, with no email or password. To use the website too, add an email in <Link to="/settings">Settings</Link>.</li>
-              <li><b>Already have a website account?</b> <Link to="/settings">Settings</Link> › Link Telegram, then send the code to the bot.</li>
+              <li><b>Already have a website account?</b> <Link to="/settings">Settings</Link> › Link Telegram, then tap Start and <b>Connect</b> in the bot. Only connect if the email it shows is yours.</li>
               <li><b>Drafts arrive</b> with Approve, In 1 hour, Regenerate and Skip.</li>
               <li><b>Failed posts</b> send an alert with Retry.</li>
               <li><b>Open {SITE.name} in Telegram:</b> tap <b>Open</b> beside the message box, or send the bot any message for its menu. You’re signed in automatically. Use the phone or desktop app: Telegram in a browser can’t show it.</li>

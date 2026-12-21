@@ -194,14 +194,19 @@ Phase 8 (so far):
   - Identity is an `account` row (`providerId = 'telegram'`), apart from `tg_link`: Unlink stops messages, not sign-in; Start links again. `user.email` holds `tg<id>@telegram.invalid`, which `/api/me` returns as null and no one can sign up with.
   - Settings › Add email sets an email and password once, so the same account opens on the website. An email that already has an account is refused.
   - Linking a website account to a Telegram that already has its own: an untouched one is removed, one with work, an email or Pro is kept and linking is refused. No merging.
-  - `/open` signs in again when the session belongs to another Telegram account on the same phone.
+  - `/open` asks which account to use when the session belongs to another Telegram account on the same phone.
 
 - **Posts per day, reconnecting (Dec 21).** No migration.
   - A rule's daily number is typed by the user, 1 to 50 (`MAX_DAILY_CAP`), with no preset in the form. The automation cron writes one draft every 5 minutes for all users (288 a day), so many high numbers share that.
   - Session checks give up after 10 s, and the "Can't connect" screen tries again every 15 s.
   - Cloudflare Web Analytics is off through a zone configuration rule (`disable_rum`); the zone's own setting said off but the script was still added.
 
+- **Telegram sign-in hardening (Dec 21).** No migration. From a security review of the change above.
+  - The web app takes `tgWebAppData` only inside a Telegram app (its bridge object is in the page) and only when there is exactly one. Sessions are never swapped, and Telegram never linked, without a tap that names the account. `/api/telegram/link/app` accepts data for 10 minutes (was 24 hours).
+  - `/start CODE` changes nothing: the bot shows the masked email and waits for Connect (`link:CODE`) or No (`nolink:CODE`). Codes from an account with no email work only for its own Telegram person.
+
 ## Open items for later phases
+- **Before turning account email on:** Add email stores an unproven address. Save it only after its owner confirms it, and let people remove Telegram sign-in in Settings; otherwise someone could add a stranger's email and keep Telegram access after the owner resets the password.
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.
 - Custom domain is on (Dec 21): Worker custom domain `quilark.xyz` in `wrangler.jsonc`; www and http forward to it (zone settings). Next: Bot Fight Mode and an auth rate-limit rule. New network apps use `https://quilark.xyz/api/oauth/callback/<network>`. The registration is at Name.com (bought through Vercel); it can move to Cloudflare Registrar from about 19 Feb 2027.

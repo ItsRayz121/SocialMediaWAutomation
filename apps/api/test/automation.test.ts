@@ -98,6 +98,7 @@ async function linkTelegram(cookie: string, chatId = 4242) {
   const r: any = await (await post(cookie, '/api/telegram/link')).json();
   const res = await webhook({ update_id: 1, message: { chat: { id: chatId, type: 'private' }, from: { username: 'me' }, text: `/start ${r.code}` } });
   expect(res.status).toBe(200);
+  await webhook({ callback_query: { id: 'q', data: `link:${r.code}`, from: { id: chatId, username: 'me' }, message: { message_id: 5, chat: { id: chatId, type: 'private' } } } });
   vi.unstubAllGlobals();
   return chatId;
 }
@@ -471,6 +472,7 @@ describe('telegram bot', () => {
     const link = async (chat: number) => {
       const r: any = await (await post(u.cookie, '/api/telegram/link')).json();
       await webhook({ message: { chat: { id: chat, type: 'private' }, from: { username: 'sam' }, text: `/start ${r.code}` } });
+      await webhook({ callback_query: { id: 'q', data: `link:${r.code}`, from: { id: chat, username: 'sam' }, message: { message_id: 5, chat: { id: chat, type: 'private' } } } });
     };
     await link(91);
     let list: any = await (await call('/api/channels', { cookie: u.cookie })).json();
@@ -500,6 +502,7 @@ describe('telegram bot', () => {
     const r: any = await (await post(u.cookie, '/api/telegram/link')).json();
     expect(r.url).toBe(`https://t.me/quilark_test_bot?start=${r.code}`);
     await webhook({ message: { chat: { id: 77, type: 'private' }, text: `/start ${r.code}` } });
+    await webhook({ callback_query: { id: 'q', data: `link:${r.code}`, from: { id: 77, username: 'me' }, message: { message_id: 5, chat: { id: 77, type: 'private' } } } });
     expect(((await (await call('/api/telegram', { cookie: u.cookie })).json()) as any).linked).toBeTruthy();
     // The code is single use.
     await webhook({ message: { chat: { id: 78, type: 'private' }, text: `/start ${r.code}` } });

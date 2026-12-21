@@ -49,6 +49,7 @@ async function setup(over: Record<string, unknown> = {}) {
   await call('/api/model-settings/draft', { method: 'PUT', cookie: u.cookie, body: JSON.stringify({ chain: [{ keyId: k.id, model: 'llama-test' }] }) });
   const link: any = await (await post(u.cookie, '/api/telegram/link')).json();
   await webhook({ message: { chat: { id: chat, type: 'private' }, from: { username: 'me' }, text: `/start ${link.code}` } });
+  await webhook({ callback_query: { id: 'q', data: `link:${link.code}`, from: { id: chat, username: 'me' }, message: { message_id: 5, chat: { id: chat, type: 'private' } } } });
   const channel = (await get(u.cookie, '/api/channels')).channels[0];
   const src: any = await (await connectSource(u.cookie, { catalogId: 'verge' })).json();
   const sourceId = await sourceIdOf(src.id);

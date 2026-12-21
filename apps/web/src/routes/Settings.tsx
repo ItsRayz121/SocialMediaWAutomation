@@ -7,7 +7,7 @@ import { HelpTip } from '../components/HelpTip';
 import { useToast } from '../components/Toast';
 import { api, type TelegramStatus } from '../lib/api';
 import { useSession } from '../lib/session';
-import { telegramInitData } from '../lib/telegram';
+import { telegramInitData, telegramPerson } from '../lib/telegram';
 import { ago } from '../lib/time';
 
 export function Settings() {
@@ -45,6 +45,7 @@ function TelegramCard() {
   const [code, setCode] = useState<{ code: string; url: string | null; expiresAt: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [linking, setLinking] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
   const load = () => api<TelegramStatus>('/api/telegram').then((s) => { setSt(s); return s; });
@@ -55,6 +56,8 @@ function TelegramCard() {
     try {
       const initData = telegramInitData();
       if (initData) { // open inside Telegram: it says who this is, so no code
+        if (!linking) { setLinking(true); return; } // show whose Telegram it is first
+        setLinking(false);
         await api('/api/telegram/link/app', { method: 'POST', json: { initData } });
         await load();
         toast('Telegram linked.');
@@ -137,7 +140,16 @@ function TelegramCard() {
           <>
             <div className="code-box num" aria-label="Link code">{code.code}</div>
             {code.url && <a className="btn btn-primary btn-block" href={code.url} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open Telegram</a>}
-            <p className="small muted">Or send <span className="num">/start {code.code}</span>{st.bot ? ` to @${st.bot}` : ''}. Expires in 10 min.</p>
+            <p className="small muted">Or send <span className="num">/start {code.code}</span>{st.bot ? ` to @${st.bot}` : ''}. Then tap Connect. Expires in 10 min.</p>
+          </>
+        ) : linking ? (
+          <>
+            <p className="small">Link {telegramPerson()?.label}? That Telegram will be able to open this account.</p>
+            <div className="row">
+              <button className="btn btn-quiet" onClick={() => setLinking(false)}>Cancel</button>
+              <span className="spacer" />
+              <button className="btn btn-primary" onClick={link} disabled={busy}>Link</button>
+            </div>
           </>
         ) : (
           <div className="row"><button className="btn btn-primary" onClick={link} disabled={busy}>Link Telegram</button></div>

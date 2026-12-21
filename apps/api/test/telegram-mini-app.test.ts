@@ -21,6 +21,7 @@ const hook = (update: unknown) => app.request(`${ORIGIN}/api/telegram/webhook`, 
   method: 'POST', body: JSON.stringify(update), headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': env.TG_WEBHOOK_SECRET! },
 }, live);
 const say = (chat: number, text: string) => hook({ message: { chat: { id: chat, type: 'private' }, from: { username: 'sam' }, text } });
+const tap = (chat: number, data: string) => hook({ callback_query: { id: 'q', data, from: { id: chat, username: 'sam' }, message: { message_id: 5, chat: { id: chat, type: 'private' }, text: '' } } });
 const json = async (r: Response | Promise<Response>) => (await r).json() as Promise<any>;
 const chatId = () => 1_000_000 + Math.floor(Math.random() * 1e9);
 
@@ -37,6 +38,7 @@ async function linked() {
   stubBot();
   const { code } = await json(call('/api/telegram/link', { method: 'POST', cookie: u.cookie, body: '{}' }));
   await say(chat, `/start ${code}`);
+  await tap(chat, `link:${code}`);
   return { ...u, chat, ws: (await env.DB.prepare('SELECT workspace_id FROM tg_link WHERE chat_id = ?').bind(String(chat)).first<{ workspace_id: string }>())!.workspace_id };
 }
 

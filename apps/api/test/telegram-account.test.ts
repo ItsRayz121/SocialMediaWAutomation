@@ -23,6 +23,10 @@ const say = (id: number, text: string) => app.request(`${ORIGIN}/api/telegram/we
   method: 'POST', body: JSON.stringify({ message: { chat: { id, type: 'private' }, from: { id, username: 'sam', first_name: 'Sam' }, text } }),
   headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': env.TG_WEBHOOK_SECRET! },
 }, env);
+const tap = (id: number, data: string, from = id) => app.request(`${ORIGIN}/api/telegram/webhook`, {
+  method: 'POST', body: JSON.stringify({ callback_query: { id: 'q', data, from: { id: from, username: 'sam', first_name: 'Sam' }, message: { message_id: 5, chat: { id, type: 'private' } } } }),
+  headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': env.TG_WEBHOOK_SECRET! },
+}, env);
 async function open(id: number) {
   const p = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id, username: 'sam', first_name: 'Sam' }) });
   p.set('hash', await initDataHash(p, env.TG_BOT_TOKEN!));
@@ -111,7 +115,48 @@ describe('adding an email', () => {
 });
 
 describe('linking a website account later', () => {
-  const linkByCode = async (cookie: string, id: number) => say(id, `/start ${(await json(post('/api/telegram/link', cookie))).code}`);
+  const codeFor = async (cookie: string) => (await json(post('/api/telegram/link', cookie))).code as string;
+  const linkByCode = async (cookie: string, id: number) => {
+    const code = await codeFor(cookie);
+    await say(id, `/start ${code}`);
+    await tap(id, `link:${code}`);
+  };
+
+  it('changes nothing until Connect is tapped, and shows whose account it is', async () => {
+    const [id, u] = [person(), await signUp()];
+    await say(id, '/start');
+    const mine = (await me((await open(id)).cookie)).user.id;
+    const code = await codeFor(u.cookie);
+    await say(id, `/start ${code}`);
+    expect(texts.at(-1)).toMatch(/^Connect this Telegram to the Quilark account .{1,2}•••@example\.com\?/);
+    expect((await me((await open(id)).cookie)).user.id).toBe(mine);
+    await tap(id, `link:${code}`, id + 1); // someone else's tap
+    expect((await json(call('/api/telegram', { cookie: u.cookie }))).linked).toBeNull();
+    await tap(id, `nolink:${code}`);
+    expect((await me((await open(id)).cookie)).user.id).toBe(mine);
+    expect((await json(call('/api/telegram', { cookie: u.cookie }))).linked).toBeNull();
+  });
+
+  it('No gives a newcomer their own account', async () => {
+    const [id, u] = [person(), await signUp()];
+    const code = await codeFor(u.cookie);
+    await say(id, `/start ${code}`);
+    expect(await accounts(id)).toBe(0);
+    await tap(id, `nolink:${code}`);
+    expect(texts.at(-1)).toContain('account is ready');
+    expect((await me((await open(id)).cookie)).user.email).toBeNull();
+  });
+
+  it('never joins a stranger’s account that has no email', async () => {
+    const [bad, id] = [person(), person()];
+    const code = await codeFor((await open(bad)).cookie);
+    await say(id, `/start ${code}`);
+    expect(texts.at(-1)).toContain('someone else’s');
+    expect((await me((await open(id)).cookie)).user.telegramId).toBe(String(id));
+    // Its own person can still use it, e.g. after Unlink.
+    await say(bad, `/start ${code}`);
+    expect(texts.at(-1)).toContain('Linked to your account');
+  });
 
   it('replaces an untouched Telegram account', async () => {
     const id = person();
