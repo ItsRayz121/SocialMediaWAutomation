@@ -41,6 +41,7 @@ export function Settings() {
 
 function TelegramCard() {
   const toast = useToast();
+  const { me } = useSession();
   const [st, setSt] = useState<TelegramStatus | null>(null);
   const [code, setCode] = useState<{ code: string; url: string | null; expiresAt: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -119,7 +120,7 @@ function TelegramCard() {
             </div>
             {confirming ? (
               <>
-                <p className="small">Drafts and Telegram posts stop until you link again.</p>
+                <p className="small">Drafts and Telegram posts stop until you link again.{me?.user.email && ' That Telegram can’t open this account any more, and your other devices are signed out.'}</p>
                 <div className="row">
                   <button className="btn btn-quiet" onClick={() => setConfirming(false)}>Keep linked</button>
                   <span className="spacer" />
@@ -152,7 +153,13 @@ function TelegramCard() {
             </div>
           </>
         ) : (
-          <div className="row"><button className="btn btn-primary" onClick={link} disabled={busy}>Link Telegram</button></div>
+          <>
+            {st.signIn && <p className="small">Messages are off, but your Telegram can still open this account.</p>}
+            <div className="row">
+              <button className="btn btn-primary" onClick={link} disabled={busy}>Link Telegram</button>
+              {st.signIn && <><span className="spacer" /><button className="btn btn-ghost" onClick={unlink}>Remove access</button></>}
+            </div>
+          </>
         )}
     </section>
   );
@@ -189,6 +196,12 @@ function DeleteAccount({ email, onCancel, onDone }: { email: string | null; onCa
   );
 }
 
+const CodeInput = () => (
+  <Field label="Code" hint="6 digits from the email">
+    <input className="input num" name="code" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} autoFocus />
+  </Field>
+);
+
 /** For accounts that started in Telegram: an email and password, so they also open on the website. Optional. */
 function AddEmail() {
   const toast = useToast();
@@ -196,19 +209,27 @@ function AddEmail() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Set once a code is on its way: the address and password wait here until the code proves the address.
+  const [sent, setSent] = useState<{ email: string; password: string } | null>(null);
+  const close = () => { setOpen(false); setSent(null); setError(''); };
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    const email = String(f.get('email') ?? '').trim();
+    const it = sent ?? { email: String(f.get('email') ?? '').trim(), password: String(f.get('password') ?? '') };
     setBusy(true);
     setError('');
     try {
-      await api('/api/account/email', { method: 'POST', json: { email, password: f.get('password') } });
-      if (me?.emailOn) await api('/api/auth/send-verification-email', { method: 'POST', json: { email, callbackURL: '/settings' } }).catch(() => undefined);
-      toast('Email added. You can sign in on the website too.');
-      await refresh();
+      if (me?.emailOn && !sent) {
+        await api('/api/account/email/code', { method: 'POST', json: { email: it.email } });
+        setSent(it);
+      } else {
+        await api('/api/account/email', { method: 'POST', json: { ...it, code: f.get('code') } });
+        toast('Email added. You can sign in on the website too.');
+        await refresh();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
       setBusy(false);
     }
   }
@@ -218,13 +239,23 @@ function AddEmail() {
         <button className="btn btn-quiet" onClick={() => setOpen(true)}><Mail aria-hidden />Add email</button>
         <HelpTip label="Add email">Optional. Lets you sign in on the website with this same account. Telegram keeps working.</HelpTip>
       </div>
-      <Sheet open={open} onClose={() => setOpen(false)} title="Add email">
+      <Sheet open={open} onClose={close} title="Add email">
         {open && (
-          <form className="stack" onSubmit={submit}>
-            <Field label="Email"><input className="input" name="email" type="email" required autoComplete="email" inputMode="email" /></Field>
-            <Field label="Password" hint="10+ characters"><input className="input" name="password" type="password" required minLength={10} maxLength={128} autoComplete="new-password" /></Field>
+          <form className="stack" onSubmit={submit} key={sent ? 'code' : 'email'}>
+            {sent ? (
+              <>
+                <p className="small">Code sent to {sent.email}.</p>
+                <CodeInput />
+              </>
+            ) : (
+              <>
+                <Field label="Email"><input className="input" name="email" type="email" required autoComplete="email" inputMode="email" /></Field>
+                <Field label="Password" hint="10+ characters"><input className="input" name="password" type="password" required minLength={10} maxLength={128} autoComplete="new-password" /></Field>
+              </>
+            )}
             {error && <p className="field-error" role="alert">{error}</p>}
-            <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+            <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : me?.emailOn && !sent ? 'Send code' : 'Save'}</button>
+            {sent && <button type="button" className="btn btn-quiet btn-block" onClick={() => { setSent(null); setError(''); }} disabled={busy}>Change email</button>}
           </form>
         )}
       </Sheet>
@@ -235,22 +266,42 @@ function AddEmail() {
 /** Shown while the address isn't confirmed (only when the server can send email). */
 function VerifyEmail({ email }: { email: string }) {
   const toast = useToast();
+  const { refresh } = useSession();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  async function send() {
+  const [error, setError] = useState('');
+  async function run(work: () => Promise<void>) {
     setBusy(true);
-    try {
-      await api('/api/auth/send-verification-email', { method: 'POST', json: { email, callbackURL: '/settings' } });
-      toast('Link sent. Check your inbox.');
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not send.', true);
-    } finally {
-      setBusy(false);
-    }
+    setError('');
+    try { await work(); } catch (e) { setError(e instanceof Error ? e.message : 'Try again.'); } finally { setBusy(false); }
+  }
+  const send = () => run(async () => { await api('/api/account/email/code', { method: 'POST', json: {} }); setOpen(true); });
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const code = new FormData(e.currentTarget).get('code');
+    void run(async () => {
+      await api('/api/account/email/verify', { method: 'POST', json: { code } });
+      toast('Email confirmed.');
+      await refresh();
+    });
   }
   return (
-    <p className="notice row">
-      Email not confirmed.
-      <button type="button" className="linklike" onClick={send} disabled={busy}>{busy ? 'Sending…' : 'Send link'}</button>
-    </p>
+    <>
+      <p className="notice row">
+        Email not confirmed.
+        <button type="button" className="linklike" onClick={send} disabled={busy}>{busy && !open ? 'Sending…' : 'Send code'}</button>
+      </p>
+      {error && !open && <p className="field-error" role="alert">{error}</p>}
+      <Sheet open={open} onClose={() => { setOpen(false); setError(''); }} title="Confirm email">
+        {open && (
+          <form className="stack" onSubmit={submit}>
+            <p className="small">Code sent to {email}.</p>
+            <CodeInput />
+            {error && <p className="field-error" role="alert">{error}</p>}
+            <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : 'Confirm'}</button>
+          </form>
+        )}
+      </Sheet>
+    </>
   );
 }

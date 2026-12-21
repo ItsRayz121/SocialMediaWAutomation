@@ -28,6 +28,7 @@ export interface Env {
 
 export interface Vars {
   userId: string;
+  sessionId: string;
   workspaceId: string;
 }
 

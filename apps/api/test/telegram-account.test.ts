@@ -105,6 +105,16 @@ describe('adding an email', () => {
     expect((await post('/api/account/email', s.cookie, { email: 'x@example.com', password: 'correct-horse-battery' })).status).toBe(409);
   });
 
+  it('makes Unlink remove Telegram sign-in and other sessions, keeping this one', async () => {
+    const id = person();
+    const [s, other] = [await open(id), await open(id)];
+    await post('/api/account/email', s.cookie, { email: `un${id}@example.com`, password: 'correct-horse-battery' });
+    await call('/api/telegram/link', { method: 'DELETE', cookie: s.cookie });
+    expect((await me(s.cookie)).user.telegramId).toBeNull();
+    expect((await call('/api/me', { cookie: other.cookie })).status).toBe(401);
+    expect((await me((await open(id)).cookie)).user.email).toBeNull(); // starts fresh, not in the old account
+  });
+
   it('refuses an email that has an account, and the reserved domain', async () => {
     const u = await signUp();
     const s = await open(person());

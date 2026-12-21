@@ -6,7 +6,7 @@ import { trustedOrigins, type Env } from './env';
 import { newId, now } from './ids';
 import { audit } from './data/audit';
 import { emailOn, sendActionEmail } from './data/email';
-import { enterFromTelegram, firstWorkspace, isPlaceholder } from './data/telegram-account';
+import { dropTelegram, enterFromTelegram, firstWorkspace, isPlaceholder } from './data/telegram-account';
 
 export async function createWorkspace(env: Env, userId: string): Promise<string> {
   const wsId = newId('ws');
@@ -57,26 +57,20 @@ export function createAuth(env: Env) {
       requireEmailVerification: false,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 60 * 60,
+      // Only the owner of the address gets here, so the address is proven and nobody else keeps a way in.
+      onPasswordReset: async ({ user }) => {
+        await dropTelegram(env, user.id);
+        await env.DB.prepare('UPDATE "user" SET emailVerified = 1 WHERE id = ?').bind(user.id).run();
+      },
       ...(emailOn(env) && {
         sendResetPassword: async ({ user, url }) => isPlaceholder(user.email) ? undefined : sendActionEmail(env, {
           to: user.email, subject: 'Reset your Quilark password', action: 'Choose a new password', url,
           intro: 'Someone asked to reset the password for this Quilark account.',
-          outro: 'The link works for one hour. If it wasn’t you, ignore this email: your password stays the same.',
+          outro: 'The link works for one hour. It also signs out every device and unlinks Telegram; link it again in Settings. If it wasn’t you, ignore this email: nothing changes.',
         }),
       }),
     },
-    ...(emailOn(env) && {
-      emailVerification: {
-        sendOnSignUp: true,
-        autoSignInAfterVerification: true,
-        expiresIn: 24 * 60 * 60,
-        sendVerificationEmail: async ({ user, url }) => isPlaceholder(user.email) ? undefined : sendActionEmail(env, {
-          to: user.email, subject: 'Confirm your email for Quilark', action: 'Confirm email', url,
-          intro: 'Confirm this email address for your Quilark account.',
-          outro: 'The link works for 24 hours. If you didn’t sign up, ignore this email.',
-        }),
-      },
-    }),
+    // No emailVerification: addresses are confirmed with a code typed into the app (data/email-code.ts).
     session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
     advanced: {
       useSecureCookies: secure,
@@ -95,7 +89,6 @@ export function createAuth(env: Env) {
         '/sign-in/telegram': { window: 60, max: 10 },
         '/sign-up/email': { window: 3600, max: 10 },
         '/request-password-reset': { window: 3600, max: 5 },
-        '/send-verification-email': { window: 3600, max: 5 },
         '/reset-password': { window: 600, max: 10 },
       },
     },

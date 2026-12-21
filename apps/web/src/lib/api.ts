@@ -114,4 +114,4 @@ export interface FlowLive {
   bySource: Record<string, number>;
   stories: FlowStory[]; matched: FlowStory[]; missed: FlowStory[]; hints: string[]; draftedToday: number; runs: FlowRun[];
 }
-export interface TelegramStatus { ready: boolean; bot: string | null; linked: { username: string | null; linkedAt: number; blocked?: boolean } | null }
+export interface TelegramStatus { ready: boolean; signIn?: boolean; bot: string | null; linked: { username: string | null; linkedAt: number; blocked?: boolean } | null }

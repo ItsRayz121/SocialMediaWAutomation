@@ -198,7 +198,7 @@ export function Help() {
               <li><b>Drafts arrive</b> with Approve, In 1 hour, Regenerate and Skip.</li>
               <li><b>Failed posts</b> send an alert with Retry.</li>
               <li><b>Open {SITE.name} in Telegram:</b> tap <b>Open</b> beside the message box, or send the bot any message for its menu. You’re signed in automatically. Use the phone or desktop app: Telegram in a browser can’t show it.</li>
-              <li><b>Unlink:</b> <Link to="/settings">Settings</Link> › Unlink. If you block the bot, messages pause; tap Start to bring them back.</li>
+              <li><b>Unlink:</b> <Link to="/settings">Settings</Link> › Unlink. If your account has an email, this also stops that Telegram from opening it. If you block the bot, messages pause; tap Start to bring them back.</li>
             </ul>
           </Topic>
 

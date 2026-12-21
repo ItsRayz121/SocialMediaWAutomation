@@ -48,6 +48,9 @@ export async function linkChat(env: Env, ws: string, userId: string, chatId: str
        ON CONFLICT(workspace_id) DO UPDATE SET user_id = excluded.user_id, chat_id = excluded.chat_id, username = excluded.username, created_at = excluded.created_at, blocked_at = NULL`,
     ).bind(ws, userId, chatId, username, nowMs()),
     env.DB.prepare('INSERT INTO audit_log (id, workspace_id, user_id, action, target, at) VALUES (?, ?, ?, ?, ?, ?)').bind(newId('au'), ws, userId, 'telegram.link', null, nowMs()),
+    // Linking another Telegram replaces the old one's sign-in too. Without an email that sign-in is the only way in, so it stays.
+    env.DB.prepare(`DELETE FROM "account" WHERE userId = ?1 AND providerId = 'telegram' AND accountId <> ?2
+      AND EXISTS (SELECT 1 FROM "user" WHERE id = ?1 AND email NOT LIKE '%@telegram.invalid')`).bind(userId, chatId),
   ]);
   return ensureInboxChannel(env, ws, userId, chatId, username).catch(() => null);
 }

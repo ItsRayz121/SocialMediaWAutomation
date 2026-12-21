@@ -16,6 +16,7 @@ export const requireWorkspace: MiddlewareHandler<AppEnv> = async (c, next) => {
   // Self-heal: if the sign-up hook failed, the user still gets a workspace.
   const workspaceId = ws?.workspace_id ?? (await createWorkspace(c.env, session.user.id));
   c.set('userId', session.user.id);
+  c.set('sessionId', session.session.id);
   c.set('workspaceId', workspaceId);
   await next();
 };

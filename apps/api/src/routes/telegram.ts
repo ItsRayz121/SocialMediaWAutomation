@@ -7,7 +7,7 @@ import { retryPost } from '../data/queue';
 import { allow } from '../data/rate-limit';
 import { audit } from '../data/audit';
 import { appUrl, botReady, closeMessage, linkChat, linkedChat, notify, setBlocked } from '../data/telegram';
-import { enterFromTelegram, findTelegramUser, isPlaceholder, LINK_TAKEN, makeWayForLink, relinkOnStart, type TgPerson } from '../data/telegram-account';
+import { dropTelegram, enterFromTelegram, findTelegramUser, isPlaceholder, LINK_TAKEN, makeWayForLink, relinkOnStart, type TgPerson } from '../data/telegram-account';
 import { now } from '../ids';
 
 // ---------- Linking (signed-in app) ----------
@@ -27,7 +27,9 @@ async function sha256(s: string) {
 
 telegram.get('/telegram', async (c) => {
   const link = await linkedChat(c.env, c.var.workspaceId);
+  const own = link ? null : await c.env.DB.prepare(`SELECT 1 FROM "account" a JOIN "user" u ON u.id = a.userId WHERE a.userId = ? AND a.providerId = 'telegram' AND u.email NOT LIKE '%@telegram.invalid'`).bind(c.var.userId).first();
   return c.json({
+    signIn: !!own, // messages are off, but that Telegram can still open this account
     ready: botReady(c.env), bot: c.env.TG_BOT_USERNAME ?? null,
     linked: link ? { username: link.username, linkedAt: link.created_at, blocked: !!link.blocked_at } : null,
   });
@@ -59,8 +61,12 @@ telegram.post('/telegram/link/app', async (c) => {
 });
 
 telegram.delete('/telegram/link', async (c) => {
+  // With an email there is another way in, so Unlink removes Telegram's too. Without one it only stops the messages.
+  const user = await c.env.DB.prepare('SELECT email FROM "user" WHERE id = ?').bind(c.var.userId).first<{ email: string }>();
   const r = await c.env.DB.prepare('DELETE FROM tg_link WHERE workspace_id = ?').bind(c.var.workspaceId).run();
-  if (r.meta.changes) await audit(c.env, c.var.workspaceId, c.var.userId, 'telegram.unlink', c.var.workspaceId).run();
+  const full = !!user && !isPlaceholder(user.email);
+  if (full) await dropTelegram(c.env, c.var.userId, c.var.sessionId);
+  if (full || r.meta.changes) await audit(c.env, c.var.workspaceId, c.var.userId, 'telegram.unlink', c.var.workspaceId).run();
   return c.body(null, 204);
 });
 

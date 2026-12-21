@@ -87,6 +87,19 @@ export async function makeWayForLink(env: Env, tgId: string, userId: string): Pr
 
 export const LINK_TAKEN = 'This Telegram already has its own Quilark account with work in it. Open that one in Telegram and delete it in Settings first, or keep using it.';
 
+/**
+ * Takes away every way in through Telegram, and signs out every device but `keepSession`. After a password reset (the
+ * owner of the address takes the account back) and when someone with an email unlinks Telegram.
+ */
+export async function dropTelegram(env: Env, userId: string, keepSession = '') {
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM "account" WHERE userId = ? AND providerId = 'telegram'`).bind(userId),
+    env.DB.prepare('DELETE FROM tg_link WHERE user_id = ?1 OR workspace_id IN (SELECT id FROM workspace WHERE owner_id = ?1)').bind(userId),
+    env.DB.prepare('DELETE FROM tg_code WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM "session" WHERE userId = ? AND id <> ?').bind(userId, keepSession),
+  ]);
+}
+
 /** Removes a user and every workspace they own, with everything in it. */
 export async function deleteUser(env: Env, userId: string) {
   await env.DB.batch([

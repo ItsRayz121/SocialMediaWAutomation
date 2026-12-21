@@ -20,10 +20,26 @@ export async function sendActionEmail(env: Env, o: { to: string; subject: string
 <p>${esc(o.intro)}</p>
 <p><a href="${esc(o.url)}" style="display:inline-block;background:#1e6b55;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${esc(o.action)}</a></p>
 <p style="color:#5e6863;font-size:14px">${esc(o.outro)}</p></div>`;
+  await send(env, o.to, o.subject, text, html);
+}
+
+/** The code that proves an address. It is typed into the signed-in app, so it can't confirm a stranger's account. */
+export async function sendCodeEmail(env: Env, to: string, code: string) {
+  const intro = 'Type this code in Quilark to confirm your email:';
+  const outro = 'It works for 10 minutes. If you didn’t ask for it, ignore this email and don’t share the code: someone may be trying to use your address.';
+  await send(env, to, `${code} is your Quilark code`, `${intro}\n\n${code}\n\n${outro}\n`,
+    `<div style="font-family:system-ui,sans-serif;font-size:16px;line-height:1.5;color:#1b2420;max-width:480px">
+<p>${esc(intro)}</p>
+<p style="font-size:28px;font-weight:600;letter-spacing:4px">${esc(code)}</p>
+<p style="color:#5e6863;font-size:14px">${esc(outro)}</p></div>`);
+}
+
+async function send(env: Env, to: string, subject: string, text: string, html: string) {
+  if (!emailOn(env)) throw new Error('Email is not set up on this server.');
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: env.EMAIL_FROM, to: [o.to], subject: o.subject, text, html }),
+    body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text, html }),
   });
   if (!res.ok) {
     console.error('email send failed', res.status); // never log the address or body

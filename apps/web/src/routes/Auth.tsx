@@ -180,6 +180,7 @@ export function ResetPassword() {
             <span className="field-label">Again</span>
             <input className="input" name="again" type="password" required minLength={10} autoComplete="new-password" />
           </label>
+          <p className="small muted">This signs out every device and unlinks Telegram. Link it again in Settings.</p>
           {error && <p className="field-error" role="alert">{error}</p>}
           <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Saving…' : 'Save password'}</button>
         </form>

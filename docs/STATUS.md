@@ -130,7 +130,7 @@ Phase 8 (so far):
   - To ship: `npx wrangler d1 migrations apply quilark --env production --remote`, `npx wrangler secret put ADMIN_EMAIL --env production`, build, deploy. Each network's app still needs creating in its console with the redirect URL shown in Admin; Meta, TikTok and LinkedIn review apps before strangers can use them.
 - Not done yet: claude-security full scan (needs the Workflow tool: enable "Dynamic workflows" in /config, new session). npm audit: 0 in production deps.
 - **Sixth pass (Dec 20): finishing everything left.** Commits 167c0a9 … this one, all on `main`.
-  - Email (Resend): verification and password reset are built but **off** until the `RESEND_API_KEY` secret and `EMAIL_FROM` var are set. With email on, the admin must also have a verified address. Links only ever point at `BETTER_AUTH_URL`.
+  - Email (Resend): a 6-digit confirm code and password reset are built but **off** until the `RESEND_API_KEY` secret and `EMAIL_FROM` var are set. With email on, the admin must also have a verified address. Links only ever point at `BETTER_AUTH_URL`.
   - Health: a third cron (`4 * * * *`, one short run an hour) writes heartbeats, reads Cloudflare usage (GraphQL Analytics, cached 10 min) and sends the admin's linked Telegram a notice at 50/75/90 % of a free limit, when a cron has been silent for over 20 minutes, or at 10+ failed posts an hour (once a day per alert). Admin › Health shows the same. Usage needs the `CF_API_TOKEN` secret (Account Analytics: Read) and `CF_ACCOUNT_ID` (var or secret); without them the panel says so.
   - Meta: `POST /api/meta/data-deletion` and `/api/meta/deauthorize` verify `signed_request` with each shared Meta app's secret, remove that person's channels, and return a status code the person can look up at `/data-deletion?code=`. App-review kit: `docs/app-review/README.md`.
   - Activity page (`/activity`): audit log, sent/failed posts and automation runs, merged, 40 at a time. A free-model daily limit now marks a run "capped" instead of counting toward the auto-pause.
@@ -191,7 +191,7 @@ Phase 8 (so far):
 
 - **Accounts that start in Telegram (Dec 21).** No migration.
   - Tapping Start, or opening the app from the bot, makes an account, workspace and Telegram inbox (`data/telegram-account.ts`). No email or password. "Close sign-ups" in Admin stops this too.
-  - Identity is an `account` row (`providerId = 'telegram'`), apart from `tg_link`: Unlink stops messages, not sign-in; Start links again. `user.email` holds `tg<id>@telegram.invalid`, which `/api/me` returns as null and no one can sign up with.
+  - Identity is an `account` row (`providerId = 'telegram'`), apart from `tg_link`: with no email, Unlink stops messages, not sign-in (it is the only way in); with an email it removes both and signs out other devices. `user.email` holds `tg<id>@telegram.invalid`, which `/api/me` returns as null and no one can sign up with.
   - Settings › Add email sets an email and password once, so the same account opens on the website. An email that already has an account is refused.
   - Linking a website account to a Telegram that already has its own: an untouched one is removed, one with work, an email or Pro is kept and linking is refused. No merging.
   - `/open` asks which account to use when the session belongs to another Telegram account on the same phone.
@@ -204,9 +204,10 @@ Phase 8 (so far):
 - **Telegram sign-in hardening (Dec 21).** No migration. From a security review of the change above.
   - The web app takes `tgWebAppData` only inside a Telegram app (its bridge object is in the page) and only when there is exactly one. Sessions are never swapped, and Telegram never linked, without a tap that names the account. `/api/telegram/link/app` accepts data for 10 minutes (was 24 hours).
   - `/start CODE` changes nothing: the bot shows the masked email and waits for Connect (`link:CODE`) or No (`nolink:CODE`). Codes from an account with no email work only for its own Telegram person.
+  - Email is proven with a typed 6-digit code (`data/email-code.ts`: 10 min, one use, 10 tries and 5 sends an hour), never a link, so nobody can confirm a stranger's account by tapping. With email on, Add email stores nothing until the code is right. With it off, addresses stay unconfirmed and `ADMIN_EMAIL` is refused.
+  - A password reset removes Telegram sign-in and link and all sessions, and marks the address confirmed.
 
 ## Open items for later phases
-- **Before turning account email on:** Add email stores an unproven address. Save it only after its owner confirms it, and let people remove Telegram sign-in in Settings; otherwise someone could add a stranger's email and keep Telegram access after the owner resets the password.
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.
 - Custom domain is on (Dec 21): Worker custom domain `quilark.xyz` in `wrangler.jsonc`; www and http forward to it (zone settings). Next: Bot Fight Mode and an auth rate-limit rule. New network apps use `https://quilark.xyz/api/oauth/callback/<network>`. The registration is at Name.com (bought through Vercel); it can move to Cloudflare Registrar from about 19 Feb 2027.
