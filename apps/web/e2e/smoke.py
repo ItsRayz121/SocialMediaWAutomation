@@ -259,6 +259,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Help: Match words').click()
     page.locator('dialog[open] .help-pop').wait_for(); page.keyboard.press('Escape')
     page.get_by_role('radio', name='Autopilot').click()
+    page.locator('input[name=dailyCap]').fill('10')
     page.get_by_label('Quiet from').fill('22:00')
     page.get_by_label('Quiet until').fill('07:00')
     shot(page, 'm-rule-form')

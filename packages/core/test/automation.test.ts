@@ -69,7 +69,8 @@ describe('rules', () => {
     expect(bad({ channelIds: ['a', 'b', 'c', 'd', 'e', 'f'] })).toMatch(/channel/i);
     expect(bad({ mode: 'yolo' })).toMatch(/mode/i);
     expect(bad({ dailyCap: 0 })).toMatch(/day/i);
-    expect(bad({ dailyCap: 99 })).toMatch(/day/i);
+    expect(bad({ dailyCap: 51 })).toMatch(/day/i);
+    expect(bad({ dailyCap: 50 })).toBe('');
     expect(bad({ tz: 'Nowhere/Land' })).toMatch(/time zone/i);
     expect(bad({ quietStart: 1500, quietEnd: 60 })).toMatch(/quiet/i);
     expect(bad({ maxSlop: 101 })).toMatch(/slop/i);

@@ -293,8 +293,8 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       </div>
 
       <div className="grid-2">
-        <Field label="Drafts per day" help="Counts drafts written in the last 24 hours. Saves your AI quota.">
-          <input className="input num" name="dailyCap" type="number" min={1} max={20} defaultValue={rule?.dailyCap ?? 3} required />
+        <Field label="Posts per day" hint="You choose: 1 to 50" help="The most this rule writes in 24 hours. Each post uses your AI quota: Quilark free covers 25 a day for all your rules together, and Unslop uses one more each. Add your own key for more.">
+          <input className="input num" name="dailyCap" type="number" min={1} max={50} defaultValue={rule?.dailyCap} placeholder="e.g. 10" inputMode="numeric" required />
         </Field>
         {mode === 'auto' && (
           <Field label="Slop limit" help="0 clean … 100 heavy. Above this, the draft is rewritten up to twice, then dropped.">

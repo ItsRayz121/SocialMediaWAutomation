@@ -196,6 +196,11 @@ Phase 8 (so far):
   - Linking a website account to a Telegram that already has its own: an untouched one is removed, one with work, an email or Pro is kept and linking is refused. No merging.
   - `/open` signs in again when the session belongs to another Telegram account on the same phone.
 
+- **Posts per day, reconnecting (Dec 21).** No migration.
+  - A rule's daily number is typed by the user, 1 to 50 (`MAX_DAILY_CAP`), with no preset in the form. The automation cron writes one draft every 5 minutes for all users (288 a day), so many high numbers share that.
+  - Session checks give up after 10 s, and the "Can't connect" screen tries again every 15 s.
+  - Cloudflare Web Analytics is off through a zone configuration rule (`disable_rum`); the zone's own setting said off but the script was still added.
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

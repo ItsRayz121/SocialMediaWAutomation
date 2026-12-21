@@ -264,7 +264,7 @@ function AutomationFlow() {
           <li>Pick models, or keep {SITE.name} free (<b>Models</b>).</li>
           <li>Link Telegram (<b>Settings</b>). This also adds a <b>Telegram inbox</b> channel: posts sent there arrive in your chat, ready to copy anywhere, X included.</li>
           <li>Connect the networks you post to (<b>Channels</b>).</li>
-          <li>Create a rule (<b>Automations</b>): sources, match words, prompt, channels, Ask me or Autopilot, drafts per day, Unslop, image, quiet hours.</li>
+          <li>Create a rule (<b>Automations</b>): sources, match words, prompt, channels, Ask me or Autopilot, posts per day, Unslop, image, quiet hours.</li>
         </ol>
         <p>After that you don’t need to open {SITE.name}: drafts come to Telegram, and you approve with one tap or let Autopilot post.</p>
       </section>
@@ -272,7 +272,7 @@ function AutomationFlow() {
         <h2>Timing and limits</h2>
         <ul>
           <li>A story usually reaches you within about an hour of being published: up to an hour to be fetched, then a few minutes to draft, plus about five more with an image.</li>
-          <li>Each rule drafts at most its <b>drafts per day</b> (1 to 20, in the last 24 hours).</li>
+          <li>Each rule drafts at most its <b>posts per day</b>: you pick the number, 1 to 50, counted over the last 24 hours.</li>
           <li>{SITE.name} free has a daily limit per workspace, reset at 00:00 UTC. When it’s used up, runs show “limit reached” and the rule keeps going the next day; it is never paused for that.</li>
           <li>Three drafting failures in a row (a broken key, a deleted prompt) pause the rule, with one message saying why.</li>
         </ul>
@@ -281,7 +281,7 @@ function AutomationFlow() {
         <h2>Keeping it from reading like a bot</h2>
         <ul>
           <li>Start with <b>Ask me</b>. Move a rule to Autopilot once its drafts rarely need edits.</li>
-          <li>Keep drafts per day low, use quiet hours, and write a house style in <b>Style</b> (words you never use, how you sound).</li>
+          <li>Keep posts per day low, use quiet hours, and write a house style in <b>Style</b> (words you never use, how you sound).</li>
           <li>Leave Unslop on, and set a strict slop limit for Autopilot (20–30).</li>
         </ul>
       </section>

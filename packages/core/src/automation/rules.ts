@@ -64,6 +64,9 @@ const ids = (v: unknown, max: number) =>
 const int = (v: unknown, dflt: number) => (v === undefined || v === null || v === '' ? dflt : Number(v));
 const minute = (v: unknown) => (v === undefined || v === null || v === '' ? null : Number(v));
 
+/** The most a rule may write in 24 hours. The user picks the number; the automation cron writes one draft every 5 minutes for everyone. */
+export const MAX_DAILY_CAP = 50;
+
 export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: false; error: string } {
   const bad = (error: string) => ({ ok: false as const, error });
   const name = typeof b?.name === 'string' ? b.name.trim().slice(0, 60) : '';
@@ -77,7 +80,7 @@ export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: fals
   const mode = b?.mode ?? 'approve';
   if (mode !== 'approve' && mode !== 'auto') return bad('Pick a mode.');
   const dailyCap = int(b?.dailyCap, 3);
-  if (!Number.isInteger(dailyCap) || dailyCap < 1 || dailyCap > 20) return bad('Posts per day must be 1 to 20.');
+  if (!Number.isInteger(dailyCap) || dailyCap < 1 || dailyCap > MAX_DAILY_CAP) return bad(`Posts per day must be 1 to ${MAX_DAILY_CAP}.`);
   const maxSlop = int(b?.maxSlop, 30);
   if (!Number.isInteger(maxSlop) || maxSlop < 0 || maxSlop > 100) return bad('Slop limit must be 0 to 100.');
   const tz = b?.tz ?? 'UTC';

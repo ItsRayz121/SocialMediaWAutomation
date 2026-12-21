@@ -12,12 +12,15 @@ interface SessionCtx {
 const Ctx = createContext<SessionCtx | null>(null);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** A stuck connection gives up after this, so the app retries instead of showing nothing. */
+const patience = () => ({ signal: AbortSignal.timeout(10_000) });
+
 async function whoAmI(): Promise<Me | null> {
   // Ask the auth server first: it answers 200 + null when signed out, so visitors see no 401 in the console.
-  const s = await api<{ session?: unknown } | null>('/api/auth/get-session').catch(() => undefined);
+  const s = await api<{ session?: unknown } | null>('/api/auth/get-session', patience()).catch(() => undefined);
   if (s === null) return null;
   try {
-    return await api<Me>('/api/me');
+    return await api<Me>('/api/me', patience());
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return null;
     throw e;
@@ -53,7 +56,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!offline) return;
     const back = () => void refresh();
     window.addEventListener('online', back);
-    return () => window.removeEventListener('online', back);
+    // Keep trying while the "Can't connect" screen is up, so it clears by itself.
+    const again = window.setInterval(() => { if (!document.hidden) back(); }, 15_000);
+    return () => { window.removeEventListener('online', back); window.clearInterval(again); };
   }, [offline, refresh]);
   return <Ctx.Provider value={{ me, loading, offline, refresh, signOut }}>{children}</Ctx.Provider>;
 }
