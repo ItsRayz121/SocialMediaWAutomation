@@ -189,6 +189,13 @@ Phase 8 (so far):
   - Feeds: a fourth cron (`FEED_CRON`, every 5 min, 288 runs a day) reads one shared source not read for 55 minutes, up to 300 KB. That covers about 12 sources an hour; more sources lean on GitHub, which is now asked three times an hour. Failures there aren't recorded. Free CPU is 10 ms a run, so watch the Worker's "exceeded CPU" count.
   - Telegram: posts in the user's own chat also have "Read story".
 
+- **Accounts that start in Telegram (Dec 21).** No migration.
+  - Tapping Start, or opening the app from the bot, makes an account, workspace and Telegram inbox (`data/telegram-account.ts`). No email or password. "Close sign-ups" in Admin stops this too.
+  - Identity is an `account` row (`providerId = 'telegram'`), apart from `tg_link`: Unlink stops messages, not sign-in; Start links again. `user.email` holds `tg<id>@telegram.invalid`, which `/api/me` returns as null and no one can sign up with.
+  - Settings › Add email sets an email and password once, so the same account opens on the website. An email that already has an account is refused.
+  - Linking a website account to a Telegram that already has its own: an untouched one is removed, one with work, an email or Pro is kept and linking is refused. No merging.
+  - `/open` signs in again when the session belongs to another Telegram account on the same phone.
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

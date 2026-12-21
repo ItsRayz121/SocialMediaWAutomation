@@ -29,7 +29,7 @@ const linkIn = (mail: any) => /https?:\/\/\S+/.exec(mail.text)![0];
 describe('account email', () => {
   it('is off without a key: config says so and reset is refused', async () => {
     const cfg: any = await (await req('/api/public/config', {}, env)).json();
-    expect(cfg).toEqual({ email: false, signupsOpen: true });
+    expect(cfg).toEqual({ email: false, signupsOpen: true, bot: 'quilark_test_bot' });
     const r = await req('/api/auth/request-password-reset', { method: 'POST', body: JSON.stringify({ email: 'a@example.com', redirectTo: '/reset-password' }) }, env);
     expect(r.status).toBeGreaterThanOrEqual(400);
   });

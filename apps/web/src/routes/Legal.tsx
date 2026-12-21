@@ -32,7 +32,7 @@ export function Privacy() {
         <li>Your account: name, email and a hashed password.</li>
         <li>What you make here: sources, saved items, prompts, drafts, images you upload, rules and the post queue.</li>
         <li>Keys and tokens you add (AI keys, channel tokens, developer apps, sign-in tokens). They are encrypted with AES-256-GCM before they are stored and are never shown again or sent to your browser.</li>
-        <li>If you link Telegram: your Telegram chat ID and username.</li>
+        <li>If you start in Telegram or link it: your Telegram ID, name and username. An account that starts there needs no email or password.</li>
         <li>A short log of account actions (for example "channel added") to help with security.</li>
       </ul>
       <h2>Who else sees it</h2>

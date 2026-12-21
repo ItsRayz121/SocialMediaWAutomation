@@ -20,6 +20,8 @@ import { activity } from './routes/activity';
 import { deletionStatus, meta } from './routes/meta';
 import { getSwitch, isAdmin } from './data/admin';
 import { emailOn } from './data/email';
+import { isPlaceholder } from './data/telegram-account';
+import { botReady } from './data/telegram';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
 import { mediaKey } from './data/oauth';
 import { FEED_CRON, fillFeedGap } from './data/sources';
@@ -75,7 +77,7 @@ app.on(['GET', 'HEAD'], ['/', '/index.html'], (c) => servePage(c.req.raw, c.env)
 
 // What the sign-in screens need to know before anyone is signed in.
 app.get('/api/public/config', async (c) => c.json(
-  { email: emailOn(c.env), signupsOpen: !(await getSwitch(c.env, 'signups_closed')) },
+  { email: emailOn(c.env), signupsOpen: !(await getSwitch(c.env, 'signups_closed')), bot: botReady(c.env) ? c.env.TG_BOT_USERNAME ?? null : null },
   200, { 'cache-control': 'public, max-age=60' },
 ));
 
@@ -91,9 +93,10 @@ const api = new Hono<AppEnv>();
 api.use('*', requireWorkspace);
 
 api.get('/me', async (c) => {
-  const u = await c.env.DB.prepare('SELECT id, name, email, emailVerified FROM "user" WHERE id = ?').bind(c.var.userId)
-    .first<{ id: string; name: string; email: string; emailVerified: number }>();
-  const user = u && { id: u.id, name: u.name, email: u.email, emailVerified: !!u.emailVerified };
+  const u = await c.env.DB.prepare(`SELECT id, name, email, emailVerified, COALESCE((SELECT accountId FROM "account" WHERE userId = ?1 AND providerId = 'telegram' LIMIT 1),
+       (SELECT chat_id FROM tg_link WHERE workspace_id = ?2)) AS tg FROM "user" WHERE id = ?1`).bind(c.var.userId, c.var.workspaceId)
+    .first<{ id: string; name: string; email: string; emailVerified: number; tg: string | null }>();
+  const user = u && { id: u.id, name: u.name, email: isPlaceholder(u.email) ? null : u.email, emailVerified: !!u.emailVerified, telegramId: u.tg };
   const workspace = await c.env.DB.prepare('SELECT id, name, plan FROM workspace WHERE id = ?').bind(c.var.workspaceId).first();
   return c.json({ user, workspace, emailOn: emailOn(c.env), ...((await isAdmin(c.env, c.var.userId)) && { isAdmin: true }) });
 });

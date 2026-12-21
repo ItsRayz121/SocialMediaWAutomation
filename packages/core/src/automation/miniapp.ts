@@ -17,7 +17,7 @@ export async function initDataHash(p: URLSearchParams, botToken: string): Promis
  * The Telegram user behind Mini App init data, or null when it isn't signed by this bot or is older than maxAgeMs.
  * In a private chat the chat id equals the user id, so `id` compares with a linked chat.
  */
-export async function verifyInitData(raw: unknown, botToken: string, maxAgeMs: number, now = Date.now()): Promise<{ id: string; username: string | null } | null> {
+export async function verifyInitData(raw: unknown, botToken: string, maxAgeMs: number, now = Date.now()): Promise<{ id: string; username: string | null; name: string | null } | null> {
   if (typeof raw !== 'string' || !raw || raw.length > 4096) return null;
   const p = new URLSearchParams(raw);
   const hash = p.get('hash') ?? '';
@@ -29,9 +29,9 @@ export async function verifyInitData(raw: unknown, botToken: string, maxAgeMs: n
   const at = Number(p.get('auth_date')) * 1000;
   if (!Number.isFinite(at) || at <= 0 || now - at > maxAgeMs || at - now > 5 * 60_000) return null;
   try {
-    const u = JSON.parse(p.get('user') ?? '') as { id?: unknown; username?: unknown };
+    const u = JSON.parse(p.get('user') ?? '') as { id?: unknown; username?: unknown; first_name?: unknown };
     if (typeof u.id !== 'number' || !Number.isSafeInteger(u.id)) return null;
-    return { id: String(u.id), username: typeof u.username === 'string' ? `@${u.username}`.slice(0, 40) : null };
+    return { id: String(u.id), username: typeof u.username === 'string' ? `@${u.username}`.slice(0, 40) : null, name: typeof u.first_name === 'string' ? u.first_name.slice(0, 80) : null };
   } catch {
     return null;
   }

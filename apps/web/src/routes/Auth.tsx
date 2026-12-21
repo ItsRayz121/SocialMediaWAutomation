@@ -1,7 +1,9 @@
+import { Send } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { api, ApiError, type PublicConfig } from '../lib/api';
 import { useSession } from '../lib/session';
+import { telegramInitData } from '../lib/telegram';
 
 export function Auth({ mode }: { mode: 'sign-in' | 'sign-up' }) {
   const { me, refresh } = useSession();
@@ -35,6 +37,21 @@ export function Auth({ mode }: { mode: 'sign-in' | 'sign-up' }) {
     }
   }
 
+  /** Inside Telegram: one tap, no form. It makes the account the first time. */
+  async function withTelegram() {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/auth/sign-in/telegram', { method: 'POST', json: { initData: telegramInitData() } });
+      await refresh();
+      nav('/');
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 401 ? `${err.message} Or close the app and open it again.` : err instanceof Error ? err.message : 'Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="auth">
       <form className="auth-card" onSubmit={submit} noValidate={false}>
@@ -60,6 +77,9 @@ export function Auth({ mode }: { mode: 'sign-in' | 'sign-up' }) {
         {closed && <p className="field-error" role="status">Sign-ups are closed for now.</p>}
         {error && <p className="field-error" role="alert">{error}</p>}
         <button className="btn btn-primary btn-block" disabled={busy || closed}>{busy ? 'Please wait…' : up ? 'Create account' : 'Sign in'}</button>
+        {telegramInitData()
+          ? <button type="button" className="btn btn-quiet btn-block" onClick={withTelegram} disabled={busy}><Send aria-hidden />Continue with Telegram</button>
+          : cfg?.bot && <a className="btn btn-quiet btn-block" href={`https://t.me/${cfg.bot}?start`} target="_blank" rel="noopener noreferrer"><Send aria-hidden />Use it in Telegram</a>}
         <p className="small muted">
           {up ? <>Have an account? <Link to="/sign-in">Sign in</Link></> : <>New here? <Link to="/sign-up">Create an account</Link></>}
         </p>

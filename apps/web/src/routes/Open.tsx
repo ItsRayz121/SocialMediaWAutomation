@@ -3,9 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { Offline } from '../components/Offline';
 import { api } from '../lib/api';
 import { useSession } from '../lib/session';
-import { telegramInitData } from '../lib/telegram';
+import { telegramInitData, telegramUserId } from '../lib/telegram';
 
-/** Where the bot's buttons land (/open?to=/settings): signs the linked account in, then shows that screen. */
+/** Where the bot's buttons land (/open?to=/settings): signs this Telegram person in (making their account the first time), then shows that screen. */
 export function Open() {
   const { me, loading, offline, refresh } = useSession();
   const nav = useNavigate();
@@ -16,12 +16,15 @@ export function Open() {
 
   useEffect(() => {
     if (loading || offline) return;
-    if (me) { nav(to, { replace: true }); return; }
+    // Two Telegram accounts on one phone share cookies: never show one person the other's account.
+    const tg = telegramUserId();
+    const other = !!me?.user.telegramId && !!tg && me.user.telegramId !== tg;
+    if (me && (!other || tried.current)) { nav(to, { replace: true }); return; }
     if (tried.current) return;
     tried.current = true;
     const initData = telegramInitData();
     const signIn = initData ? api('/api/auth/sign-in/telegram', { method: 'POST', json: { initData } }).then(refresh) : Promise.reject(new Error('Not in Telegram'));
-    signIn.catch(() => nav('/sign-in', { replace: true }));
+    signIn.catch(() => nav(me ? to : '/sign-in', { replace: true }));
   }, [me, loading, offline, refresh, nav, to]);
 
   if (offline && !me) return <Offline />;

@@ -4,7 +4,9 @@ import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
 import { trustedOrigins, type Env } from './env';
 import { newId, now } from './ids';
+import { audit } from './data/audit';
 import { emailOn, sendActionEmail } from './data/email';
+import { enterFromTelegram, firstWorkspace, isPlaceholder } from './data/telegram-account';
 
 export async function createWorkspace(env: Env, userId: string): Promise<string> {
   const wsId = newId('ws');
@@ -16,8 +18,8 @@ export async function createWorkspace(env: Env, userId: string): Promise<string>
 }
 
 /**
- * Sign-in for the app opened inside Telegram. Telegram signs who opened it; if that chat is linked to exactly one
- * account, that account gets a normal session. Linking already needed a signed-in user.
+ * Sign-in for the app opened inside Telegram. Telegram signs who opened it, and they get a normal session for their
+ * account: the one that started in Telegram, or the one their chat is linked to. First time here: one is made for them.
  */
 const telegramSignIn = (env: Env) => ({
   id: 'telegram-mini-app',
@@ -26,15 +28,16 @@ const telegramSignIn = (env: Env) => ({
       const initData = (ctx.body as { initData?: unknown } | undefined)?.initData;
       const who = env.TG_BOT_TOKEN ? await verifyInitData(initData, env.TG_BOT_TOKEN, 10 * 60_000) : null;
       if (!who) throw new APIError('UNAUTHORIZED', { message: 'Telegram didn’t confirm who you are.' });
-      const { results } = await env.DB.prepare('SELECT user_id, MIN(workspace_id) AS ws FROM tg_link WHERE chat_id = ? GROUP BY user_id LIMIT 2')
-        .bind(who.id).all<{ user_id: string; ws: string }>();
-      const user = results.length === 1 ? await ctx.context.internalAdapter.findUserById(results[0]!.user_id) : null;
-      if (!user) throw new APIError('UNAUTHORIZED', { message: 'This Telegram account isn’t linked. Sign in first.' });
+      const entry = await enterFromTelegram(env, who);
+      if (entry.state === 'closed') throw new APIError('FORBIDDEN', { message: 'Sign-ups are closed for now. Try again later.' });
+      if (entry.state === 'many') throw new APIError('UNAUTHORIZED', { message: 'This Telegram is linked to more than one account. Sign in with your email.' });
+      const user = await ctx.context.internalAdapter.findUserById(entry.userId);
+      if (!user) throw new APIError('UNAUTHORIZED', { message: 'Could not find your account.' });
       const session = await ctx.context.internalAdapter.createSession(user.id);
       if (!session) throw new APIError('INTERNAL_SERVER_ERROR', { message: 'Could not sign in.' });
       await setSessionCookie(ctx, { session, user });
-      await env.DB.prepare('INSERT INTO audit_log (id, workspace_id, user_id, action, target, at) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(newId('au'), results[0]!.ws, user.id, 'telegram.signin', null, now()).run();
+      const ws = await firstWorkspace(env, user.id);
+      if (ws) await audit(env, ws, user.id, 'telegram.signin').run();
       return ctx.json({ ok: true });
     }),
   },
@@ -55,7 +58,7 @@ export function createAuth(env: Env) {
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 60 * 60,
       ...(emailOn(env) && {
-        sendResetPassword: async ({ user, url }) => sendActionEmail(env, {
+        sendResetPassword: async ({ user, url }) => isPlaceholder(user.email) ? undefined : sendActionEmail(env, {
           to: user.email, subject: 'Reset your Quilark password', action: 'Choose a new password', url,
           intro: 'Someone asked to reset the password for this Quilark account.',
           outro: 'The link works for one hour. If it wasn’t you, ignore this email: your password stays the same.',
@@ -67,7 +70,7 @@ export function createAuth(env: Env) {
         sendOnSignUp: true,
         autoSignInAfterVerification: true,
         expiresIn: 24 * 60 * 60,
-        sendVerificationEmail: async ({ user, url }) => sendActionEmail(env, {
+        sendVerificationEmail: async ({ user, url }) => isPlaceholder(user.email) ? undefined : sendActionEmail(env, {
           to: user.email, subject: 'Confirm your email for Quilark', action: 'Confirm email', url,
           intro: 'Confirm this email address for your Quilark account.',
           outro: 'The link works for 24 hours. If you didn’t sign up, ignore this email.',
@@ -99,6 +102,10 @@ export function createAuth(env: Env) {
     databaseHooks: {
       user: {
         create: {
+          before: async (user) => {
+            // Reserved for accounts that start in Telegram; those are made without this hook.
+            if (isPlaceholder(user.email)) throw new APIError('BAD_REQUEST', { message: 'Enter a valid email.' });
+          },
           after: async (user) => {
             await createWorkspace(env, user.id);
           },

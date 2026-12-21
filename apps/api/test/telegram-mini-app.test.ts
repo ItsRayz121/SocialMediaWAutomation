@@ -50,8 +50,8 @@ describe('bot menu', () => {
     expect(urls).toEqual(['https://quilark.example/open', 'https://quilark.example/open?to=%2Fautomations', 'https://quilark.example/open?to=%2Fstudio', 'https://quilark.example/open?to=%2Fsettings']);
     await say(u.chat, 'hi');
     expect(calls.at(-1)!.body.text).toContain('Nothing needs you right now.');
-    await say(chatId(), '/start');
-    expect(calls.at(-1)!.body.text).toContain('isn’t linked yet');
+    await say(chatId(), 'hi');
+    expect(calls.at(-1)!.body.text).toContain('Send /start');
   });
 
   it('registers the menu button and no stop command', async () => {
@@ -101,12 +101,11 @@ describe('opening the app inside Telegram', () => {
     expect((await json(call('/api/me', { cookie }))).user.email).toBe(u.email);
   });
 
-  it('refuses forged, old, unlinked and ambiguous data', async () => {
+  it('refuses forged, old and ambiguous data', async () => {
     const u = await linked();
     expect((await signIn(await initData(u.chat, { token: '1:other' }))).status).toBe(401);
     expect((await signIn((await initData(u.chat)).replace(String(u.chat), String(u.chat + 1)))).status).toBe(401);
     expect((await signIn(await initData(u.chat, { at: Date.now() - 11 * 60_000 }))).status).toBe(401);
-    expect((await signIn(await initData(chatId()))).status).toBe(401);
     expect((await signIn('')).status).toBe(401);
     const b = await signUp();
     expect((await call('/api/telegram/link/app', { method: 'POST', cookie: b.cookie, body: JSON.stringify({ initData: await initData(u.chat) }) })).status).toBe(200);

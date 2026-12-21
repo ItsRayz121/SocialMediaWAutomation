@@ -7,6 +7,7 @@ import { retryPost } from '../data/queue';
 import { allow } from '../data/rate-limit';
 import { audit } from '../data/audit';
 import { appUrl, botReady, closeMessage, linkChat, linkedChat, notify, setBlocked } from '../data/telegram';
+import { enterFromTelegram, findTelegramUser, isPlaceholder, LINK_TAKEN, makeWayForLink, relinkOnStart, type TgPerson } from '../data/telegram-account';
 import { now } from '../ids';
 
 // ---------- Linking (signed-in app) ----------
@@ -52,6 +53,7 @@ telegram.post('/telegram/link/app', async (c) => {
   const body: any = await c.req.json().catch(() => ({}));
   const who = await verifyInitData(body?.initData, c.env.TG_BOT_TOKEN!, 24 * 3_600_000);
   if (!who) return c.json({ error: 'Telegram didn’t confirm who you are. Close the app and open it again.' }, 400);
+  if (!(await makeWayForLink(c.env, who.id, c.var.userId))) return c.json({ error: LINK_TAKEN }, 409);
   await linkChat(c.env, c.var.workspaceId, c.var.userId, who.id, who.username);
   return c.json({ ok: true });
 });
@@ -82,7 +84,9 @@ function sameSecret(a: string, b: string) {
 }
 
 const HELP = 'Quilark sends new drafts and failure alerts here. You approve them with one tap.';
-const NOT_LINKED = 'This chat isn’t linked yet. Open Settings and tap Link Telegram.';
+const NOT_LINKED = 'Send /start and your account is ready. No email or password.';
+const MANY = 'This Telegram is linked to more than one account. Open the app and sign in with your email.';
+const CLOSED = 'New accounts are closed for now. Try again later.';
 
 const reply = (env: Env, chatId: number | string, text: string, menu = false) => {
   const keyboard = menu ? menuKeyboard(appUrl(env)) : undefined;
@@ -96,7 +100,7 @@ async function sendMenu(env: Env, chatId: string, lead = HELP) {
      LEFT JOIN automation_run r ON r.workspace_id = l.workspace_id AND r.status = 'awaiting' WHERE l.chat_id = ?`,
   ).bind(chatId).first<{ links: number; waiting: number }>();
   const n = row?.waiting ?? 0;
-  const state = !row?.links ? NOT_LINKED : n ? `${n} ${n === 1 ? 'draft needs' : 'drafts need'} you.` : 'Nothing needs you right now.';
+  const state = !row?.links ? ((await findTelegramUser(env, chatId)).userId ? 'Messages are off. Send /start to turn them back on.' : NOT_LINKED) : n ? `${n} ${n === 1 ? 'draft needs' : 'drafts need'} you.` : 'Nothing needs you right now.';
   return reply(env, chatId, `${lead}\n\n${state}`, true);
 }
 
@@ -119,15 +123,31 @@ async function handleMessage(env: Env, msg: any) {
   const chatId = String(chat.id);
   await setBlocked(env, chatId, false); // they wrote to us, so we aren't blocked
   const code = parseStart(msg.text);
+  // In a private chat the chat id is the person's Telegram id.
+  const who: TgPerson = {
+    id: chatId, username: typeof msg.from?.username === 'string' ? `@${msg.from.username}`.slice(0, 40) : null,
+    name: typeof msg.from?.first_name === 'string' ? msg.from.first_name : null,
+  };
   if (code) {
     if (!(await allow(env, `tglink:${chatId}`, 5, 10 * 60_000))) return reply(env, chatId, 'Too many tries. Wait 10 minutes.');
     const row = await env.DB.prepare('DELETE FROM tg_code WHERE code_hash = ? AND expires_at > ? RETURNING workspace_id, user_id')
       .bind(await sha256(code.toUpperCase()), now()).first<{ workspace_id: string; user_id: string }>();
     if (!row) return reply(env, chatId, 'That code is wrong or expired. Get a new one in the app.');
-    const username = typeof msg.from?.username === 'string' ? `@${msg.from.username}`.slice(0, 40) : null;
-    const inbox = await linkChat(env, row.workspace_id, row.user_id, chatId, username);
+    if (!(await makeWayForLink(env, chatId, row.user_id))) return reply(env, chatId, LINK_TAKEN, true);
+    const inbox = await linkChat(env, row.workspace_id, row.user_id, chatId, who.username);
     const user = await env.DB.prepare('SELECT email FROM "user" WHERE id = ?').bind(row.user_id).first<{ email: string }>();
-    return reply(env, chatId, `Linked to ${user ? maskEmail(user.email) : 'your account'}. New drafts and alerts will arrive here.${inbox ? '\nPosts sent to your “Telegram inbox” channel arrive here too.' : ''}`, true);
+    return reply(env, chatId, `Linked to ${user && !isPlaceholder(user.email) ? maskEmail(user.email) : 'your account'}. New drafts and alerts will arrive here.${inbox ? '\nPosts sent to your “Telegram inbox” channel arrive here too.' : ''}`, true);
+  }
+  if (code === '') {
+    if (!(await allow(env, `tgstart:${chatId}`, 10, 10 * 60_000))) return;
+    const entry = await enterFromTelegram(env, who);
+    if (entry.state === 'closed') return reply(env, chatId, CLOSED);
+    if (entry.state === 'many') return sendMenu(env, chatId, MANY);
+    if (entry.state === 'created') {
+      return reply(env, chatId, `Your Quilark account is ready. No email or password needed.\n\nTap Open to set up your first automation. Drafts and alerts arrive here.\n\nWant the website too? Add an email in Settings.\nTerms: ${appUrl(env)}/terms`, true);
+    }
+    await relinkOnStart(env, entry.userId, who);
+    return sendMenu(env, chatId);
   }
   // Older messages still show /stop, and Telegram makes it tappable. It must never cut the connection.
   if (/^\/stop(@\w+)?\s*$/.test(msg.text.trim())) return sendMenu(env, chatId, 'Nothing was changed. To unlink, open Settings.');

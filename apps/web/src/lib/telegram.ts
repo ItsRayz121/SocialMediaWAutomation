@@ -23,3 +23,8 @@ export function captureTelegram() {
 export function telegramInitData(): string | null {
   try { return sessionStorage.getItem(KEY); } catch { return null; }
 }
+
+/** The Telegram id in that data. Only for comparing with the signed-in account: the server checks the signature. */
+export function telegramUserId(): string | null {
+  try { return String(JSON.parse(new URLSearchParams(telegramInitData() ?? '').get('user') ?? '').id ?? '') || null; } catch { return null; }
+}

@@ -1,4 +1,4 @@
-import { ExternalLink, LogOut, Send, Trash2, Unlink } from 'lucide-react';
+import { ExternalLink, LogOut, Mail, Send, Trash2, Unlink } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Field } from '../components/Field';
@@ -21,8 +21,9 @@ export function Settings() {
         <TelegramCard />
         <section className="panel settings-card" aria-labelledby="acct-head">
           <h2 id="acct-head">Account</h2>
-          <div className="list-sub"><span>{me?.user.name}</span><span>{me?.user.email}</span><span>{me?.workspace.plan === 'pro' ? 'Pro plan' : 'Free plan'}</span></div>
-          {me?.emailOn && me.user.emailVerified === false && <VerifyEmail email={me.user.email} />}
+          <div className="list-sub"><span>{me?.user.name}</span><span>{me?.user.email ?? 'Telegram account'}</span><span>{me?.workspace.plan === 'pro' ? 'Pro plan' : 'Free plan'}</span></div>
+          {me && !me.user.email && <AddEmail />}
+          {me?.emailOn && me.user.email && me.user.emailVerified === false && <VerifyEmail email={me.user.email} />}
           <div className="row">
             <button className="btn btn-quiet" onClick={async () => { await signOut(); nav('/sign-in'); }}><LogOut aria-hidden />Sign out</button>
             <span className="spacer" />
@@ -32,7 +33,7 @@ export function Settings() {
         </section>
       </div>
       <Sheet open={deleting} onClose={() => setDeleting(false)} title="Delete account?">
-        {deleting && <DeleteAccount email={me?.user.email ?? ''} onCancel={() => setDeleting(false)} onDone={() => { window.location.assign('/sign-in'); }} />}
+        {deleting && <DeleteAccount email={me?.user.email ?? null} onCancel={() => setDeleting(false)} onDone={() => { window.location.assign('/sign-in'); }} />}
       </Sheet>
     </>
   );
@@ -145,7 +146,7 @@ function TelegramCard() {
   );
 }
 
-function DeleteAccount({ email, onCancel, onDone }: { email: string; onCancel: () => void; onDone: () => void }) {
+function DeleteAccount({ email, onCancel, onDone }: { email: string | null; onCancel: () => void; onDone: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -163,8 +164,8 @@ function DeleteAccount({ email, onCancel, onDone }: { email: string; onCancel: (
   return (
     <form className="stack" onSubmit={submit}>
       <p>Everything goes: channels, keys, drafts, images, rules and the Telegram link. This can't be undone.</p>
-      <Field label={`Type ${email} to confirm`}>
-        <input className="input" name="confirm" type="email" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
+      <Field label={`Type ${email ?? 'DELETE'} to confirm`}>
+        <input className="input" name="confirm" type={email ? 'email' : 'text'} required autoComplete="off" spellCheck={false} autoCapitalize="off" />
       </Field>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="row">
@@ -173,6 +174,49 @@ function DeleteAccount({ email, onCancel, onDone }: { email: string; onCancel: (
         <button className="btn btn-danger" disabled={busy}>{busy ? 'Deleting…' : 'Delete account'}</button>
       </div>
     </form>
+  );
+}
+
+/** For accounts that started in Telegram: an email and password, so they also open on the website. Optional. */
+function AddEmail() {
+  const toast = useToast();
+  const { me, refresh } = useSession();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const email = String(f.get('email') ?? '').trim();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/account/email', { method: 'POST', json: { email, password: f.get('password') } });
+      if (me?.emailOn) await api('/api/auth/send-verification-email', { method: 'POST', json: { email, callbackURL: '/settings' } }).catch(() => undefined);
+      toast('Email added. You can sign in on the website too.');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <div className="row">
+        <button className="btn btn-quiet" onClick={() => setOpen(true)}><Mail aria-hidden />Add email</button>
+        <HelpTip label="Add email">Optional. Lets you sign in on the website with this same account. Telegram keeps working.</HelpTip>
+      </div>
+      <Sheet open={open} onClose={() => setOpen(false)} title="Add email">
+        {open && (
+          <form className="stack" onSubmit={submit}>
+            <Field label="Email"><input className="input" name="email" type="email" required autoComplete="email" inputMode="email" /></Field>
+            <Field label="Password" hint="10+ characters"><input className="input" name="password" type="password" required minLength={10} maxLength={128} autoComplete="new-password" /></Field>
+            {error && <p className="field-error" role="alert">{error}</p>}
+            <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          </form>
+        )}
+      </Sheet>
+    </>
   );
 }
 
