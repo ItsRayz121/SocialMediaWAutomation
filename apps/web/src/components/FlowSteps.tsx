@@ -1,4 +1,4 @@
-import { Filter, ImagePlus, Newspaper, PenLine, Radio, UserCheck, Wand2, Zap, type LucideIcon } from 'lucide-react';
+import { Clock, Filter, ImagePlus, Newspaper, PenLine, Radio, UserCheck, Wand2, Zap, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Channel, FlowLive, FlowRun, FlowStory, MySource, Prompt, Rule } from '../lib/api';
@@ -6,10 +6,16 @@ import { ago } from '../lib/time';
 import { SlopChip } from './SlopMeter';
 
 export type FlowData = { rules: Rule[]; sources: MySource[]; channels: Channel[]; prompts: Prompt[]; telegram: boolean };
-export type StepId = 'new' | 'words' | 'write' | 'unslop' | 'image' | 'decide' | 'post';
+export type StepId = 'new' | 'words' | 'write' | 'unslop' | 'image' | 'decide' | 'queue' | 'post';
 export type Step = {
   id: StepId; icon: LucideIcon; title: string; detail: ReactNode; to: string; change: string; off?: boolean; you?: boolean;
   count?: string; tone?: 'now' | 'bad'; body?: ReactNode;
+  /** Something is moving through this step right now. */
+  busy?: boolean;
+  /** Where stories leave the flow at this step. */
+  exit?: { label: string; count: number };
+  /** Sources and channels: one row each. */
+  parts?: { id: string; label: string; count?: number; bad?: boolean }[];
 };
 
 const FEW = 4;
@@ -67,11 +73,13 @@ export function stepsFor(rule: Rule, d: FlowData, live: FlowLive | null, write: 
   const written = runs.filter((r) => r.draftId);
   const stopped = runs.filter((r) => !r.draftId && !busy(r));
   const scored = written.filter((r) => r.slop !== null);
-  const drawing = rule.image ? written.filter((r) => busy(r) && !r.hasImage) : [];
+  // Autopilot writes a held draft again: it has its image step behind it.
+  const redo = auto ? written.filter((r) => busy(r) && /over|interrupted|failed/i.test(r.reason ?? '')) : [];
+  const drawing = rule.image ? written.filter((r) => busy(r) && !r.hasImage && !redo.includes(r)) : [];
   const pictured = written.filter((r) => r.hasImage);
   const bare = written.filter((r) => !r.hasImage && !busy(r));
   const waiting = runs.filter((r) => r.status === 'awaiting');
-  const refused = written.filter((r) => r.status === 'skipped');
+  const refused = written.filter((r) => r.status === 'skipped' || r.status === 'failed');
   const posts = runs.flatMap((r) => r.posts.map((p) => ({ ...p, title: r.title, draftId: r.draftId })));
   const queued = posts.filter((p) => p.status === 'queued' || p.status === 'sending');
   const sent = posts.filter((p) => p.status === 'sent');
@@ -89,15 +97,15 @@ export function stepsFor(rule: Rule, d: FlowData, live: FlowLive | null, write: 
 
   return [
     {
-      id: 'new', icon: Newspaper, title: 'New story arrives', to: '/sources', change: 'Sources', off: !sources.length,
-      detail: <>{sources.length ? some(sources.map((s) => s.label)) : 'No source yet'}{live?.checkedAt ? <> · checked {ago(live.checkedAt)}</> : null}</>,
+      id: 'new', icon: Newspaper, title: 'Stories', parts: sources.map((s) => ({ id: s.id, label: s.label, count: live ? live.bySource[s.id] ?? 0 : undefined })), to: '/sources', change: 'Sources', off: !sources.length,
+      detail: sources.length ? <>{sources.length} source{sources.length === 1 ? '' : 's'}{live?.checkedAt ? <> · checked {ago(live.checkedAt)}</> : null}</> : 'No source yet',
       count: c && String(c.stories),
       body: c && c.stories > 0 && <Group title="Newest" total={c.stories} items={live!.stories} row={(s) => <StoryRow s={s} />} />,
     },
     {
       id: 'words', icon: Filter, title: 'Words match', to: '/automations', change: 'Match words',
       detail: <>{rule.include.length ? some(rule.include, 5) : 'Any story'}{rule.exclude.length > 0 && <> · skips {some(rule.exclude)}</>}</>,
-      count: c && `${c.matched} of ${c.stories}`,
+      count: c && String(c.matched), exit: c && { label: 'Passed over', count: c.missed },
       body: c && c.stories > 0 && (
         <>
           <Group title="Matched" total={c.matched} items={live!.matched} row={story} />
@@ -110,6 +118,7 @@ export function stepsFor(rule: Rule, d: FlowData, live: FlowLive | null, write: 
       id: 'write', icon: PenLine, title: 'Post is written', to: '/prompts', change: 'Prompts',
       detail: `${d.prompts.find((p) => p.id === rule.promptId)?.name ?? 'Your prompt'} · up to ${rule.dailyCap} a day`,
       count: live ? (toWrite.length ? `Writing ${toWrite.length}` : `${live.draftedToday} of ${rule.dailyCap}`) : undefined, tone: toWrite.length ? 'now' : undefined,
+      busy: toWrite.length > 0, exit: live ? { label: 'Not written', count: stopped.length } : undefined,
       body: runs.length > 0 && (
         <>
           <Group title="To be written" items={toWrite} row={(r) => <RunRow r={r} note={r.status === 'drafting' ? 'Writing now' : 'Next in line'} />} />
@@ -128,7 +137,7 @@ export function stepsFor(rule: Rule, d: FlowData, live: FlowLive | null, write: 
       id: 'image', icon: ImagePlus, title: 'Image', to: '/automations', change: 'Image', off: !rule.image,
       detail: !rule.image ? 'Off' : rule.imageFrom === 'site' ? 'The story’s own picture' : 'Drawn by your AI image model',
       count: live && (rule.image || pictured.length) ? (drawing.length ? `Adding ${drawing.length}` : `${pictured.length} of ${written.length}`) : undefined,
-      tone: drawing.length ? 'now' : undefined,
+      tone: drawing.length ? 'now' : undefined, busy: drawing.length > 0, exit: live && rule.image ? { label: 'Text only', count: bare.length } : undefined,
       body: (rule.image || pictured.length > 0) && written.length > 0 && (
         <>
           <Group title="Getting an image" items={drawing} row={(r) => <RunRow r={r} note="Within 5 minutes" />} />
@@ -140,27 +149,35 @@ export function stepsFor(rule: Rule, d: FlowData, live: FlowLive | null, write: 
     {
       id: 'decide', icon: auto ? Zap : UserCheck, title: auto ? 'Autopilot' : 'You approve', you: waiting.length > 0,
       to: auto || d.telegram ? '/automations' : '/settings', change: auto || d.telegram ? 'Mode' : 'Link Telegram',
-      detail: auto ? `Asks you only if slop is over ${rule.maxSlop} or the text is too long`
+      detail: auto ? `Posts by itself at slop ${rule.maxSlop} or less`
         : d.telegram ? 'One tap in Telegram, or in Automations' : 'In Automations. Link Telegram to approve there',
-      count: live ? (waiting.length ? `${waiting.length} need${waiting.length === 1 ? 's' : ''} you` : 'None waiting') : undefined,
-      tone: waiting.length ? 'now' : undefined,
-      body: waiting.length + refused.length > 0 && (
+      count: live ? (waiting.length ? `${waiting.length} need${waiting.length === 1 ? 's' : ''} you` : redo.length ? `Rewriting ${redo.length}` : `${runs.filter((r) => r.status === 'queued').length} passed`) : undefined,
+      tone: waiting.length || redo.length ? 'now' : undefined, busy: redo.length > 0,
+      exit: live ? { label: auto ? 'Not posted' : 'Rejected', count: refused.length } : undefined,
+      body: waiting.length + refused.length + redo.length > 0 && (
         <>
+          <Group title="Being rewritten" items={redo} row={(r) => <RunRow r={r} note={r.reason} chip />} />
           <Group title="Needs you" items={waiting} row={(r) => <RunRow r={r} note={r.reason} chip />} />
           {waiting.length > 0 && <Link className="btn btn-primary btn-sm" to="/automations">Approve or skip</Link>}
-          <Group title="Rejected" items={refused} row={(r) => <RunRow r={r} note={r.reason} />} />
+          <Group title={auto ? 'Not posted' : 'Rejected'} items={refused} row={(r) => <RunRow r={r} note={r.reason} />} />
         </>
       ),
     },
     {
-      id: 'post', icon: Radio, title: 'It is posted', to: '/channels', change: 'Channels', off: !channels.length,
-      detail: <>{channels.length ? some(channels.map((x) => x.label)) : 'No channel yet'}{rule.quiet && <> · quiet {time(rule.quiet.start)}–{time(rule.quiet.end)}</>}</>,
-      count: live ? (failed.length ? `${failed.length} failed` : queued.length ? `${queued.length} queued` : `${sent.length} posted`) : undefined,
-      tone: failed.length ? 'bad' : queued.length ? 'now' : undefined,
+      id: 'queue', icon: Clock, title: 'Queue', to: '/queue', change: 'Queue',
+      detail: rule.quiet ? <>Quiet {time(rule.quiet.start)}–{time(rule.quiet.end)}</> : 'Goes out within 5 minutes',
+      count: live ? (queued.length ? `${queued.length} queued` : 'Empty') : undefined, tone: queued.length ? 'now' : undefined, busy: queued.length > 0,
+      body: queued.length > 0 && <Group title="Queued" items={queued} row={postRow} />,
+    },
+    {
+      id: 'post', icon: Radio, title: 'Posted', to: '/channels', change: 'Channels', off: !channels.length,
+      detail: channels.length ? `${channels.length} channel${channels.length === 1 ? '' : 's'}` : 'No channel yet',
+      parts: channels.map((x) => ({ id: x.id, label: x.label, count: live ? sent.filter((p) => p.channelId === x.id).length : undefined, bad: failed.some((p) => p.channelId === x.id) })),
+      count: live ? (failed.length ? `${failed.length} failed` : String(sent.length)) : undefined,
+      tone: failed.length ? 'bad' : undefined,
       body: posts.length > 0 && (
         <>
           <Group title="Failed" items={failed} row={postRow} />
-          <Group title="Queued" items={queued} row={postRow} />
           <Group title="Posted" items={sent} row={postRow} />
         </>
       ),

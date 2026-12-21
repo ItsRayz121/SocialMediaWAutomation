@@ -176,6 +176,12 @@ Phase 8 (so far):
   - A run now keeps why it has no image. Some sites (CryptoPotato) block automated visitors, so "From story" finds nothing there.
   - GitHub runs the hourly fetch late: every 3.5 to 7 hours in practice (Dec 19-21).
 
+- **My flow as a chart, Autopilot never asks, bigger pictures (Dec 21).** No migration.
+  - `/flow` is a chart (`components/FlowChart.tsx`): sources with their counts, the rule's steps, side exits (passed over, not written, text only, not posted), a Queue step, and channels with how many posts each got. Tap a box for its stories. Lines are measured from the boxes; a dash runs when a number changes and keeps going while something is on its way.
+  - Autopilot no longer turns a held draft into an approval. Over the slop limit or too long: rewritten on the next ticks, twice at most (up to 2 extra writes per story), then dropped as "Not posted". Interrupted runs try again the same way. A draft no channel can take fails, with one Telegram message. "Queued" notices are not sent when the post itself goes to the user's own chat within minutes.
+  - Missing picture: CryptoPotato's PNG was 1,548,146 bytes, over the 1.5 MB cap. The cap for automatic pictures is now 1.9 MB (a D1 row holds 2 MB); a bigger or refused one is kept as a link (`media.kind = 'stock'`, provider `web`) that Telegram loads itself. If Telegram can't, the text goes out alone. Blockworks sends no picture in its feed and blocks its pages, so its stories stay text only.
+  - Studio › Publish picks the channel by itself when there is only one.
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

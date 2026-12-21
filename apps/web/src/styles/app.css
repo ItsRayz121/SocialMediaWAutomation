@@ -580,24 +580,57 @@ i.slop-ok { background: var(--pine); } i.slop-mid { background: #c9a227; } i.slo
 .plan-pick .input { width: auto; min-height: 40px; padding-block: 6px; }
 .tag-more { text-transform: none; color: var(--pine); }
 
-/* My flow */
-.flow { list-style: none; margin: var(--s3) 0 0; padding: 0; max-width: 560px; }
-.flow-step { text-align: start; }
-.flow-step > svg { width: 20px; height: 20px; flex: none; color: var(--pine); }
-.flow-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
-.flow-card.off { background: transparent; border-style: dashed; }
-.flow-card.you { border-color: var(--pine); }
-.flow-card > .flow-step { width: 100%; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
-.flow-card > .flow-step:focus-visible { outline: 2px solid var(--pine); outline-offset: -2px; }
-.flow-card.off .flow-step > svg, .flow-step > .step-chev { color: var(--ink-3); }
-.flow-step > .step-chev { width: 18px; height: 18px; }
-.flow-step[aria-expanded='false'] > .step-chev { transform: rotate(-90deg); }
-.flow-text { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.flow-count { flex: none; max-width: 40%; text-align: end; font-size: var(--t-sm); font-weight: 600; }
+/* My flow: sources, the rule's steps and channels as a chart. The lines are measured and drawn in FlowChart.tsx. */
+.shell-main:has(.flow-page) { max-width: 1240px; }
+.flow-wrap { container-type: inline-size; }
+.flow { position: relative; margin-top: var(--s3); display: grid; gap: var(--s6); }
+.flow > * { position: relative; }
+.flow-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none; }
+.flow-line { stroke: var(--ink-3); stroke-opacity: 0.45; stroke-width: 1.5; }
+.flow-line.exit { stroke-dasharray: 3 4; }
+.flow-line.busy { stroke: var(--pine); stroke-opacity: 1; }
+.flow-tip { fill: var(--ink-3); }
+.flow-tip.busy { fill: var(--pine); }
+/* A dash that runs along the line once when its number changes, and keeps going only while something is moving. */
+.flow-pulse { stroke: var(--pine); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 0.06 2; stroke-dashoffset: 0.07; opacity: 0; animation: flow-run 1.1s var(--ease) 1; }
+.flow-pulse.busy { animation: flow-run 1.6s linear infinite; }
+@keyframes flow-run { 0% { stroke-dashoffset: 0.07; opacity: 0; } 12%, 85% { opacity: 1; } 100% { stroke-dashoffset: -1; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .flow-pulse { display: none; } }
+
+.flow-node { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 60px; padding: var(--s2) var(--s4); text-align: start; font: inherit; color: inherit; cursor: pointer; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); transition: border-color 120ms var(--ease); }
+.flow-node:hover { border-color: var(--pine); }
+.flow-node > svg { width: 20px; height: 20px; flex: none; color: var(--pine); }
+.flow-node.off { background: var(--paper); border-style: dashed; }
+.flow-node.off > svg { color: var(--ink-3); }
+.flow-node.on { border-color: var(--pine); }
+.flow-text { flex: 1; display: flex; flex-direction: column; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.flow-count { flex: none; max-width: 45%; text-align: end; font-weight: 650; }
 .flow-count.now { color: var(--pine); }
 .flow-count.bad { color: var(--danger); }
-.flow-body { border-top: 1px solid var(--line); padding: var(--s3) var(--s4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); }
-.flow-body[hidden] { display: none; }
+
+.flow-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 28px; }
+.flow-exit { display: none; }
+.flow-group-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
+.flow-group-box > .flow-node { border: 0; background: none; }
+.flow-parts { list-style: none; margin: 0; padding: 0 var(--s4) var(--s2); display: none; }
+.flow-post .flow-parts { display: block; }
+.flow-parts > li { display: flex; justify-content: space-between; gap: var(--s3); padding: 6px 0; font-size: var(--t-sm); border-top: 1px solid var(--line); }
+.flow-parts > li > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-parts .zero { color: var(--ink-3); }
+
+@container (min-width: 540px) {
+  .flow-steps > li { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: var(--s5); align-items: center; }
+  .flow-exit { display: flex; flex-direction: column; align-items: flex-start; min-height: var(--tap); justify-content: center; padding: var(--s1) var(--s3); font: inherit; font-size: var(--t-xs); line-height: 1.25; text-align: start; cursor: pointer; color: var(--ink-2); background: var(--paper); border: 1px dashed var(--ink-3); border-radius: var(--r-control); }
+  .flow-exit:hover { color: var(--ink); border-color: var(--ink); }
+}
+@container (min-width: 900px) {
+  .flow-parts { display: block; }
+  .flow-post { align-self: end; }
+  .flow { align-items: start; gap: 56px; grid-template-columns: minmax(200px, 1fr) minmax(420px, 2fr) minmax(190px, 0.9fr); }
+  .flow-steps > li { grid-template-columns: minmax(0, 1fr) 120px; gap: 40px; }
+}
+
+.flow-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s4); }
 .flow-body > div { width: 100%; }
 .flow-group { font-size: var(--t-sm); font-weight: 600; }
 .flow-list { list-style: none; margin: 0; padding: 0; }
@@ -608,7 +641,6 @@ i.slop-ok { background: var(--pine); } i.slop-mid { background: #c9a227; } i.slo
 .flow-list .list-title a { color: inherit; text-decoration: none; }
 .flow-list .list-title a:hover { text-decoration: underline; }
 .flow-live { margin-top: var(--s2); }
-.flow-arrow { display: block; width: 18px; height: 18px; margin: var(--s1) auto; color: var(--ink-3); }
 
 /* A list row with one small action beside its link */
 .row-with-action { display: flex; align-items: center; }

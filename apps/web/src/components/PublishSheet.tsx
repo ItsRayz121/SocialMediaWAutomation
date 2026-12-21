@@ -22,7 +22,10 @@ export function PublishSheet({ draft, beforeSend, onDone, onWrite, writing }: {
   const [when, setWhen] = useState(() => localInput(Date.now() + 3_600_000));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(''); // shown in the sheet: a toast sits behind it
-  useEffect(() => { api<{ channels: Channel[] }>('/api/channels').then((r) => setChannels(r.channels)).catch(() => setChannels([])); }, []);
+  useEffect(() => { api<{ channels: Channel[] }>('/api/channels').then((r) => {
+    setChannels(r.channels);
+    if (r.channels.length === 1 && !problem(r.channels[0]!.platform)) setPicked([r.channels[0]!.id]); // only one place to post
+  }).catch(() => setChannels([])); }, []);
 
   const problem = (p: PlatformId) => {
     const t = publishText(p, draft.variants, draft.platforms);

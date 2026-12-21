@@ -284,7 +284,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       <div className="field">
         <div className="field-label">
           <span id="mode-label">When a draft is ready</span>
-          <HelpTip label="Mode">Ask me: you approve in the app or on Telegram. Autopilot: it posts on its own if the slop score passes; otherwise it asks you.</HelpTip>
+          <HelpTip label="Mode">Ask me: you approve in the app or on Telegram. Autopilot: it never asks. A draft over the slop limit is rewritten up to twice, then dropped.</HelpTip>
         </div>
         <div className="seg" role="radiogroup" aria-labelledby="mode-label">
           <button type="button" role="radio" aria-checked={mode === 'approve'} aria-selected={mode === 'approve'} onClick={() => setMode('approve')}>Ask me</button>
@@ -297,7 +297,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
           <input className="input num" name="dailyCap" type="number" min={1} max={20} defaultValue={rule?.dailyCap ?? 3} required />
         </Field>
         {mode === 'auto' && (
-          <Field label="Slop limit" help="0 clean … 100 heavy. Above this, it asks you instead of posting.">
+          <Field label="Slop limit" help="0 clean … 100 heavy. Above this, the draft is rewritten up to twice, then dropped.">
             <input className="input num" name="maxSlop" type="number" min={0} max={100} defaultValue={rule?.maxSlop ?? 30} required />
           </Field>
         )}

@@ -229,7 +229,13 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
           if (caption && post.buttons) fd.set('reply_markup', JSON.stringify(post.buttons));
           r = await send(`${base}/sendPhoto`, { method: 'POST', body: fd }, sec);
         } else {
-          r = await send(`${base}/sendPhoto`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, photo: img.url, caption, ...(caption ? markup : {}) }) }, sec);
+          try {
+            r = await send(`${base}/sendPhoto`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, photo: img.url, caption, ...(caption ? markup : {}) }) }, sec);
+          } catch (e) {
+            // Telegram couldn't load the picture from its site: the text still goes out.
+            if (!(e instanceof PublishError) || !/HTTP URL|web ?page|photo|image|wrong (file|type)/i.test(e.message)) throw e;
+            usable.length = 0;
+          }
         }
         firstId = r?.result?.message_id;
       } else if (usable.length > 1) {

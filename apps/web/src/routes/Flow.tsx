@@ -1,8 +1,9 @@
-import { ArrowDown, ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import { FlowChart } from '../components/FlowChart';
 import { stepsFor, type FlowData, type StepId } from '../components/FlowSteps';
 import { HelpTip } from '../components/HelpTip';
+import { Sheet } from '../components/Sheet';
 import { useToast } from '../components/Toast';
 import { api, type Channel, type FlowLive, type FlowStory, type MySource, type Prompt, type Rule, type TelegramStatus } from '../lib/api';
 
@@ -17,8 +18,7 @@ export function Flow() {
   const [picked, setPicked] = useState('');
   const [live, setLive] = useState<Record<string, FlowLive>>({});
   const [stale, setStale] = useState(false);
-  // Words match is where stories stop most often, so it starts open.
-  const [open, setOpen] = useState<StepId[]>(['words']);
+  const [open, setOpen] = useState<StepId | null>(null);
   const [writing, setWriting] = useState<string | null>(null);
   useEffect(() => {
     Promise.all([
@@ -55,7 +55,6 @@ export function Flow() {
     setWriting(s.id);
     try {
       toast((await api<{ text: string }>(`/api/automations/${ruleId}/stories/${encodeURIComponent(s.id)}`, { method: 'POST', json: {} })).text);
-      setOpen((o) => (o.includes('write') ? o : [...o, 'write']));
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Failed.', true);
     }
@@ -63,10 +62,13 @@ export function Flow() {
     setWriting(null);
   }
 
+  const steps = d && rule ? stepsFor(rule, d, now, write, writing) : [];
+  const shown = steps.find((s) => s.id === open);
+
   return (
-    <>
+    <div className="flow-page">
       <div className="page-head">
-        <h1>My flow<HelpTip label="My flow">Your stories from the last 24 hours, step by step. It updates by itself while open. Tap a step to see what is in it. Write it turns any story into a post. <Link to="/help/guides/automation-flow">Full guide</Link></HelpTip></h1>
+        <h1>My flow<HelpTip label="My flow">Your stories from the last 24 hours, from source to post. The numbers update by themselves while this is open, and a line moves while something is on its way. Tap any box to see what is in it. Write it, inside Words match, turns any story into a post. <Link to="/help/guides/automation-flow">Full guide</Link></HelpTip></h1>
       </div>
       {failed ? <div className="panel empty"><p className="muted">Could not load. Reload to try again.</p></div>
         : !d ? <div className="panel empty muted" aria-busy="true">Loading…</div>
@@ -87,31 +89,18 @@ export function Flow() {
               <Link className="notice" to="/automations"><span>{rule.pausedReason ? `Paused: ${rule.pausedReason}` : `${rule.name} is off`}</span></Link>
             )}
             <p className="small muted flow-live">{stale ? 'Can’t refresh. Trying again.' : 'Live · last 24 hours'}</p>
-            <ol className="flow">
-              {stepsFor(rule, d, now, write, writing).map((s, i) => {
-                const Icon = s.icon;
-                const shown = open.includes(s.id);
-                return (
-                  <li key={s.id}>
-                    {i > 0 && <ArrowDown aria-hidden className="flow-arrow" />}
-                    <div className={`flow-card${s.off ? ' off' : ''}${s.you ? ' you' : ''}`}>
-                      <button className="step flow-step" aria-expanded={shown} aria-controls={`flow-${s.id}`} onClick={() => setOpen(shown ? open.filter((x) => x !== s.id) : [...open, s.id])}>
-                        <Icon aria-hidden />
-                        <span className="flow-text"><strong>{s.title}</strong><span className="small muted">{s.detail}</span></span>
-                        {s.count && <span className={`flow-count num${s.tone ? ` ${s.tone}` : ''}`}>{s.count}</span>}
-                        <ChevronDown aria-hidden className="step-chev" />
-                      </button>
-                      <div className="flow-body" id={`flow-${s.id}`} hidden={!shown}>
-                        {s.body || <p className="small muted">{now ? 'Nothing here in the last 24 hours' : 'Loading…'}</p>}
-                        <Link className="small" to={s.to}>Change: {s.change}</Link>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
+            <FlowChart name={rule.name} steps={steps} onOpen={setOpen} />
+            <Sheet open={!!shown} onClose={() => setOpen(null)} title={shown?.title ?? ''}>
+              {shown && (
+                <div className="flow-body">
+                  <p className="small muted">{shown.detail}</p>
+                  {shown.body || <p className="small muted">{now ? 'Nothing here in the last 24 hours' : 'Loading…'}</p>}
+                  <Link className="btn btn-quiet btn-sm" to={shown.to}>Change: {shown.change}</Link>
+                </div>
+              )}
+            </Sheet>
           </>
         )}
-    </>
+    </div>
   );
 }

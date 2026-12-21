@@ -18,6 +18,19 @@ function stub(responder: (url: string, init: RequestInit, i: number) => Response
 }
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 
+describe('telegram picture by link', () => {
+  const linked = post({ images: [{ url: 'https://cdn.example/a.png', alt: '' }] });
+  it('sends the text alone when Telegram cannot load the picture', async () => {
+    const calls = stub((u) => (u.endsWith('/sendPhoto') ? json({ ok: false, description: 'Bad Request: failed to get HTTP URL content' }, 400) : json({ ok: true, result: { message_id: 3 } })));
+    expect(await publishTo('telegram', { chatId: '@news' }, TG, linked)).toMatchObject({ id: '3' });
+    expect(calls.map((c) => c.url.split('/').pop())).toEqual(['sendPhoto', 'sendMessage']);
+  });
+  it('still fails when the bot is not allowed to post', async () => {
+    stub(() => json({ ok: false, description: 'Forbidden: bot was kicked' }, 403));
+    await expect(publishTo('telegram', { chatId: '@news' }, TG, linked)).rejects.toThrow(/kicked/);
+  });
+});
+
 describe('oauth1', () => {
   it('matches the "Creating a signature" example in the X docs', async () => {
     const h = await oauth1Header({

@@ -183,7 +183,7 @@ export function Help() {
             <p>A rule watches your sources and drafts posts from new items on its own.</p>
             <ul>
               <li><b>Ask me:</b> you approve each draft in the app or on Telegram.</li>
-              <li><b>Autopilot:</b> it posts on its own when every version is under your slop limit (30 unless you change it) and the network’s length limit. Otherwise it asks you, with the reason.</li>
+              <li><b>Autopilot:</b> it posts on its own and never asks. A draft over your slop limit (30 unless you change it) or the network’s length limit is rewritten up to twice, then dropped. My flow shows why.</li>
               <li><b>Drafts per day</b> caps how many drafts a rule writes in 24 hours, which saves your AI quota.</li>
               <li><b>Quiet hours</b> hold posts until the window ends, in the time zone you pick.</li>
               <li>Rules only react to items that arrive after you create the rule or turn it back on.</li>

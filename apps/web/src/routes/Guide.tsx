@@ -251,7 +251,7 @@ function AutomationFlow() {
           <li><b>Ask me or Autopilot.</b>
             <ul>
               <li><b>Ask me:</b> the post arrives in your Telegram chat with the {SITE.name} bot (and in Automations) with buttons: Approve, In 1 hour, Copy, Regenerate (up to 3 times), Unslop, Skip, and Edit to open it in Studio.</li>
-              <li><b>Autopilot:</b> it posts by itself if the slop score is at or under your limit and every version fits. Otherwise it asks you, with the reason.</li>
+              <li><b>Autopilot:</b> it posts by itself and never asks. A draft over your slop limit, or too long, is rewritten up to twice (each rewrite is another AI call), then dropped. My flow shows why.</li>
             </ul>
           </li>
           <li><b>Post.</b> Queued posts go out within five minutes, outside your quiet hours. Failed ones retry after 2, 10 and 30 minutes, then you get a message with a Retry button. Posts in your Telegram inbox have Copy, Regenerate and Unslop under them.</li>

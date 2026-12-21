@@ -11,7 +11,7 @@ const SHOW = 30;
 interface StoryRow {
   id: string; title: string; summary: string; url: string; fetched_at: number; wsid: string; label: string; inc: string; exc: string; state: string | null; run: string | null;
 }
-interface FlowPost { id: string; draft_id: string; status: string; result_url: string | null; error: string | null; scheduled_at: number; updated_at: number; channel: string | null }
+interface FlowPost { id: string; draft_id: string; status: string; result_url: string | null; error: string | null; scheduled_at: number; updated_at: number; channel_id: string; channel: string | null }
 
 /** Why this rule doesn't take a story by itself, or null when its words match. */
 function whyNot(s: StoryRow, rule: { include: string[]; exclude: string[] }): string | null {
@@ -47,7 +47,7 @@ export async function flowOf(env: Env, rule: RuleRow) {
        WHERE r.rule_id = ?1 AND ${active} ORDER BY r.updated_at DESC LIMIT 100`,
     ).bind(rule.id, since),
     env.DB.prepare(
-      `SELECT p.id, p.draft_id, p.status, p.result_url, p.error, p.scheduled_at, p.updated_at, c.label AS channel
+      `SELECT p.id, p.draft_id, p.status, p.result_url, p.error, p.scheduled_at, p.updated_at, p.channel_id, c.label AS channel
        FROM automation_run r JOIN post p ON p.draft_id = r.draft_id LEFT JOIN channel c ON c.id = p.channel_id
        WHERE r.rule_id = ?1 AND ${active} AND p.status != 'canceled' ORDER BY p.updated_at DESC LIMIT 200`,
     ).bind(rule.id, since),
@@ -60,7 +60,9 @@ export async function flowOf(env: Env, rule: RuleRow) {
   const matched: ReturnType<typeof story>[] = [];
   const missed: ReturnType<typeof story>[] = [];
   const missedTitles: string[] = [];
+  const bySource: Record<string, number> = {};
   for (const s of mine) {
+    bySource[s.wsid] = (bySource[s.wsid] ?? 0) + 1;
     const why = s.run ? null : whyNot(s, out);
     if (why) { missed.push(story(s, why)); missedTitles.push(s.title); continue; }
     // A match with no run yet is either read at the next check, or came in before the rule was made or turned on.
@@ -70,6 +72,7 @@ export async function flowOf(env: Env, rule: RuleRow) {
     rule: out,
     checkedAt: Math.max(0, ...checked.results.filter((c) => !only.size || only.has(c.id)).map((c) => c.at ?? 0)) || null,
     counts: { stories: mine.length, matched: matched.length, missed: missed.length },
+    bySource,
     stories: mine.slice(0, SHOW).map((s) => story(s, '')),
     matched: matched.slice(0, SHOW),
     missed: missed.slice(0, SHOW),
@@ -80,7 +83,7 @@ export async function flowOf(env: Env, rule: RuleRow) {
       id: r.id, title: r.item_title, status: r.status, reason: r.reason, slop: r.slop, draftId: r.draft_id, at: r.updated_at,
       hasImage: (JSON.parse(r.media_json || '[]') as string[]).length > 0,
       posts: posts.results.filter((p) => p.draft_id === r.draft_id)
-        .map((p) => ({ id: p.id, status: p.status, channel: p.channel ?? 'Removed channel', url: p.result_url, error: p.error, at: p.status === 'queued' ? p.scheduled_at : p.updated_at })),
+        .map((p) => ({ id: p.id, status: p.status, channelId: p.channel_id, channel: p.channel ?? 'Removed channel', url: p.result_url, error: p.error, at: p.status === 'queued' ? p.scheduled_at : p.updated_at })),
     })),
   };
 }

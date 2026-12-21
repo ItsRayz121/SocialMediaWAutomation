@@ -1,5 +1,5 @@
 import {
-  CHANNEL_KINDS, countFor, PLATFORMS, postKeyboard, PublishError, publishTo, retryKeyboard, stockHostAllowed, publishText,
+  CHANNEL_KINDS, countFor, PLATFORMS, postKeyboard, PublishError, publishTo, retryKeyboard, sniffImage, stockHostAllowed, publishText,
   type ChannelKind, type PlatformId, type PublishImage, type StockProviderId,
 } from '@autopilot/core';
 import type { Env } from '../env';
@@ -111,9 +111,12 @@ async function imagesFor(env: Env, ws: string, kind: ChannelKind, mediaIds: stri
     if (!m) continue; // deleted since queueing
     if (m.kind === 'stock' && m.url) {
       if (mode === 'url' || mode === 'public' || kind === 'telegram' || kind === 'discord') { out.push({ url: m.url, alt: m.alt }); continue; }
-      if (!stockHostAllowed(m.provider as StockProviderId, m.url)) continue;
+      // 'web': a story's own picture that was too big to store. safeFetch still refuses private addresses.
+      const web = m.provider === 'web';
+      if (!web && !stockHostAllowed(m.provider as StockProviderId, m.url)) continue;
       try {
-        const r = await safeFetch(m.url, { binary: true, maxBytes: 1_500_000, allowHttp: false, timeoutMs: 10_000 });
+        const r = await safeFetch(m.url, { binary: true, maxBytes: web ? 5_000_000 : 1_500_000, allowHttp: false, timeoutMs: 10_000 });
+        if (web && !(r.bytes && sniffImage(r.bytes))) continue;
         out.push({ bytes: r.bytes, mime: r.contentType.split(';')[0] || 'image/jpeg', alt: m.alt });
       } catch { /* skip an image we can't fetch rather than fail the post */ }
     } else if (m.data && mode === 'bytes') {

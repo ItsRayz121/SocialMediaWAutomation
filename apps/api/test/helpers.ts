@@ -48,7 +48,7 @@ export async function sourceIdOf(wsSourceId: string) {
   return r.source_id as string;
 }
 
-export async function ingestItems(sourceId: string, items: { title: string; url: string; summary?: string; guid?: string }[]) {
+export async function ingestItems(sourceId: string, items: { title: string; url: string; summary?: string; guid?: string; imageUrl?: string }[]) {
   const body = JSON.stringify({ results: [{ sourceId, ok: true, items: items.map((i) => ({ guid: i.guid ?? i.url, summary: '', ...i })) }] });
   return signed('POST', '/api/ingest', body);
 }

@@ -186,14 +186,64 @@ describe('automation cron', () => {
     expect(p.next_at).toBeGreaterThan(Date.now() + 100 * 60_000);
   });
 
-  it('autopilot holds a sloppy draft for approval', async () => {
+  const SLOP = 'In today’s fast-paced world, robots are a game-changer. Let’s delve in! 🚀🚀🚀 #ai #robots #tech #future';
+  const lastRun = async (cookie: string) => ((await (await call('/api/automations', { cookie })).json()) as any).runs[0];
+
+  it('autopilot never asks: it rewrites a sloppy draft twice, then drops it with the reason', async () => {
     const u = await setup();
-    await makeRule(u, { mode: 'auto', maxSlop: 0 });
-    await ingestItems(u.sourceId, [story('Robots delve deeper')]);
-    stubNet({ ai: 'In today’s fast-paced world, robots are a game-changer. Let’s delve in! 🚀🚀🚀 #ai #robots #tech #future' });
-    expect((await runAutomation(env)).outcome).toBe('awaiting');
-    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
-    expect(run.reason).toMatch(/Slop \d+ is over your limit of 0/);
+    await linkTelegram(u.cookie, 7000 + Math.floor(Math.random() * 90000));
+    await makeRule(u, { mode: 'auto', maxSlop: 0, include: 'walrus' });
+    await ingestItems(u.sourceId, [story('Walrus delve deeper')]);
+    const net = stubNet({ ai: SLOP });
+    expect((await runAutomation(env)).outcome).toBe('retrying');
+    expect((await runAutomation(env)).outcome).toBe('retrying');
+    expect((await runAutomation(env)).outcome).toBe('skipped');
+    expect((await lastRun(u.cookie)).reason).toMatch(/^Not posted\. Slop \d+ is over your limit of 0/);
+    expect(botCalls(net, 'sendMessage')).toHaveLength(0);
+    expect((await runAutomation(env)).outcome).toBe(null);
+  });
+
+  it('autopilot posts the rewrite when it comes out clean', async () => {
+    const u = await setup();
+    await makeRule(u, { mode: 'auto', maxSlop: 0, include: 'pelican' });
+    await ingestItems(u.sourceId, [story('Pelican delve deeper')]);
+    stubNet({ ai: SLOP });
+    expect((await runAutomation(env)).outcome).toBe('retrying');
+    stubNet({ ai: 'Robots built a footbridge in Leeds this week.' });
+    expect((await runAutomation(env)).outcome).toBe('queued');
+    const p: any = await env.DB.prepare('SELECT text FROM post WHERE draft_id = ?').bind((await lastRun(u.cookie)).draftId).first();
+    expect(p.text).toContain('footbridge in Leeds');
+  });
+
+  it('autopilot tries an interrupted draft again, and posts it once', async () => {
+    const u = await setup();
+    await makeRule(u, { mode: 'auto', maxSlop: 100, image: true, imageFrom: 'site', include: 'ferret' });
+    await ingestItems(u.sourceId, [story('Ferret stop halfway')]);
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('imaging');
+    const run = await lastRun(u.cookie);
+    await env.DB.prepare("UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = ?").bind(Date.now() - 11 * 60_000, run.id).run();
+    expect((await runAutomation(env)).outcome).toBe('queued');
+    const n: any = await env.DB.prepare('SELECT COUNT(*) AS n FROM post WHERE draft_id = ?').bind(run.draftId).first();
+    expect(n.n).toBe(1);
+  });
+
+  it('keeps a story picture that is too big to store as a link', async () => {
+    const u = await setup();
+    await makeRule(u, { mode: 'auto', maxSlop: 100, image: true, imageFrom: 'site', include: 'ocelot' });
+    await ingestItems(u.sourceId, [{ ...story('Ocelot paint big'), imageUrl: 'https://cdn.example/huge.png' }]);
+    const net = stubNet();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (x: string, init: RequestInit = {}) => {
+      if (String(x) === 'https://cdn.example/huge.png') return new Response(new Uint8Array(2_000_000), { headers: { 'content-type': 'image/png' } });
+      return base(x, init);
+    }));
+    expect((await runAutomation(env)).outcome).toBe('imaging');
+    expect((await runAutomation(env)).outcome).toBe('queued');
+    await runScheduled(env);
+    const photo = net.calls.find((c) => c.url.endsWith('/sendPhoto'))!;
+    expect(photo.body.photo).toBe('https://cdn.example/huge.png');
+    expect(photo.body.caption).toContain('Image: ');
   });
 
   it('stops at the daily cap without calling the AI', async () => {

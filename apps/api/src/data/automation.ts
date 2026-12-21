@@ -9,7 +9,7 @@ import { AUTO_IMAGE_STYLE, makeAiImage, makeSiteImage } from '../routes/media';
 import { loadChain } from './chains';
 import { recordUsage } from './usage';
 import { isFreeLimit } from './platform-ai';
-import { channelPlatform, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
+import { channelPlatform, isInbox, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
 import { appUrl, closeMessage, ensureWebhook, linkedChat, notify } from './telegram';
 
 // Free plan: 50 subrequests per invocation, D1 queries included. One tick scans up to 3 rules (~3 each) and drafts
@@ -23,6 +23,8 @@ const MAX_REGEN = 3;
 const PAUSE_AFTER_FAILS = 3;
 // At most 2 links of the fallback chain per version, so a broken chain can't burn the budget.
 const CHAIN_LINKS = 2;
+// Autopilot rewrites a draft it can't post this many times, one per tick, then drops it. It never asks.
+const AUTO_RETRIES = 2;
 
 export interface RuleRow {
   id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
@@ -174,7 +176,7 @@ async function sendApproval(env: Env, run: RunRow, rule: RuleRow, d: { title: st
 }
 
 /** Drafts one pending run, then asks for approval or queues it, by the rule's mode and limits. */
-export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 'queued' | 'skipped' | 'capped' | 'failed' | 'imaging'> {
+export async function draftRun(env: Env, claimed: RunRow): Promise<Decided | 'capped' | 'imaging'> {
   if (claimed.draft_id) return finishWithImage(env, claimed);
   const ws = claimed.workspace_id;
   const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id).first<RuleRow>();
@@ -231,13 +233,14 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 
 /**
  * Second tick of a rule with images on: make the image, then ask or post like any other run. Never posts twice (the
  * draft may have been published from Studio meanwhile), keeps an image the user attached, and stops if the rule was
- * turned off. Anything that throws after the image falls back to asking, so a run can't end up stuck in silence.
+ * turned off. Autopilot runs also come back here when their draft was held: those are rewritten, not given an image.
+ * Anything that throws falls back to asking (or, on autopilot, to another try), so a run can't end up stuck in silence.
  */
-async function finishWithImage(env: Env, run: RunRow): Promise<'awaiting' | 'queued' | 'skipped'> {
+async function finishWithImage(env: Env, run: RunRow): Promise<Decided> {
   const ws = run.workspace_id;
   const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(run.rule_id).first<RuleRow>();
-  const draft = await env.DB.prepare('SELECT d.variants_json, d.platforms_json, d.media_json, d.source_title, d.source_url, i.image_url FROM draft d LEFT JOIN item i ON i.id = d.item_id WHERE d.id = ? AND d.workspace_id = ?').bind(run.draft_id, ws)
-    .first<{ variants_json: string; platforms_json: string; media_json: string; source_title: string | null; source_url: string | null; image_url: string | null }>();
+  const draft = await env.DB.prepare('SELECT d.variants_json, d.platforms_json, d.media_json, d.source_title, d.source_url, d.source_summary, i.image_url FROM draft d LEFT JOIN item i ON i.id = d.item_id WHERE d.id = ? AND d.workspace_id = ?').bind(run.draft_id, ws)
+    .first<{ variants_json: string; platforms_json: string; media_json: string; source_title: string | null; source_url: string | null; source_summary: string | null; image_url: string | null }>();
   const skip = async (reason: string) => { await setRun(env, run.id, { status: 'skipped', reason }).run(); return 'skipped' as const; };
   if (!rule) return skip('Rule was deleted.');
   if (!draft) return skip('Draft was deleted.');
@@ -247,14 +250,30 @@ async function finishWithImage(env: Env, run: RunRow): Promise<'awaiting' | 'que
     return 'queued';
   }
   const title = draft.source_title ?? run.item_title;
-  const variants = JSON.parse(draft.variants_json) as Record<string, string>;
+  let variants = JSON.parse(draft.variants_json) as Record<string, string>;
   const platforms = JSON.parse(draft.platforms_json) as PlatformId[];
+  let slop = run.slop ?? 0;
+  const tooLong = (v: Record<string, string>) => platforms.find((p) => countFor(p, v[p] ?? '') > PLATFORMS[p].limit);
   const msg = { title, text: variants[platforms[0]!] ?? '', slop: run.slop ?? 0, platforms, url: draft.source_url ?? '' };
   let hasImage = (JSON.parse(draft.media_json || '[]') as string[]).length > 0;
-  let imageNote: string | null = null;
+  const again = rule.mode === 'auto' && run.regen > 0;
+  // Kept from the tick that looked for the image.
+  let imageNote: string | null = again && rule.image && !hasImage ? run.reason?.match(/No image: .*/)?.[0] ?? 'No image: it was interrupted.' : null;
   try {
+    if (again && (tooLong(variants) || slop > rule.max_slop)) {
+      const item = { title, summary: draft.source_summary ?? '', url: draft.source_url ?? '' };
+      // A failed or worse rewrite keeps the text there is; decide() then tries once more or drops it.
+      const next = await writeVariants(env, ws, rule, platforms, item).catch(() => null);
+      if (next && (tooLong(variants) ? !next.over : !next.over && next.slop < slop)) {
+        ({ variants, slop } = next);
+        await env.DB.batch([
+          env.DB.prepare('UPDATE draft SET variants_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?').bind(JSON.stringify(variants), now(), run.draft_id),
+          setRun(env, run.id, { slop }),
+        ]);
+      }
+    }
     // Taken from the story's page, or drawn with the user's own image keys (never Quilark free).
-    if (!hasImage) {
+    if (rule.image && !hasImage && !again) {
       const make = rule.image_from === 'site'
         ? makeSiteImage(env, ws, draft.source_url, draft.image_url, title)
         : makeAiImage(env, ws, AUTO_IMAGE_STYLE, title.slice(0, 300), undefined, { auto: true });
@@ -268,21 +287,34 @@ async function finishWithImage(env: Env, run: RunRow): Promise<'awaiting' | 'que
         imageNote = `No image: ${img.error.slice(0, 160)}`;
       }
     }
-    const over = platforms.find((p) => countFor(p, variants[p] ?? '') > PLATFORMS[p].limit);
     const chans = await ruleChannels(env, rule);
-    return await decide(env, { run, rule, chans, platforms, variants, slop: run.slop ?? 0, over, title, url: draft.source_url ?? '', notes: [run.reason, hasImage ? 'Image attached (see it in the app).' : imageNote], hasImage });
+    return await decide(env, { run, rule, chans, platforms, variants, slop, over: tooLong(variants), title, url: draft.source_url ?? '', notes: [again ? null : run.reason, hasImage ? 'Image attached (see it in the app).' : imageNote], hasImage });
   } catch {
+    // Safe to run again: a draft that already has a post is never queued twice (checked above).
+    if (rule.mode === 'auto') return retryOrDrop(env, run, 'Something failed while finishing it.', 'failed');
     await setRun(env, run.id, { status: 'awaiting', reason: 'Something failed while finishing this one. Check it.' }).run();
     await sendApproval(env, run, rule, { ...msg, note: 'Something failed while finishing this one. Check it in the app.' }).catch(() => undefined);
     return 'awaiting';
   }
 }
 
-/** Asks on Telegram / in the app, or queues on autopilot, by the rule's mode and limits. */
+type Decided = 'awaiting' | 'queued' | 'skipped' | 'failed' | 'retrying';
+
+/** Autopilot can't post this as it is: another try on the next tick, then it is dropped with the reason. */
+async function retryOrDrop(env: Env, run: RunRow, reason: string, end: 'skipped' | 'failed'): Promise<Decided> {
+  if (run.regen < AUTO_RETRIES) {
+    await setRun(env, run.id, { status: 'pending', regen: run.regen + 1, reason }).run();
+    return 'retrying';
+  }
+  await setRun(env, run.id, { status: end, reason: `Not posted. ${reason}` }).run();
+  return end;
+}
+
+/** Asks on Telegram / in the app, or queues on autopilot, by the rule's mode and limits. Autopilot never asks. */
 async function decide(env: Env, d: {
   run: RunRow; rule: RuleRow; chans: Awaited<ReturnType<typeof ruleChannels>>; platforms: PlatformId[]; variants: Record<string, string>;
   slop: number; over: PlatformId | undefined; title: string; url: string; notes: (string | null)[]; hasImage: boolean;
-}): Promise<'awaiting' | 'queued'> {
+}): Promise<Decided> {
   const { run, rule, platforms } = d;
   const ws = run.workspace_id;
   const draftId = run.draft_id!;
@@ -291,24 +323,29 @@ async function decide(env: Env, d: {
   const noImage = d.notes.find((n) => n?.startsWith('No image')) ?? null;
   const msg = { title: d.title, text: d.variants[platforms[0]!] ?? '', slop: d.slop, platforms, url: d.url };
 
-  // Autopilot only when every version passes the slop limit and fits; anything else waits for a person.
-  let hold: string | null = null;
-  if (rule.mode === 'approve') { /* always ask */ } else if (d.over) hold = `Over the ${PLATFORMS[d.over].name} limit.`;
-  else if (d.slop > rule.max_slop) hold = `Slop ${d.slop} is over your limit of ${rule.max_slop}.`;
-
-  if (rule.mode === 'auto' && !hold) {
+  if (rule.mode === 'auto') {
+    // Every version has to pass the slop limit and fit. One that doesn't is written again, never sent to a person.
+    const hold = d.over ? `Over the ${PLATFORMS[d.over].name} limit.` : d.slop > rule.max_slop ? `Slop ${d.slop} is over your limit of ${rule.max_slop}.` : null;
+    if (hold) return retryOrDrop(env, run, [hold, noImage].filter(Boolean).join(' '), 'skipped');
     const at = nextAllowed(now(), quietOf(rule), rule.tz);
-    const q = await queueDraft(env, ws, draftId, postable(d.chans, d.variants, platforms, d.hasImage), at);
+    const ids = postable(d.chans, d.variants, platforms, d.hasImage);
+    const q = ids.length ? await queueDraft(env, ws, draftId, ids, at) : { ok: false as const, error: 'No channel on this rule can take it.' };
     if (q.ok) {
       await setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: d.slop, reason: noImage ?? 'Autopilot' }).run();
       await refreshDraftStatus(env, draftId);
-      await notify(env, ws, `Queued · ${rule.name}\n${d.title.slice(0, 200)}\nPosts at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz}).${extra ? `\n${extra}` : ''}`);
+      // The post itself lands in the user's own chat within minutes: a notice there first is noise.
+      const soon = at - now() < 6 * 60_000 && d.chans.filter((c) => ids.includes(c.id)).every(isInbox);
+      if (!soon) await notify(env, ws, `Queued · ${rule.name}\n${d.title.slice(0, 200)}\nPosts at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz}).${extra ? `\n${extra}` : ''}`);
       return 'queued';
     }
-    hold = q.error;
+    // Nothing a rewrite can fix.
+    const why = [q.error, noImage].filter(Boolean).join(' ');
+    await setRun(env, run.id, { status: 'failed', reason: `Not posted. ${why}` }).run();
+    await notify(env, ws, `Not posted · ${rule.name}\n${d.title.slice(0, 200)}\n${why}`);
+    return 'failed';
   }
-  await setRun(env, run.id, { status: 'awaiting', draft_id: draftId, slop: d.slop, reason: [hold, noImage].filter(Boolean).join(' ') || null }).run();
-  await sendApproval(env, run, rule, { ...msg, note: [hold, extra].filter(Boolean).join('\n') || undefined });
+  await setRun(env, run.id, { status: 'awaiting', draft_id: draftId, slop: d.slop, reason: noImage }).run();
+  await sendApproval(env, run, rule, { ...msg, note: extra ?? undefined });
   return 'awaiting';
 }
 
@@ -488,13 +525,17 @@ export const AUTOMATION_CRON = '2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
 export async function runAutomation(env: Env) {
   await ensureWebhook(env);
   const t = now();
-  // Interrupted runs: with a draft they wait for the user (and say so on Telegram), without one they failed.
+  // Interrupted runs: without a draft they failed. With one, autopilot tries again (then drops it) and other rules
+  // wait for the user, and say so on Telegram.
+  const auto = "(SELECT mode FROM rule WHERE rule.id = automation_run.rule_id) = 'auto'";
   const { results: stuck } = await env.DB.prepare(
-    `UPDATE automation_run SET status = CASE WHEN draft_id IS NOT NULL THEN 'awaiting' ELSE 'failed' END,
-       reason = CASE WHEN draft_id IS NOT NULL THEN 'Check this one: it was interrupted.' ELSE 'Timed out.' END, updated_at = ?
+    `UPDATE automation_run SET
+       status = CASE WHEN draft_id IS NULL THEN 'failed' WHEN ${auto} THEN CASE WHEN regen < ${AUTO_RETRIES} THEN 'pending' ELSE 'failed' END ELSE 'awaiting' END,
+       reason = CASE WHEN draft_id IS NULL THEN 'Timed out.' WHEN ${auto} THEN 'It was interrupted.' ELSE 'Check this one: it was interrupted.' END,
+       regen = regen + CASE WHEN draft_id IS NOT NULL AND ${auto} THEN 1 ELSE 0 END, updated_at = ?
      WHERE status = 'drafting' AND updated_at < ? RETURNING *`,
   ).bind(t, t - STUCK_MS).all<RunRow>();
-  for (const r of stuck.filter((x) => x.draft_id).slice(0, 2)) {
+  for (const r of stuck.filter((x) => x.status === 'awaiting').slice(0, 2)) {
     const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(r.rule_id).first<RuleRow>();
     if (rule) await sendApproval(env, r, rule, { title: r.item_title, text: 'This draft was interrupted. Open it in the app to check it.', slop: r.slop ?? 0, platforms: [], url: null }).catch(() => undefined);
   }

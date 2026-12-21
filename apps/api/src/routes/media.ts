@@ -19,6 +19,7 @@ export const IMAGE_PROMPTS = library as ImagePrompt[];
 const PROMPT_BY_ID = new Map(IMAGE_PROMPTS.map((p) => [p.id, p]));
 
 export const MAX_FILE = 1_500_000; // stays under D1's 2 MB row limit
+const MAX_AUTO_FILE = 1_900_000; // fetched by us, so no upload overhead: closer to the row limit
 const MAX_FILES = 40;
 const MAX_WS_BYTES = 30_000_000;
 const MAX_TOTAL_BYTES = 300_000_000; // the free D1 database is 500 MB; leave room for everything else
@@ -114,6 +115,7 @@ media.get('/images/site/file', async (c) => {
 /**
  * The story's own picture for an automation rule: the page's share image, else the one its feed carried. Stored like
  * other automatic images. Fetches at most one page and three pictures, to stay inside the tick's budget.
+ * One we can't store (too big for a D1 row, or the site refuses us) is kept as a link that the network loads itself.
  */
 export async function makeSiteImage(env: Env, ws: string, pageUrl: string | null, feedImage: string | null, alt: string): Promise<{ row: MediaRow } | { error: string }> {
   const quota = await checkQuota(env, ws, MAX_FILE, true);
@@ -128,13 +130,18 @@ export async function makeSiteImage(env: Env, ws: string, pageUrl: string | null
     } catch { /* the feed's picture may still work */ }
   }
   if (feedImage && !tries.includes(feedImage)) tries.push(feedImage);
+  let link: string | null = null;
   for (const url of tries) {
     try {
-      const r = await safeFetch(url, { headers: { accept: 'image/*' }, binary: true, maxBytes: MAX_FILE });
+      const r = await safeFetch(url, { headers: { accept: 'image/*' }, binary: true, maxBytes: MAX_AUTO_FILE });
       const mime = r.bytes && sniffImage(r.bytes);
       if (r.bytes && mime) return { row: await storeBlob(env, ws, 'upload', r.bytes, mime, alt.slice(0, 200), true, from) };
-    } catch { /* next one */ }
+    } catch (e) {
+      const gone = e instanceof FetchError && (e.status === 404 || e.status === 410);
+      if (!gone && /^https:/i.test(url) && url.length <= 1500) link ??= url;
+    }
   }
+  if (link) return { row: await storeLink(env, ws, link, alt.slice(0, 200), from) };
   return { error: tries.length ? 'The story’s picture could not be downloaded.' : 'The story’s page has no picture.' };
 }
 
@@ -164,6 +171,14 @@ async function storeBlob(env: Env, ws: string, kind: string, bytes: Uint8Array, 
       .bind(id, ws, kind, mime, bytes.byteLength, alt, auto ? 1 : 0, page ? 'web' : null, page ? `Image: ${siteName(page)}` : '', page ?? null, now()),
     env.DB.prepare('INSERT INTO media_blob (media_id, data) VALUES (?, ?)').bind(id, bytes),
   ]);
+  return (await env.DB.prepare(`SELECT ${COLS} FROM media WHERE id = ?`).bind(id).first<MediaRow>())!;
+}
+
+/** An automatic picture kept as its address. Kind 'stock' is what the app and the publisher treat as a link. */
+async function storeLink(env: Env, ws: string, url: string, alt: string, page: string) {
+  const id = newId('md');
+  await env.DB.prepare("INSERT INTO media (id, workspace_id, kind, url, thumb, alt, auto, provider, attribution, source_url, created_at) VALUES (?, ?, 'stock', ?, ?, ?, 1, 'web', ?, ?, ?)")
+    .bind(id, ws, url, url, alt, `Image: ${siteName(page)}`, page, now()).run();
   return (await env.DB.prepare(`SELECT ${COLS} FROM media WHERE id = ?`).bind(id).first<MediaRow>())!;
 }
 
