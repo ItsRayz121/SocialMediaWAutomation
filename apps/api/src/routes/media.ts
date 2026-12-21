@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
-  attributionLine, buildImagePrompt, buildStockRequest, generateImage, parseStock, ProviderError, sniffImage, stockHostAllowed,
+  attributionLine, buildImagePrompt, buildStockRequest, findSiteImages, generateImage, isForwarder, parseStock, ProviderError, siteName,
+  sniffImage, stockHostAllowed,
   STOCK_PROVIDERS, type Aspect, type ImagePrompt, type StockImage, type StockProviderId,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
@@ -8,7 +9,7 @@ import library from '../../../../catalog/prompts/image.json';
 import { loadChain, readChain } from '../data/chains';
 import { recordUsage } from '../data/usage';
 import { PLATFORM_KEY, platformOn } from '../data/platform-ai';
-import { safeFetch } from '../data/fetch';
+import { FetchError, safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { newId, now } from '../ids';
 
@@ -73,6 +74,70 @@ media.get('/images/stock', async (c) => {
   }
 });
 
+// ---------- Pictures from a web page ----------
+
+const MAX_PAGE = 2_000_000;
+const MAX_ORIGINAL = 8_000_000; // the browser shrinks it before saving
+const withScheme = (s: string) => (/^https?:\/\//i.test(s) ? s : `https://${s}`);
+
+async function pageImages(url: string) {
+  const res = await safeFetch(url, { headers: { accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5' }, maxBytes: MAX_PAGE });
+  return { url: res.url, ...(/html/i.test(res.contentType) ? findSiteImages(res.body, res.url) : { title: '', images: [] }) };
+}
+
+media.get('/images/site', async (c) => {
+  const q = str(c.req.query('url'), 2000);
+  if (!q) return c.json({ error: 'Paste a page address.' }, 400);
+  if (isForwarder(withScheme(q))) return c.json({ error: 'That link only forwards to the article. Open it, then paste the article’s own address.' }, 400);
+  if (!(await allow(c.env, `site:${c.var.workspaceId}`, 20, 60_000))) return c.json({ error: 'Too many pages. Try again in a minute.' }, 429);
+  try {
+    const r = await pageImages(withScheme(q));
+    return c.json({ url: r.url, site: siteName(r.url), title: r.title, images: r.images });
+  } catch (e) {
+    return c.json({ error: `${e instanceof FetchError ? e.message : 'Could not read that page.'} Try another page, or upload the picture.` }, 502);
+  }
+});
+
+/** One picture's bytes, so the browser can shrink and save it. Signed-in only, and checked by its bytes. */
+media.get('/images/site/file', async (c) => {
+  if (!(await allow(c.env, `sitefile:${c.var.workspaceId}`, 60, 60_000))) return c.json({ error: 'Too many pictures. Try again in a minute.' }, 429);
+  try {
+    const r = await safeFetch(str(c.req.query('url'), 2000), { headers: { accept: 'image/*' }, binary: true, maxBytes: MAX_ORIGINAL, timeoutMs: 15_000 });
+    const mime = r.bytes && sniffImage(r.bytes);
+    if (!mime) return c.json({ error: 'That picture’s format isn’t supported. Pick another.' }, 400);
+    return c.body(r.bytes as Uint8Array<ArrayBuffer>, 200, { 'content-type': mime, 'content-disposition': 'inline', 'x-content-type-options': 'nosniff' });
+  } catch (e) {
+    return c.json({ error: e instanceof FetchError ? e.message : 'Could not get that picture.' }, 502);
+  }
+});
+
+/**
+ * The story's own picture for an automation rule: the page's share image, else the one its feed carried. Stored like
+ * other automatic images. Fetches at most one page and three pictures, to stay inside the tick's budget.
+ */
+export async function makeSiteImage(env: Env, ws: string, pageUrl: string | null, feedImage: string | null, alt: string): Promise<{ row: MediaRow } | { error: string }> {
+  const quota = await checkQuota(env, ws, MAX_FILE, true);
+  if (quota) return { error: quota };
+  const tries: string[] = [];
+  let from = pageUrl ?? feedImage ?? '';
+  if (pageUrl && !isForwarder(pageUrl)) {
+    try {
+      const p = await pageImages(pageUrl);
+      from = p.url;
+      tries.push(...p.images.filter((i) => i.kind === 'main').slice(0, 2).map((i) => i.url));
+    } catch { /* the feed's picture may still work */ }
+  }
+  if (feedImage && !tries.includes(feedImage)) tries.push(feedImage);
+  for (const url of tries) {
+    try {
+      const r = await safeFetch(url, { headers: { accept: 'image/*' }, binary: true, maxBytes: MAX_FILE });
+      const mime = r.bytes && sniffImage(r.bytes);
+      if (r.bytes && mime) return { row: await storeBlob(env, ws, 'upload', r.bytes, mime, alt.slice(0, 200), true, from) };
+    } catch { /* next one */ }
+  }
+  return { error: tries.length ? 'The story’s picture could not be downloaded.' : 'The story’s page has no picture.' };
+}
+
 const MAX_AUTO_FILES = 15;
 const AUTO_KEEP_MS = 3 * 86_400_000;
 
@@ -92,10 +157,11 @@ async function checkQuota(env: Env, ws: string, adding: number, auto = false): P
   return null;
 }
 
-async function storeBlob(env: Env, ws: string, kind: string, bytes: Uint8Array, mime: string, alt: string, auto = false) {
+async function storeBlob(env: Env, ws: string, kind: string, bytes: Uint8Array, mime: string, alt: string, auto = false, page?: string) {
   const id = newId('md');
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO media (id, workspace_id, kind, mime, size, alt, auto, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, ws, kind, mime, bytes.byteLength, alt, auto ? 1 : 0, now()),
+    env.DB.prepare('INSERT INTO media (id, workspace_id, kind, mime, size, alt, auto, provider, attribution, source_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, ws, kind, mime, bytes.byteLength, alt, auto ? 1 : 0, page ? 'web' : null, page ? `Image: ${siteName(page)}` : '', page ?? null, now()),
     env.DB.prepare('INSERT INTO media_blob (media_id, data) VALUES (?, ?)').bind(id, bytes),
   ]);
   return (await env.DB.prepare(`SELECT ${COLS} FROM media WHERE id = ?`).bind(id).first<MediaRow>())!;
@@ -147,7 +213,9 @@ media.post('/media/upload', async (c) => {
   if (!mime) return c.json({ error: 'Use a PNG, JPEG, WebP or GIF image.' }, 400);
   const quota = await checkQuota(c.env, c.var.workspaceId, bytes.byteLength);
   if (quota) return c.json({ error: quota }, 400);
-  const row = await storeBlob(c.env, c.var.workspaceId, kind, bytes, mime, str(c.req.query('alt'), 200));
+  const from = str(c.req.query('from'), 600); // the page it was taken from, for the credit line
+  const page = /^https?:\/\//.test(from) && siteName(from) ? from : undefined;
+  const row = await storeBlob(c.env, c.var.workspaceId, kind, bytes, mime, str(c.req.query('alt'), 200), false, page);
   return c.json(mediaOut(row), 201);
 });
 

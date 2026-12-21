@@ -114,6 +114,8 @@ export async function freshSecret(env: Env, ch: ChannelRow): Promise<string> {
     }
     // Meta tokens can still work until they expire even if a refresh fails.
     if ((p === 'instagram' || p === 'threads') && t.expiresAt && t.expiresAt > now()) return secret;
+    // The network is busy or unreachable: the sign-in itself is fine, so try again later instead of asking to reconnect.
+    if (e instanceof PublishError && e.retryable) throw e;
     throw new PublishError(401, `${OAUTH_PROVIDERS[p].name} sign-in ran out. Connect it again. ${e instanceof PublishError ? e.message : ''}`.trim(), false);
   }
   await saveTokens(env, ch, p, next);
@@ -141,7 +143,10 @@ export async function watchExpiry(env: Env): Promise<number> {
       if (!end || end > now() + WARN_MS) { await saveTokens(env, ch, p, next); return 1; }
       await saveTokens(env, ch, p, next);
     }
-  } catch { /* fall through to the warning */ }
+  } catch (e) {
+    // A passing network problem isn't an expired sign-in: try again on a later tick while a day or more is left.
+    if (e instanceof PublishError && e.retryable && (ch.token_expires_at ?? 0) > now() + DAY) return 0;
+  }
   await env.DB.prepare('UPDATE channel SET token_warned_at = ? WHERE id = ?').bind(now(), ch.id).run();
   const days = Math.max(0, Math.ceil(((ch.token_expires_at ?? now()) - now()) / 86_400_000));
   await notify(env, ch.workspace_id, `${ch.label} (${OAUTH_PROVIDERS[p].name}) ${days ? `stops posting in ${days} day${days === 1 ? '' : 's'}` : 'has stopped posting'}. Open Channels and connect it again.`);

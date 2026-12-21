@@ -4,7 +4,11 @@ import { createBrowserRouter, Navigate, useLocation } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { ToastProvider } from './components/Toast';
 import { SessionProvider, useSession } from './lib/session';
+import { Offline } from './components/Offline';
+import { captureTelegram } from './lib/telegram';
 import './styles/app.css';
+
+captureTelegram(); // before the router reads the URL
 
 // The app shell, Home and sign-in load on demand. Signed-out visitors to "/" never get here: the Worker serves
 // them the prebuilt landing page (landing.html) instead.
@@ -13,10 +17,11 @@ const Home = lazy(() => import('./routes/Home').then((m) => ({ default: m.Home }
 const Auth = lazy(() => import('./routes/Auth').then((m) => ({ default: m.Auth })));
 
 function Guard({ children }: { children: ReactNode }) {
-  const { me, loading } = useSession();
+  const { me, loading, offline } = useSession();
   const { pathname } = useLocation();
   if (loading) return null;
   if (me) return <Suspense fallback={null}>{children}</Suspense>;
+  if (offline && !me) return <Offline />; // someone mid-draft keeps their screen
   // Signed-out visitors get the landing page at "/", sign-in everywhere else.
   return pathname === '/' ? <ToLanding /> : <Navigate to="/sign-in" replace />;
 }
@@ -48,6 +53,7 @@ const router = createBrowserRouter([
   { path: '/sign-up', element: <Suspense fallback={null}><Auth mode="sign-up" /></Suspense> },
   { path: '/forgot-password', lazy: page(() => import('./routes/Auth'), 'ForgotPassword') },
   { path: '/reset-password', lazy: page(() => import('./routes/Auth'), 'ResetPassword') },
+  { path: '/open', lazy: page(() => import('./routes/Open'), 'Open') },
   { path: '/privacy', lazy: page(() => import('./routes/Legal'), 'Privacy') },
   { path: '/terms', lazy: page(() => import('./routes/Legal'), 'Terms') },
   { path: '/data-deletion', lazy: page(() => import('./routes/Legal'), 'DataDeletion') },
@@ -69,6 +75,7 @@ const router = createBrowserRouter([
       { path: '/queue', lazy: page(() => import('./routes/Queue'), 'Queue') },
       { path: '/channels', lazy: page(() => import('./routes/Channels'), 'Channels') },
       { path: '/automations', lazy: page(() => import('./routes/Automations'), 'Automations') },
+      { path: '/flow', lazy: page(() => import('./routes/Flow'), 'Flow') },
       { path: '/activity', lazy: page(() => import('./routes/Activity'), 'Activity') },
       { path: '/settings', lazy: page(() => import('./routes/Settings'), 'Settings') },
       { path: '/admin', lazy: page(() => import('./routes/Admin'), 'Admin') },

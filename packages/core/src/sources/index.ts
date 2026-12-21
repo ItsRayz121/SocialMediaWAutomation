@@ -6,3 +6,4 @@ export * from './sign';
 export * from './catalog';
 export * from './apis';
 export * from './terms';
+export * from './suggest';

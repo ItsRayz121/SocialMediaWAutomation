@@ -1,4 +1,7 @@
-import { betterAuth } from 'better-auth';
+import { verifyInitData } from '@autopilot/core';
+import { betterAuth, type BetterAuthPlugin } from 'better-auth';
+import { APIError, createAuthEndpoint } from 'better-auth/api';
+import { setSessionCookie } from 'better-auth/cookies';
 import { trustedOrigins, type Env } from './env';
 import { newId, now } from './ids';
 import { emailOn, sendActionEmail } from './data/email';
@@ -11,6 +14,31 @@ export async function createWorkspace(env: Env, userId: string): Promise<string>
   ]);
   return wsId;
 }
+
+/**
+ * Sign-in for the app opened inside Telegram. Telegram signs who opened it; if that chat is linked to exactly one
+ * account, that account gets a normal session. Linking already needed a signed-in user.
+ */
+const telegramSignIn = (env: Env) => ({
+  id: 'telegram-mini-app',
+  endpoints: {
+    signInTelegram: createAuthEndpoint('/sign-in/telegram', { method: 'POST' }, async (ctx) => {
+      const initData = (ctx.body as { initData?: unknown } | undefined)?.initData;
+      const who = env.TG_BOT_TOKEN ? await verifyInitData(initData, env.TG_BOT_TOKEN, 10 * 60_000) : null;
+      if (!who) throw new APIError('UNAUTHORIZED', { message: 'Telegram didn’t confirm who you are.' });
+      const { results } = await env.DB.prepare('SELECT user_id, MIN(workspace_id) AS ws FROM tg_link WHERE chat_id = ? GROUP BY user_id LIMIT 2')
+        .bind(who.id).all<{ user_id: string; ws: string }>();
+      const user = results.length === 1 ? await ctx.context.internalAdapter.findUserById(results[0]!.user_id) : null;
+      if (!user) throw new APIError('UNAUTHORIZED', { message: 'This Telegram account isn’t linked. Sign in first.' });
+      const session = await ctx.context.internalAdapter.createSession(user.id);
+      if (!session) throw new APIError('INTERNAL_SERVER_ERROR', { message: 'Could not sign in.' });
+      await setSessionCookie(ctx, { session, user });
+      await env.DB.prepare('INSERT INTO audit_log (id, workspace_id, user_id, action, target, at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(newId('au'), results[0]!.ws, user.id, 'telegram.signin', null, now()).run();
+      return ctx.json({ ok: true });
+    }),
+  },
+}) satisfies BetterAuthPlugin;
 
 export function createAuth(env: Env) {
   const secure = env.BETTER_AUTH_URL.startsWith('https://');
@@ -53,6 +81,7 @@ export function createAuth(env: Env) {
       defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', secure },
     },
     telemetry: { enabled: false },
+    plugins: [telegramSignIn(env)],
     rateLimit: {
       enabled: true,
       storage: 'database',
@@ -60,6 +89,7 @@ export function createAuth(env: Env) {
       max: 60,
       customRules: {
         '/sign-in/email': { window: 60, max: 5 },
+        '/sign-in/telegram': { window: 60, max: 10 },
         '/sign-up/email': { window: 3600, max: 10 },
         '/request-password-reset': { window: 3600, max: 5 },
         '/send-verification-email': { window: 3600, max: 5 },

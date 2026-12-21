@@ -1,5 +1,5 @@
 import {
-  CHANNEL_KINDS, countFor, PLATFORMS, PublishError, publishTo, retryKeyboard, stockHostAllowed, variantFor,
+  CHANNEL_KINDS, countFor, PLATFORMS, PublishError, publishTo, retryKeyboard, stockHostAllowed, publishText,
   type ChannelKind, type PlatformId, type PublishImage, type StockProviderId,
 } from '@autopilot/core';
 import type { Env } from '../env';
@@ -48,7 +48,7 @@ interface MediaRow { id: string; kind: string; mime: string; url: string | null;
 /** Stock credit goes into the text when the licence asks for it and it fits. */
 function withCredits(text: string, platform: PlatformId, media: MediaRow[]): string {
   const lines = media
-    .filter((m) => m.kind === 'stock' && ['openverse', 'wikimedia', 'unsplash'].includes(m.provider ?? '') && !/CC0|Public domain/i.test(m.attribution))
+    .filter((m) => m.provider === 'web' || (m.kind === 'stock' && ['openverse', 'wikimedia', 'unsplash'].includes(m.provider ?? '') && !/CC0|Public domain/i.test(m.attribution)))
     .map((m) => m.attribution);
   if (!lines.length) return text;
   const next = `${text.trimEnd()}\n\n${lines.join('\n')}`;
@@ -80,8 +80,8 @@ export async function queueDraft(env: Env, ws: string, draftId: string, channelI
   for (const ch of chans) {
     const platform = channelPlatform(ch);
     if (CHANNEL_KINDS[ch.kind].needsImage && !media.length) return { ok: false, error: `${CHANNEL_KINDS[ch.kind].name} needs an image.` };
-    const text = variantFor(platform, variants, JSON.parse(draft.platforms_json));
-    if (!text) return { ok: false, error: `${PLATFORMS[platform].name} text is empty.` };
+    const text = publishText(platform, variants, JSON.parse(draft.platforms_json))?.text;
+    if (!text) return { ok: false, error: `${PLATFORMS[platform].name} text is empty. Write the post first.` };
     const limit = PLATFORMS[platform].limit;
     if (countFor(platform, text) > limit) return { ok: false, error: `${PLATFORMS[platform].name} text is over ${limit}.` };
     rows.push({

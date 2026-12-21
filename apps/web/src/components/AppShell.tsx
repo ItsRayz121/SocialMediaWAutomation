@@ -1,5 +1,5 @@
 import {
-  Bot, CalendarClock, History, CircleHelp, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, ShieldCheck, Sparkles, Workflow,
+  Bot, CalendarClock, History, CircleHelp, Home, Inbox, KeyRound, LogOut, Menu, Newspaper, PenLine, Radio, Settings, Route, ShieldCheck, Sparkles, Workflow,
 } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -27,9 +27,10 @@ const AI: Item[] = [
   { to: '/keys', label: 'AI keys', icon: KeyRound },
   { to: '/models', label: 'Models', icon: Bot },
 ];
+const FLOW: Item = { to: '/flow', label: 'My flow', icon: Route };
 const HELP: Item = { to: '/help', label: 'Help', icon: CircleHelp };
 const ADMIN: Item = { to: '/admin', label: 'Admin', icon: ShieldCheck };
-const MORE: Item[] = [...CONTENT, ...AI, { to: '/settings', label: 'Settings', icon: Settings }, HELP];
+const MORE: Item[] = [...CONTENT, ...AI, { to: '/settings', label: 'Settings', icon: Settings }, FLOW, HELP];
 
 function NavItem({ item, onClick }: { item: Item; onClick?: () => void }) {
   const Icon = item.icon;
@@ -60,6 +61,7 @@ export function AppShell() {
         <div className="sidebar-foot">
           <InstallButton variant="nav" />
           <NavItem item={{ to: '/settings', label: 'Settings', icon: Settings }} />
+          <NavItem item={FLOW} />
           <NavItem item={HELP} />
           {me?.isAdmin && <NavItem item={ADMIN} />}
           <button className="nav-link" onClick={out}><LogOut aria-hidden /> Sign out</button>

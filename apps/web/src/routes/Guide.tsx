@@ -223,7 +223,7 @@ function ImageModels() {
       </section>
       <section className="help-topic">
         <h2>In automations</h2>
-        <p>Turn on <b>Add an image</b> in a rule. It needs an image model with your own key ({SITE.name} free isn’t used for automatic images). The picture is drawn a few minutes after the text, in the editorial photo style. If it fails, the post goes without one. Instagram, Pinterest and TikTok need an image, so they’re skipped when there isn’t one.</p>
+        <p>In a rule, set <b>Image</b> to <b>From story</b> to use the official picture on the story’s page: free, no key, with a credit line when it fits. Or pick <b>AI</b>, which needs an image model with your own key ({SITE.name} free isn’t used for automatic images). The picture is drawn a few minutes after the text, in the editorial photo style. If it fails, the post goes without one. Instagram, Pinterest and TikTok need an image, so they’re skipped when there isn’t one.</p>
       </section>
       <section className="help-topic">
         <h2>Good to know</h2>
@@ -247,7 +247,7 @@ function AutomationFlow() {
           <li><b>A rule matches.</b> Each rule watches its sources for its match words and skips its skip words. It only reacts to stories that arrive after you create it or turn it back on.</li>
           <li><b>Write.</b> Every five minutes, one matched story is drafted for each network in the rule, with the rule’s prompt and your Write models.</li>
           <li><b>Unslop</b> (if on). Drafts that score above 0 are rewritten and kept only if they get better and still fit.</li>
-          <li><b>Image</b> (if on). About five minutes later, a picture is drawn with your own image model and attached.</li>
+          <li><b>Image</b> (if on). About five minutes later, the story’s own picture is attached, or one is drawn with your image model.</li>
           <li><b>Ask me or Autopilot.</b>
             <ul>
               <li><b>Ask me:</b> the post arrives in your Telegram chat with the {SITE.name} bot (and in Automations) with buttons: Approve, In 1 hour, Regenerate (up to 3 times), Skip, and Edit to open it in Studio.</li>

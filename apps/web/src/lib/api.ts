@@ -4,6 +4,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Fired when a call says the session has ended (lib/session.tsx listens). */
+export const SESSION_LOST = 'quilark:session-lost';
+
 export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = init;
   const res = await fetch(path, {
@@ -14,6 +17,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
+  if (res.status === 401 && path !== '/api/me' && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event(SESSION_LOST));
   if (!res.ok) throw new ApiError(res.status, data?.error ?? data?.message ?? 'Something went wrong.');
   return data as T;
 }
@@ -63,6 +67,7 @@ export interface StockImage {
   provider: string; id: string; title: string; thumb: string; full: string; width?: number; height?: number; creator?: string;
   creatorUrl?: string; license: string; licenseUrl?: string; sourceUrl?: string; attributionRequired: boolean; downloadLocation?: string;
 }
+export interface SiteImages { url: string; site: string; title: string; images: { url: string; kind: 'main' | 'page' | 'logo'; alt: string }[] }
 export interface ImageStyle { id: string; name: string; prompt: string; negative: string; aspect?: 'square' | 'landscape' | 'portrait' }
 export interface ImageProviders { stock: { id: string; name: string; terms: string }[]; ai: boolean; prompts: ImageStyle[] }
 export type ChannelKind = 'telegram' | 'discord' | 'slack' | 'bluesky' | 'mastodon' | 'x' | 'webhook' | 'postiz' | 'whatsapp'
@@ -90,11 +95,11 @@ export interface QueuedPost {
 export interface Rule {
   id: string; name: string; enabled: boolean; sourceIds: string[]; include: string[]; exclude: string[]; promptId: string;
   channelIds: string[]; mode: 'approve' | 'auto'; dailyCap: number; quiet: { start: number; end: number } | null; tz: string;
-  maxSlop: number; unslop: boolean; image: boolean; pausedReason: string | null; createdAt: number;
+  maxSlop: number; unslop: boolean; image: boolean; imageFrom: 'ai' | 'site'; pausedReason: string | null; createdAt: number;
 }
 export interface AutomationRun {
   id: string; ruleId: string; ruleName?: string; itemTitle: string; draftId: string | null;
   status: 'pending' | 'drafting' | 'awaiting' | 'queued' | 'skipped' | 'capped' | 'failed'; reason: string | null; slop: number | null;
   regen: number; createdAt: number; updatedAt: number;
 }
-export interface TelegramStatus { ready: boolean; bot: string | null; linked: { username: string | null; linkedAt: number } | null }
+export interface TelegramStatus { ready: boolean; bot: string | null; linked: { username: string | null; linkedAt: number; blocked?: boolean } | null }

@@ -1,4 +1,4 @@
-import type { PlatformId } from '../studio/platforms';
+import { countFor, PLATFORMS, type PlatformId } from '../studio/platforms';
 
 /** Web share pages for posting by hand when no channel is connected. */
 export function shareLinks(text: string, url: string | undefined): Partial<Record<PlatformId, string>> {
@@ -26,4 +26,15 @@ export function variantFor(platform: PlatformId, variants: Partial<Record<string
   if (own || platform !== 'webhook') return own;
   for (const p of order) if ((variants[p] ?? '').trim()) return variants[p]!.trim();
   return '';
+}
+
+/**
+ * What a channel the user picked by hand sends: its own text, else the first written version that fits its limit.
+ * If none fits, the first written one comes back so the caller can say it is too long. null = nothing is written.
+ */
+export function publishText(platform: PlatformId, variants: Partial<Record<string, string>>, order: PlatformId[]): { text: string; from: PlatformId } | null {
+  const own = (variants[platform] ?? '').trim();
+  if (own) return { text: own, from: platform };
+  const written = order.map((from) => ({ from, text: (variants[from] ?? '').trim() })).filter((v) => v.text);
+  return written.find((v) => countFor(platform, v.text) <= PLATFORMS[platform].limit) ?? written[0] ?? null;
 }

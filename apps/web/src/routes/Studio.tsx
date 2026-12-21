@@ -23,6 +23,7 @@ export function Studio() {
   const [params] = useSearchParams();
   const itemId = params.get('item');
   const [drafts, setDrafts] = useState<DraftSummary[] | null>(null);
+  const [deleting, setDeleting] = useState<DraftSummary | null>(null);
   const started = useRef(false);
 
   const create = useCallback(async (body: Record<string, unknown>) => {
@@ -41,6 +42,17 @@ export function Studio() {
     }
     api<{ drafts: DraftSummary[] }>('/api/drafts').then((r) => setDrafts(r.drafts)).catch(() => setDrafts([]));
   }, [itemId, create]);
+
+  async function remove(d: DraftSummary) {
+    setDeleting(null);
+    try {
+      await api(`/api/drafts/${d.id}`, { method: 'DELETE' });
+      setDrafts((l) => l?.filter((x) => x.id !== d.id) ?? null);
+      toast('Draft deleted.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not delete.', true);
+    }
+  }
 
   if (itemId) return <div className="panel empty muted" aria-busy="true">Opening draft…</div>;
 
@@ -64,7 +76,7 @@ export function Studio() {
       ) : (
         <ul className="list panel">
           {drafts.map((d) => (
-            <li key={d.id}>
+            <li key={d.id} className="row-with-action">
               <Link className="list-row list-link" to={`/studio/${d.id}`}>
                 <div className="list-main">
                   <div className="list-title">{d.title}</div>
@@ -74,10 +86,23 @@ export function Studio() {
                   </div>
                 </div>
               </Link>
+              <button className="btn btn-ghost btn-icon row-action" onClick={() => setDeleting(d)} aria-label={`Delete ${d.title}`}><Trash2 aria-hidden /></button>
             </li>
           ))}
         </ul>
       )}
+      <Sheet open={!!deleting} onClose={() => setDeleting(null)} title="Delete draft?">
+        {deleting && (
+          <div className="stack">
+            <p>All versions of <strong>{deleting.title}</strong> are deleted.</p>
+            <div className="row">
+              <button className="btn btn-quiet" onClick={() => setDeleting(null)}>Cancel</button>
+              <span className="spacer" />
+              <button className="btn btn-danger" onClick={() => remove(deleting)}>Delete draft</button>
+            </div>
+          </div>
+        )}
+      </Sheet>
     </>
   );
 }
@@ -98,7 +123,6 @@ export function DraftEditor() {
   const [save, setSave] = useState<SaveState>('saved');
   const [busy, setBusy] = useState<'gen' | 'unslop' | null>(null);
   const [undo, setUndo] = useState<{ platform: PlatformId; text: string } | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [picking, setPicking] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [library, setLibrary] = useState<Record<string, Media>>({});
@@ -186,15 +210,19 @@ export function DraftEditor() {
     }
   }
 
-  async function generate() {
+  /** Writes the active platform's text. Returns the error, if any, so the Publish sheet can show it. */
+  async function generate(): Promise<string | null> {
     setBusy('gen');
     try {
       const r = await api<{ text: string; used: { model: string } }>(`/api/drafts/${id}/generate`, { method: 'POST', json: { platform: active, promptId } });
       setUndo({ platform: active, text });
       setText(r.text);
       toast(`Written with ${r.used.model}.`);
+      return null;
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Generation failed.', true);
+      const msg = e instanceof Error ? e.message : 'Generation failed.';
+      toast(msg, true);
+      return msg;
     } finally {
       setBusy(null);
     }
@@ -231,13 +259,6 @@ export function DraftEditor() {
   }
   const removeMedia = (mid: string) => change({ media: (latest.current!.media ?? []).filter((x) => x !== mid) });
 
-  async function remove() {
-    await api(`/api/drafts/${id}`, { method: 'DELETE' });
-    dirty.current = false;
-    nav('/studio', { replace: true });
-    toast('Draft deleted.');
-  }
-
   if (!draft) return <div className="panel empty muted" aria-busy="true">Loading…</div>;
 
   return (
@@ -247,7 +268,6 @@ export function DraftEditor() {
         <input className="title-input" value={draft.title} onChange={(e) => change({ title: e.target.value })} aria-label="Draft title" maxLength={200} />
         <span className={`save-state ${save}`} role="status">{save === 'saving' ? 'Saving…' : save === 'error' ? 'Not saved' : 'Saved'}</span>
         <button className="btn btn-primary btn-sm" onClick={() => setPublishing(true)}><Send aria-hidden />Publish</button>
-        <button className="btn btn-ghost btn-icon" onClick={() => setDeleting(true)} aria-label="Delete draft"><Trash2 aria-hidden /></button>
       </div>
 
       <div className="studio-grid">
@@ -329,25 +349,16 @@ export function DraftEditor() {
         </section>
       </div>
 
-      <ImagePicker open={picking} onClose={() => setPicking(false)} onPicked={addMedia} platform={active} title={draft.title} />
+      <ImagePicker open={picking} onClose={() => setPicking(false)} onPicked={addMedia} platform={active} title={draft.title} sourceUrl={draft.sourceUrl} />
 
       <Sheet open={publishing} onClose={() => setPublishing(false)} title="Publish">
         <PublishSheet
           draft={draft}
+          onWrite={generate}
+          writing={busy === 'gen'}
           beforeSend={async () => { clearTimeout(timer.current); await flush(); }}
           onDone={() => { setPublishing(false); api<Draft>(`/api/drafts/${draft.id}`).then((d) => { revision.current = d.revision; latest.current = d; setDraft(d); }).catch(() => undefined); }}
         />
-      </Sheet>
-
-      <Sheet open={deleting} onClose={() => setDeleting(false)} title="Delete draft?">
-        <div className="stack">
-          <p>All platform versions of <strong>{draft.title}</strong> are deleted.</p>
-          <div className="row">
-            <button className="btn btn-quiet" onClick={() => setDeleting(false)}>Cancel</button>
-            <span className="spacer" />
-            <button className="btn btn-danger" onClick={remove}>Delete draft</button>
-          </div>
-        </div>
       </Sheet>
     </div>
   );

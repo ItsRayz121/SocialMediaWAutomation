@@ -45,13 +45,26 @@ export function parseStart(text: unknown): string | null {
   return m ? (m[1] ?? '') : null;
 }
 
+export interface TgButton { text: string; callback_data?: string; web_app?: { url: string } }
+
+/** Opens a screen of the app inside Telegram. null without https (localhost): Telegram refuses those buttons. */
+export const appButton = (text: string, appUrl: string, to = '/'): TgButton | null =>
+  (/^https:\/\//.test(appUrl) ? { text, web_app: { url: `${appUrl.replace(/\/+$/, '')}/open${to === '/' ? '' : `?to=${encodeURIComponent(to)}`}` } } : null);
+
+/** The bot's menu: the four places people go from a chat. */
+export function menuKeyboard(appUrl: string): { inline_keyboard: TgButton[][] } | undefined {
+  const b = (text: string, to: string) => appButton(text, appUrl, to)!;
+  if (!appButton('', appUrl)) return undefined;
+  return { inline_keyboard: [[b('Open Quilark', '/')], [b('Drafts to approve', '/automations'), b('New post', '/studio')], [b('Settings', '/settings')]] };
+}
+
 export function approvalKeyboard(runId: string, draftId: string, appUrl: string) {
-  const rows: { text: string; callback_data?: string; url?: string }[][] = [
+  const rows: TgButton[][] = [
     [{ text: 'Approve', callback_data: callbackData('ok', runId) }, { text: 'In 1 hour', callback_data: callbackData('later', runId) }],
     [{ text: 'Regenerate', callback_data: callbackData('re', runId) }, { text: 'Skip', callback_data: callbackData('skip', runId) }],
   ];
-  // Telegram refuses non-https URL buttons (e.g. localhost in development).
-  if (/^https:\/\//.test(appUrl)) rows.push([{ text: 'Edit', url: `${appUrl.replace(/\/+$/, '')}/studio/${draftId}` }]);
+  const edit = appButton('Edit', appUrl, `/studio/${draftId}`);
+  if (edit) rows.push([edit]);
   return { inline_keyboard: rows };
 }
 

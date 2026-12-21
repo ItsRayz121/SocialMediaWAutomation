@@ -20,6 +20,7 @@ with sync_playwright() as p:
     run_ip = {'cf-connecting-ip': f'198.18.{int(time.time()) % 250}.{int(time.time() * 7) % 250}'}
     ctx = b.new_context(viewport={'width': 375, 'height': 812}, device_scale_factor=2, is_mobile=True, has_touch=True, extra_http_headers=run_ip)
     page = ctx.new_page()
+    page.set_default_timeout(12000)
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(BASE); page.wait_for_load_state('networkidle')
@@ -72,8 +73,10 @@ with sync_playwright() as p:
     page.get_by_role('heading', name='Write').wait_for()
     expect(page.get_by_role('button', name='Add model').first).to_be_enabled()
     page.get_by_role('button', name='Add model').first.click()
-    page.get_by_placeholder('Model').first.fill('llama-3.3-70b-versatile')
+    page.get_by_role('combobox', name='Model').first.fill('llama-3.3-70b-versatile')
+    page.keyboard.press('Enter')
     page.get_by_role('button', name='Save').click()
+    page.get_by_role('button', name='Write', exact=True, expanded=False).click()  # saving folds the step
     page.get_by_text('Try it').first.wait_for()
     no_hscroll(page, 'models'); shot(page, 'm-models')
     # ---- Sources ----
@@ -188,10 +191,8 @@ with sync_playwright() as p:
     page.goto(BASE + '/channels'); page.wait_for_load_state('networkidle')
     page.get_by_role('button', name='Add channel').click()
     page.get_by_role('button', name='Telegram').click()
-    page.get_by_role('textbox', name='Bot token').fill('not-a-token')
-    page.get_by_role('textbox', name='Channel or chat').fill('@mynews')
-    page.get_by_role('button', name='Check and add').click()
-    expect(page.get_by_role('alert')).to_contain_text('bot token')
+    page.get_by_role('radio', name='Own bot').click()
+    expect(page.get_by_text('Your own bot is a Pro feature')).to_be_visible()
     page.get_by_role('button', name='All types').click()
     page.get_by_role('button', name='Webhook').click()
     page.get_by_role('textbox', name='URL', exact=True).fill('https://hooks.example.com/in')
@@ -252,6 +253,11 @@ with sync_playwright() as p:
     page.get_by_role('button', name='New rule').click()
     page.get_by_role('textbox', name='Name').fill('Robot news')
     page.get_by_role('textbox', name='Match words').fill('robots, ai')
+    page.get_by_role('textbox', name='Match words').press_sequentially('blockch')
+    page.get_by_role('group', name='Suggested for Match words').get_by_role('button', name='blockchain', exact=True).click()
+    expect(page.locator('dialog[open] .tag')).to_have_text(['robots', 'ai', 'blockchain'])
+    page.get_by_role('button', name='Help: Match words').click()
+    page.locator('dialog[open] .help-pop').wait_for(); page.keyboard.press('Escape')
     page.get_by_role('radio', name='Autopilot').click()
     page.get_by_label('Quiet from').fill('22:00')
     page.get_by_label('Quiet until').fill('07:00')
@@ -264,6 +270,10 @@ with sync_playwright() as p:
     row.get_by_role('switch').click()
     page.get_by_text('Rule off.').wait_for()
     no_hscroll(page, 'automations'); shot(page, 'm-automations')
+    # ---- My flow ----
+    page.goto(BASE + '/flow'); page.wait_for_load_state('networkidle')
+    expect(page.locator('.flow > li')).to_have_count(7)
+    no_hscroll(page, 'flow'); shot(page, 'm-flow')
     # ---- Settings ----
     page.goto(BASE + '/settings'); page.wait_for_load_state('networkidle')
     page.get_by_role('heading', name='Telegram').wait_for()
@@ -284,16 +294,20 @@ with sync_playwright() as p:
     shot(ap, 'm-privacy')
     anon.close()
     cookies = ctx.cookies()
-    # Tablet + desktop
+    # Tablet + desktop, loaded side by side to halve the wait
+    wide = []
     for w, h, tag in [(768, 1024, 't'), (1440, 900, 'd')]:
         c2 = b.new_context(viewport={'width': w, 'height': h}, extra_http_headers=run_ip); c2.add_cookies(cookies)
         pg = c2.new_page(); pg.on('pageerror', lambda e: errors.append(str(e)))
-        for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox'), (draft_path, 'studio'), ('/prompts', 'prompts'), ('/channels', 'channels'), ('/queue', 'queue'), ('/automations', 'automations'), ('/settings', 'settings')]:
-            pg.goto(BASE + path); pg.wait_for_load_state('networkidle'); pg.wait_for_timeout(300)
+        wide.append((tag, pg))
+    for path, name in [('/', 'home'), ('/keys', 'keys'), ('/models', 'models'), ('/sources', 'sources'), ('/inbox', 'inbox'), (draft_path, 'studio'), ('/prompts', 'prompts'), ('/channels', 'channels'), ('/queue', 'queue'), ('/automations', 'automations'), ('/flow', 'flow'), ('/settings', 'settings')]:
+        for tag, pg in wide: pg.goto(BASE + path, wait_until='commit')
+        for tag, pg in wide:
+            pg.wait_for_load_state('networkidle')
             no_hscroll(pg, f'{tag}{path}'); shot(pg, f'{tag}-{name}')
-        side = pg.locator('.sidebar').is_visible(); tab = pg.locator('.tabbar').is_visible()
-        print(tag, 'sidebar', side, 'tabbar', tab)
-        c2.close()
+    for tag, pg in wide:
+        print(tag, 'sidebar', pg.locator('.sidebar').is_visible(), 'tabbar', pg.locator('.tabbar').is_visible())
+        pg.context.close()
     # PWA
     man = page.request.get(BASE + '/manifest.webmanifest')
     print('manifest', man.status, json.loads(man.text())['display'])

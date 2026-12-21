@@ -1,4 +1,4 @@
-import { topTerms } from '@autopilot/core';
+import { SKIP_WORDS, topTerms } from '@autopilot/core';
 import { Check, Globe, Newspaper, Pencil, Plus, RotateCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CostChip } from '../components/CostChip';
@@ -215,9 +215,6 @@ function Catalogue({ onConnect, onAdded }: { onConnect: (s: CatalogSource) => vo
   );
 }
 
-// Common filler in feeds that people usually hide.
-const HIDE_SEEDS = ['sponsored', 'deal', 'deals', 'podcast', 'opinion', 'quiz', 'horoscope', 'giveaway', 'live blog', 'newsletter'];
-
 /**
  * Keywords and Hide words as tap-to-add chips. Suggestions: common words in the source's latest headlines
  * (`query` asks the server; `titles` are counted here when the source isn't saved yet) plus topic starters.
@@ -239,7 +236,7 @@ function KeywordFields({ include = [], exclude = [], query, titles }: { include?
         <TagInput name="include" label="Keywords" defaultValue={include} suggestions={[...terms, ...seeds]} />
       </Field>
       <Field label="Hide words" help={EXCLUDE_HELP} hint="Optional.">
-        <TagInput name="exclude" label="Hide words" defaultValue={exclude} suggestions={HIDE_SEEDS} />
+        <TagInput name="exclude" label="Hide words" defaultValue={exclude} suggestions={SKIP_WORDS} />
       </Field>
     </>
   );

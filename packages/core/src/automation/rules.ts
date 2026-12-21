@@ -53,8 +53,10 @@ export interface RuleInput {
   maxSlop: number;
   /** Rewrite each draft with the Unslop step before asking or posting. */
   unslop: boolean;
-  /** Make an image with the Images step and attach it. */
+  /** Attach an image to each draft. */
   image: boolean;
+  /** Where that image comes from: the user's image model, or the story's own page. */
+  imageFrom: 'ai' | 'site';
 }
 
 const ids = (v: unknown, max: number) =>
@@ -92,7 +94,7 @@ export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: fals
     ok: true,
     rule: {
       name, enabled: b?.enabled !== false, sourceIds, include: parseKeywords(b?.include), exclude: parseKeywords(b?.exclude),
-      promptId, channelIds, mode, dailyCap, quiet, tz, maxSlop, unslop: b?.unslop !== false, image: b?.image === true,
+      promptId, channelIds, mode, dailyCap, quiet, tz, maxSlop, unslop: b?.unslop !== false, image: b?.image === true, imageFrom: b?.imageFrom === 'site' ? 'site' : 'ai',
     },
   };
 }

@@ -1,5 +1,5 @@
 import { PLATFORMS } from '@autopilot/core';
-import { Copy, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, Library, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Field } from '../components/Field';
 import { HelpTip } from '../components/HelpTip';
@@ -63,11 +63,11 @@ export function Prompts() {
         if (!list.length) {
           return (
             <div className="panel empty">
-              <Sparkles aria-hidden />
-              <h2>No prompts of your own</h2>
-              <div className="row row-wrap">
-                <button className="btn btn-primary" onClick={() => setTab('library')}>Copy one from the library</button>
-                <button className="btn btn-quiet" onClick={() => setEditing(BLANK)}><Plus aria-hidden />Write your own</button>
+              <h2>Your prompts</h2>
+              <p className="muted">None yet. How do you want to start?</p>
+              <div className="choice-pair">
+                <button className="choice" onClick={() => setEditing(BLANK)}><Pencil aria-hidden /><strong>Write your own</strong><span className="small muted">From a blank page</span></button>
+                <button className="choice" onClick={() => setTab('library')}><Library aria-hidden /><strong>Copy one</strong><span className="small muted">From the library</span></button>
               </div>
             </div>
           );

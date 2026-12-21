@@ -1,11 +1,12 @@
 import { Hono, type Context } from 'hono';
-import { parseCallback, parseStart, tgCall } from '@autopilot/core';
+import { menuKeyboard, parseCallback, parseStart, tgCall, verifyInitData } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
 import { approveRun, regenerateRun, skipRun, type Decision } from '../data/automation';
 import { retryPost } from '../data/queue';
 import { allow } from '../data/rate-limit';
-import { botReady, closeMessage, ensureInboxChannel, linkedChat, notify } from '../data/telegram';
-import { newId, now } from '../ids';
+import { audit } from '../data/audit';
+import { appUrl, botReady, closeMessage, linkChat, linkedChat, notify, setBlocked } from '../data/telegram';
+import { now } from '../ids';
 
 // ---------- Linking (signed-in app) ----------
 
@@ -26,7 +27,7 @@ telegram.get('/telegram', async (c) => {
   const link = await linkedChat(c.env, c.var.workspaceId);
   return c.json({
     ready: botReady(c.env), bot: c.env.TG_BOT_USERNAME ?? null,
-    linked: link ? { username: link.username, linkedAt: link.created_at } : null,
+    linked: link ? { username: link.username, linkedAt: link.created_at, blocked: !!link.blocked_at } : null,
   });
 });
 
@@ -43,14 +44,26 @@ telegram.post('/telegram/link', async (c) => {
   return c.json({ code, url: bot ? `https://t.me/${bot}?start=${code}` : null, expiresAt });
 });
 
+// One tap when the app is open inside Telegram: Telegram's signed data says which account it is, so no code is needed.
+telegram.post('/telegram/link/app', async (c) => {
+  if (!botReady(c.env)) return c.json({ error: 'The Telegram bot is not set up on this server.' }, 400);
+  if (!(await allow(c.env, `tgcode:${c.var.workspaceId}`, 5, 10 * 60_000))) return c.json({ error: 'Too many tries. Try again in a few minutes.' }, 429);
+  const body: any = await c.req.json().catch(() => ({}));
+  const who = await verifyInitData(body?.initData, c.env.TG_BOT_TOKEN!, 24 * 3_600_000);
+  if (!who) return c.json({ error: 'Telegram didn’t confirm who you are. Close the app and open it again.' }, 400);
+  await linkChat(c.env, c.var.workspaceId, c.var.userId, who.id, who.username);
+  return c.json({ ok: true });
+});
+
 telegram.delete('/telegram/link', async (c) => {
-  await c.env.DB.prepare('DELETE FROM tg_link WHERE workspace_id = ?').bind(c.var.workspaceId).run();
+  const r = await c.env.DB.prepare('DELETE FROM tg_link WHERE workspace_id = ?').bind(c.var.workspaceId).run();
+  if (r.meta.changes) await audit(c.env, c.var.workspaceId, c.var.userId, 'telegram.unlink', c.var.workspaceId).run();
   return c.body(null, 204);
 });
 
 telegram.post('/telegram/test', async (c) => {
   if (!(await allow(c.env, `tgtest:${c.var.workspaceId}`, 3, 10 * 60_000))) return c.json({ error: 'Too many tries. Try again in a few minutes.' }, 429);
-  const id = await notify(c.env, c.var.workspaceId, 'Test from Quilark. Alerts and drafts will arrive here.');
+  const id = await notify(c.env, c.var.workspaceId, 'Test from Quilark. Alerts and drafts will arrive here.', menuKeyboard(appUrl(c.env)));
   return id ? c.json({ ok: true }) : c.json({ error: 'Could not send. Link Telegram again.' }, 400);
 });
 
@@ -67,10 +80,27 @@ function sameSecret(a: string, b: string) {
   return d === 0;
 }
 
-const HELP = 'Quilark sends new drafts and failure alerts here.\n\nLink: open Quilark → Settings → Link Telegram.\n/stop unlinks this chat.';
+const HELP = 'Quilark sends new drafts and failure alerts here. You approve them with one tap.';
+const NOT_LINKED = 'This chat isn’t linked yet. Open Settings and tap Link Telegram.';
 
-const reply = (env: Env, chatId: number | string, text: string) =>
-  tgCall(env.TG_BOT_TOKEN!, 'sendMessage', { chat_id: chatId, text, link_preview_options: { is_disabled: true } }).catch(() => null);
+const reply = (env: Env, chatId: number | string, text: string, menu = false) => {
+  const keyboard = menu ? menuKeyboard(appUrl(env)) : undefined;
+  return tgCall(env.TG_BOT_TOKEN!, 'sendMessage', { chat_id: chatId, text, link_preview_options: { is_disabled: true }, ...(keyboard ? { reply_markup: keyboard } : {}) }).catch(() => null);
+};
+
+/** The menu, with how many drafts wait. Any message brings it up, so nobody has to know a command. */
+async function sendMenu(env: Env, chatId: string, lead = HELP) {
+  const row = await env.DB.prepare(
+    `SELECT COUNT(DISTINCT l.workspace_id) AS links, COUNT(r.id) AS waiting FROM tg_link l
+     LEFT JOIN automation_run r ON r.workspace_id = l.workspace_id AND r.status = 'awaiting' WHERE l.chat_id = ?`,
+  ).bind(chatId).first<{ links: number; waiting: number }>();
+  const n = row?.waiting ?? 0;
+  const state = !row?.links ? NOT_LINKED : n ? `${n} ${n === 1 ? 'draft needs' : 'drafts need'} you.` : 'Nothing needs you right now.';
+  return reply(env, chatId, `${lead}\n\n${state}`, true);
+}
+
+/** "sam@example.com" → "sa•••@example.com": enough to notice a link to someone else's account. */
+const maskEmail = (e: string) => e.replace(/^(.{1,2})[^@]*/, '$1•••');
 
 /** Runs slow work after the response when the runtime allows it (Telegram retries if we answer late). */
 function later(c: Context<AppEnv>, p: Promise<unknown>) {
@@ -86,28 +116,29 @@ async function handleMessage(env: Env, msg: any) {
   const chat = msg?.chat;
   if (!chat || chat.type !== 'private' || typeof msg.text !== 'string') return;
   const chatId = String(chat.id);
+  await setBlocked(env, chatId, false); // they wrote to us, so we aren't blocked
   const code = parseStart(msg.text);
-  if (code !== null) {
-    if (!code) return reply(env, chatId, HELP);
+  if (code) {
     if (!(await allow(env, `tglink:${chatId}`, 5, 10 * 60_000))) return reply(env, chatId, 'Too many tries. Wait 10 minutes.');
     const row = await env.DB.prepare('DELETE FROM tg_code WHERE code_hash = ? AND expires_at > ? RETURNING workspace_id, user_id')
       .bind(await sha256(code.toUpperCase()), now()).first<{ workspace_id: string; user_id: string }>();
     if (!row) return reply(env, chatId, 'That code is wrong or expired. Get a new one in the app.');
     const username = typeof msg.from?.username === 'string' ? `@${msg.from.username}`.slice(0, 40) : null;
-    await env.DB.prepare(
-      `INSERT INTO tg_link (workspace_id, user_id, chat_id, username, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(workspace_id) DO UPDATE SET user_id = excluded.user_id, chat_id = excluded.chat_id, username = excluded.username, created_at = excluded.created_at`,
-    ).bind(row.workspace_id, row.user_id, chatId, username, now()).run();
-    await env.DB.prepare('INSERT INTO audit_log (id, workspace_id, user_id, action, target, at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(newId('au'), row.workspace_id, row.user_id, 'telegram.link', null, now()).run();
-    const inbox = await ensureInboxChannel(env, row.workspace_id, row.user_id, chatId, username).catch(() => null);
-    return reply(env, chatId, `Linked. New drafts and alerts will arrive here.${inbox ? '\nPosts sent to your “Telegram inbox” channel arrive here too.' : ''}\n/stop unlinks.`);
+    const inbox = await linkChat(env, row.workspace_id, row.user_id, chatId, username);
+    const user = await env.DB.prepare('SELECT email FROM "user" WHERE id = ?').bind(row.user_id).first<{ email: string }>();
+    return reply(env, chatId, `Linked to ${user ? maskEmail(user.email) : 'your account'}. New drafts and alerts will arrive here.${inbox ? '\nPosts sent to your “Telegram inbox” channel arrive here too.' : ''}`, true);
   }
-  if (/^\/stop(@\w+)?\s*$/.test(msg.text.trim())) {
-    await env.DB.prepare('DELETE FROM tg_link WHERE chat_id = ?').bind(chatId).run();
-    return reply(env, chatId, 'Unlinked. You will get no more messages here.');
-  }
-  return reply(env, chatId, HELP);
+  // Older messages still show /stop, and Telegram makes it tappable. It must never cut the connection.
+  if (/^\/stop(@\w+)?\s*$/.test(msg.text.trim())) return sendMenu(env, chatId, 'Nothing was changed. To unlink, open Settings.');
+  return sendMenu(env, chatId);
+}
+
+/** Telegram tells us when someone blocks or unblocks the bot in their private chat. */
+async function handleMember(env: Env, m: any) {
+  if (m?.chat?.type !== 'private') return;
+  const status = m.new_chat_member?.status;
+  if (status === 'kicked') await setBlocked(env, String(m.chat.id), true);
+  else if (status === 'member') await setBlocked(env, String(m.chat.id), false);
 }
 
 async function handleCallback(c: Context<AppEnv>, cq: any) {
@@ -147,6 +178,7 @@ telegramWebhook.post('/', async (c) => {
   try {
     if (update?.callback_query) await handleCallback(c, update.callback_query);
     else if (update?.message) await handleMessage(c.env, update.message);
+    else if (update?.my_chat_member) await handleMember(c.env, update.my_chat_member);
   } catch (e) {
     console.error('tg webhook', e instanceof Error ? e.name : 'error');
   }

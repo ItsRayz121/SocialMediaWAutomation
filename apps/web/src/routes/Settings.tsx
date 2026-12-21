@@ -7,6 +7,7 @@ import { HelpTip } from '../components/HelpTip';
 import { useToast } from '../components/Toast';
 import { api, type TelegramStatus } from '../lib/api';
 import { useSession } from '../lib/session';
+import { telegramInitData } from '../lib/telegram';
 import { ago } from '../lib/time';
 
 export function Settings() {
@@ -42,6 +43,7 @@ function TelegramCard() {
   const [st, setSt] = useState<TelegramStatus | null>(null);
   const [code, setCode] = useState<{ code: string; url: string | null; expiresAt: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
   const load = () => api<TelegramStatus>('/api/telegram').then((s) => { setSt(s); return s; });
@@ -50,6 +52,13 @@ function TelegramCard() {
   async function link() {
     setBusy(true);
     try {
+      const initData = telegramInitData();
+      if (initData) { // open inside Telegram: it says who this is, so no code
+        await api('/api/telegram/link/app', { method: 'POST', json: { initData } });
+        await load();
+        toast('Telegram linked.');
+        return;
+      }
       const r = await api<{ code: string; url: string | null; expiresAt: number }>('/api/telegram/link', { method: 'POST', json: {} });
       setCode(r);
       // Watch for the link to land (the user taps Start in Telegram), up to the code's lifetime.
@@ -79,6 +88,7 @@ function TelegramCard() {
   }
 
   async function unlink() {
+    setConfirming(false);
     await api('/api/telegram/link', { method: 'DELETE' });
     toast('Unlinked.');
     void load();
@@ -99,15 +109,28 @@ function TelegramCard() {
         ) : st.linked ? (
           <>
             <div className="list-sub">
-              <span className="row"><span className="dot dot-ok" aria-hidden />Linked</span>
+              <span className="row"><span className={`dot ${st.linked.blocked ? 'dot-bad' : 'dot-ok'}`} aria-hidden />{st.linked.blocked ? 'Bot stopped in Telegram' : 'Linked'}</span>
               {st.linked.username && <span>{st.linked.username}</span>}
               <span>{ago(st.linked.linkedAt)}</span>
             </div>
-            <div className="row">
-              <button className="btn btn-quiet" onClick={test}>Send test</button>
-              <span className="spacer" />
-              <button className="btn btn-ghost" onClick={unlink}><Unlink aria-hidden />Unlink</button>
-            </div>
+            {confirming ? (
+              <>
+                <p className="small">Drafts and Telegram posts stop until you link again.</p>
+                <div className="row">
+                  <button className="btn btn-quiet" onClick={() => setConfirming(false)}>Keep linked</button>
+                  <span className="spacer" />
+                  <button className="btn btn-danger" onClick={unlink}>Unlink</button>
+                </div>
+              </>
+            ) : (
+              <div className="row">
+                {st.linked.blocked && st.bot
+                  ? <a className="btn btn-primary" href={`https://t.me/${st.bot}?start`} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open bot, tap Start</a>
+                  : <button className="btn btn-quiet" onClick={test}>Send test</button>}
+                <span className="spacer" />
+                <button className="btn btn-ghost" onClick={() => setConfirming(true)}><Unlink aria-hidden />Unlink</button>
+              </div>
+            )}
           </>
         ) : code ? (
           <>

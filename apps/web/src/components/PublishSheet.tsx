@@ -1,5 +1,5 @@
-import { countFor, PLATFORMS, shareLinks, variantFor } from '@autopilot/core';
-import { Copy, Send, Share2 } from 'lucide-react';
+import { countFor, PLATFORMS, publishText, shareLinks } from '@autopilot/core';
+import { Copy, Send, Share2, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, type Channel, type Draft, type PlatformId, type QueuedPost } from '../lib/api';
@@ -12,29 +12,31 @@ function localInput(t: number) {
   return d.toISOString().slice(0, 16);
 }
 
-export function PublishSheet({ draft, beforeSend, onDone }: { draft: Draft; beforeSend: () => Promise<void>; onDone: () => void }) {
+export function PublishSheet({ draft, beforeSend, onDone, onWrite, writing }: {
+  draft: Draft; beforeSend: () => Promise<void>; onDone: () => void; onWrite: () => Promise<string | null>; writing: boolean;
+}) {
   const toast = useToast();
   const [channels, setChannels] = useState<Channel[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [later, setLater] = useState(false);
   const [when, setWhen] = useState(() => localInput(Date.now() + 3_600_000));
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(''); // shown in the sheet: a toast sits behind it
   useEffect(() => { api<{ channels: Channel[] }>('/api/channels').then((r) => setChannels(r.channels)).catch(() => setChannels([])); }, []);
 
   const problem = (p: PlatformId) => {
-    const t = variantFor(p, draft.variants, draft.platforms);
-    if (!t) return 'No text';
-    if (countFor(p, t) > PLATFORMS[p].limit) return 'Too long';
-    return null;
+    const t = publishText(p, draft.variants, draft.platforms);
+    return t && countFor(p, t.text) > PLATFORMS[p].limit ? 'Too long' : null;
   };
-  // A webhook with no text of its own sends the first written version: name that one.
-  const textSource = (p: PlatformId): PlatformId =>
-    p === 'webhook' && !(draft.variants.webhook ?? '').trim() ? draft.platforms.find((x) => (draft.variants[x] ?? '').trim()) ?? p : p;
+  // A channel with no text of its own sends another written version: name that one.
+  const textSource = (p: PlatformId): PlatformId => publishText(p, draft.variants, draft.platforms)?.from ?? p;
+  const written = draft.platforms.some((p) => (draft.variants[p] ?? '').trim());
   const toggle = (id: string) => setPicked((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
 
   async function send() {
     const at = later ? new Date(when).getTime() : null;
-    if (later && (!Number.isFinite(at) || at! < Date.now())) { toast('Pick a time in the future.', true); return; }
+    if (later && (!Number.isFinite(at) || at! < Date.now())) { setError('Pick a time in the future.'); return; }
+    setError('');
     setBusy(true);
     try {
       await beforeSend();
@@ -46,7 +48,7 @@ export function PublishSheet({ draft, beforeSend, onDone }: { draft: Draft; befo
       else toast(sent ? `Posted to ${sent} channel${sent > 1 ? 's' : ''}.` : 'Queued. It retries shortly.');
       onDone();
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not publish.', true);
+      setError(e instanceof Error ? e.message : 'Could not publish.');
     } finally {
       setBusy(false);
     }
@@ -59,6 +61,16 @@ export function PublishSheet({ draft, beforeSend, onDone }: { draft: Draft; befo
   }
   async function nativeShare(p: PlatformId) {
     try { await navigator.share({ text: draft.variants[p] ?? '' }); } catch { /* closed */ }
+  }
+
+  if (!written) {
+    return (
+      <div className="stack">
+        <p><strong>The post isn't written yet.</strong> {draft.sourceTitle ? 'Only the source is ready.' : 'Add your text first.'}</p>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <button className="btn btn-primary btn-block" disabled={writing} onClick={async () => { setError(''); setError((await onWrite()) ?? ''); }}><Sparkles aria-hidden />{writing ? 'Writing…' : 'Write it now'}</button>
+      </div>
+    );
   }
 
   return (
@@ -95,6 +107,7 @@ export function PublishSheet({ draft, beforeSend, onDone }: { draft: Draft; befo
               <input className="input" type="datetime-local" value={when} min={localInput(Date.now())} onChange={(e) => setWhen(e.target.value)} />
             </label>
           )}
+          {error && <p className="field-error" role="alert">{error}</p>}
           <div className="row">
             <span className="spacer" />
             <button className="btn btn-primary" onClick={send} disabled={busy || picked.length === 0}><Send aria-hidden />{busy ? 'Sending…' : later ? 'Schedule' : 'Post now'}</button>

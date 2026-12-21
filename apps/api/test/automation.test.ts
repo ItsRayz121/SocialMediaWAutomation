@@ -337,6 +337,31 @@ describe('unslop and image switches', () => {
     expect(Object.values(d.variants)[0]).toBe(SLOPPY);
   });
 
+  it('takes the image from the story page when the rule says so, with no AI key, inside the budget', async () => {
+    const u = await setup();
+    await linkTelegram(u.cookie, 7100 + Math.floor(Math.random() * 90000));
+    const rule = await makeRule(u, { image: true, imageFrom: 'site' });
+    expect(rule).toMatchObject({ image: true, imageFrom: 'site' });
+    await ingestItems(u.sourceId, [story('Robots build a bridge')]);
+    const net = stubNet();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (x: string, init: RequestInit = {}) => {
+      if (String(x) === 'https://cdn.example/hero.png') return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]), { headers: { 'content-type': 'image/png' } });
+      if (!init.method) return new Response('<meta property="og:image" content="https://cdn.example/hero.png">', { headers: { 'content-type': 'text/html' } });
+      return base(x, init);
+    }));
+    expect((await runAutomation(env)).outcome).toBe('imaging');
+    const { result, used } = await counted(net, () => runAutomation(env));
+    expect(result.outcome).toBe('awaiting');
+    expect(used).toBeLessThan(43);
+    const runs: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs;
+    const d: any = await (await call(`/api/drafts/${runs[0].draftId}`, { cookie: u.cookie })).json();
+    expect(d.media).toHaveLength(1);
+    const m: any = await env.DB.prepare('SELECT provider, attribution, auto, size FROM media WHERE id = ?').bind(d.media[0]).first();
+    expect(m).toMatchObject({ provider: 'web', auto: 1, size: 10 });
+    expect(m.attribution).toMatch(/^Image: /);
+  });
+
   it('still asks when the image fails, and says why', async () => {
     const u = await setup();
     await linkTelegram(u.cookie, 7000 + Math.floor(Math.random() * 90000));
@@ -419,7 +444,7 @@ describe('telegram bot', () => {
     expect((await post(u.cookie, '/api/channels', { kind: 'telegram', fields: { botToken: CH_TOKEN, chatId: '@mynews' } })).status).toBe(201);
   });
 
-  it('links with a one-time code, then unlinks with /stop', async () => {
+  it('links with a one-time code; /stop never unlinks', async () => {
     const u = await signUp();
     const net = stubNet();
     const r: any = await (await post(u.cookie, '/api/telegram/link')).json();
@@ -436,7 +461,8 @@ describe('telegram bot', () => {
     await webhook({ message: { chat: { id: -5, type: 'group' }, text: '/stop' } });
     expect(net.calls.length).toBe(before);
     await webhook({ message: { chat: { id: 77, type: 'private' }, text: '/stop' } });
-    expect(((await (await call('/api/telegram', { cookie: u.cookie })).json()) as any).linked).toBeNull();
+    expect(botCalls(net, 'sendMessage').at(-1)!.body.text).toMatch(/Nothing was changed/);
+    expect(((await (await call('/api/telegram', { cookie: u.cookie })).json()) as any).linked).toBeTruthy();
     // Codes are stored hashed.
     const codes: any = await env.DB.prepare('SELECT code_hash FROM tg_code').all();
     expect(JSON.stringify(codes.results)).not.toContain(r.code);

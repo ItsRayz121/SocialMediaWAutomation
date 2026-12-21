@@ -1,5 +1,5 @@
 import { CHANNEL_KINDS, OAUTH_PROVIDERS, type ChannelKind } from '@autopilot/core';
-import { ExternalLink } from 'lucide-react';
+import { Bot, ChevronRight, ExternalLink, Image, Newspaper, PenLine, Radio, Rocket, Send, UserRound, Workflow } from 'lucide-react';
 import { useEffect, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useSession } from '../lib/session';
@@ -12,15 +12,15 @@ import { GUIDES } from './Guide';
  * so the steps can't drift from the forms.
  */
 const TOPICS = [
-  { id: 'start', title: 'Get started' },
-  { id: 'sources', title: 'Sources and Inbox' },
-  { id: 'drafts', title: 'Drafts and the slop score' },
-  { id: 'images', title: 'Images' },
-  { id: 'channels', title: 'Channels' },
-  { id: 'queue', title: 'Publishing and the queue' },
-  { id: 'automations', title: 'Automations and Telegram' },
-  { id: 'ai', title: 'AI keys and models' },
-  { id: 'account', title: 'Your account and data' },
+  { id: 'start', title: 'Get started', icon: Rocket },
+  { id: 'sources', title: 'Sources', icon: Newspaper },
+  { id: 'drafts', title: 'Drafts', icon: PenLine },
+  { id: 'images', title: 'Images', icon: Image },
+  { id: 'channels', title: 'Channels', icon: Radio },
+  { id: 'queue', title: 'Publishing', icon: Send },
+  { id: 'automations', title: 'Automations', icon: Workflow },
+  { id: 'ai', title: 'AI models', icon: Bot },
+  { id: 'account', title: 'Account', icon: UserRound },
 ];
 
 const PASTE: ChannelKind[] = ['telegram', 'discord', 'slack', 'bluesky', 'mastodon', 'x', 'whatsapp', 'webhook', 'postiz'];
@@ -54,9 +54,9 @@ export function Help() {
 
       <main className="help-body">
         <nav className="help-toc" aria-label="Topics">
-          <ol>{TOPICS.map((t) => <li key={t.id}><a href={`#${t.id}`}>{t.title}</a></li>)}</ol>
+          <ol>{TOPICS.map((t) => <li key={t.id}><a href={`#${t.id}`}><t.icon aria-hidden />{t.title}</a></li>)}</ol>
           <h2 className="help-toc-h" id="guides">Guides</h2>
-          <ul>{GUIDES.map((g) => <li key={g.slug}><Link to={`/help/guides/${g.slug}`}>{g.title}</Link></li>)}</ul>
+          <ul>{GUIDES.map((g) => <li key={g.slug}><Link to={`/help/guides/${g.slug}`}><span className="help-guide"><b>{g.title}</b><span className="help-guide-lede">{g.lede}</span></span><ChevronRight aria-hidden /></Link></li>)}</ul>
         </nav>
 
         <article className="help-doc">
@@ -108,6 +108,7 @@ export function Help() {
           <Topic id="images" title="Images">
             <ul>
               <li><b>Stock:</b> search Openverse and Wikimedia Commons, plus Pexels, Pixabay and Unsplash when the server has their keys. Each pick keeps its creator, licence and credit line.</li>
+              <li><b>Website:</b> the pictures on the story’s own page, or on any page you paste. They belong to that site, so check you may use them.</li>
               <li><b>Cards:</b> make a text card in your colours, sized for each network.</li>
               <li><b>AI images:</b> a few a day with {SITE.name} free, or with your own key and the image model you picked in Models.</li>
               <li><b>Uploads:</b> PNG, JPEG, WebP or GIF up to 1.5 MB each, 40 files at a time. Files are removed after 30 days unless a scheduled post uses them.</li>
@@ -187,7 +188,7 @@ export function Help() {
               <li><b>Quiet hours</b> hold posts until the window ends, in the time zone you pick.</li>
               <li>Rules only react to items that arrive after you create the rule or turn it back on.</li>
               <li>After 3 drafting failures in a row, the rule pauses and tells you once.</li>
-              <li><b>Unslop the text</b> (on by default) rewrites drafts that read like AI. <b>Add an image</b> draws one with your own image key, a few minutes after the text.</li>
+              <li><b>Unslop the text</b> (on by default) rewrites drafts that read like AI. <b>Image</b> adds the story’s own picture, or one drawn with your own image key, a few minutes after the text.</li>
               <li>The whole flow, step by step: <Link to="/help/guides/automation-flow">How automations work</Link>.</li>
             </ul>
             <h3>Telegram</h3>
@@ -195,7 +196,8 @@ export function Help() {
               <li><b>Link:</b> <Link to="/settings">Settings</Link> › Link Telegram, then send the code to the bot.</li>
               <li><b>Drafts arrive</b> with Approve, In 1 hour, Regenerate and Skip.</li>
               <li><b>Failed posts</b> send an alert with Retry.</li>
-              <li><b>Unlink:</b> send <code className="help-code">/stop</code> to the bot.</li>
+              <li><b>Open {SITE.name} in Telegram:</b> tap <b>Open</b> beside the message box, or send the bot any message for its menu. Once linked, you’re signed in for you. Use the phone or desktop app: Telegram in a browser can’t show it.</li>
+              <li><b>Unlink:</b> <Link to="/settings">Settings</Link> › Unlink. If you block the bot, messages pause; tap Start to bring them back.</li>
             </ul>
           </Topic>
 

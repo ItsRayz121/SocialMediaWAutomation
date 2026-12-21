@@ -226,7 +226,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dot-bad { background: var(--danger); }
 
 .empty { padding: var(--s6) var(--s4); text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--s3); }
-.empty svg { width: 28px; height: 28px; color: var(--ink-3); }
+.empty svg:not(.btn svg, .choice svg) { width: 28px; height: 28px; color: var(--ink-3); }
 
 /* ---------- Checklist (the highlighter moment) ---------- */
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
@@ -283,7 +283,7 @@ a.step:hover { border-color: var(--ink-3); }
 .pick[aria-pressed='true'] { border-color: var(--pine); box-shadow: inset 0 0 0 1px var(--pine); background: var(--pine-soft); }
 
 /* Toast */
-.toasts { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabbar-h) + var(--s4) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: var(--s2); width: min(420px, calc(100vw - 32px)); }
+.toasts { position: fixed; z-index: 60; inset: auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabbar-h) + var(--s4) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: var(--s2); width: min(420px, calc(100vw - 32px)); }
 @media (min-width: 1024px) { .toasts { bottom: var(--s5); } }
 .toast { background: var(--ink); color: var(--paper); padding: var(--s3) var(--s4); border-radius: var(--r-control); font-size: var(--t-sm); display: flex; align-items: center; gap: var(--s3); animation: sheet-up 200ms var(--ease); }
 .toast-bad { background: var(--danger); color: #fff; }
@@ -578,3 +578,28 @@ i.slop-ok { background: var(--pine); } i.slop-mid { background: #c9a227; } i.slo
 .feed { overflow-x: clip; }
 
 .plan-pick .input { width: auto; min-height: 40px; padding-block: 6px; }
+.tag-more { text-transform: none; color: var(--pine); }
+
+/* My flow */
+.flow { list-style: none; margin: var(--s3) 0 0; padding: 0; max-width: 560px; }
+.flow-step { text-align: start; }
+.flow-step > svg { width: 20px; height: 20px; flex: none; color: var(--pine); }
+.flow-step.off { background: transparent; border-style: dashed; }
+.flow-step.off > svg { color: var(--ink-3); }
+.flow-step.you { border-color: var(--pine); background: var(--pine-soft); }
+.flow-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.flow-step.you .muted { color: var(--ink-2); }
+.flow-arrow { display: block; width: 18px; height: 18px; margin: var(--s1) auto; color: var(--ink-3); }
+
+/* A list row with one small action beside its link */
+.row-with-action { display: flex; align-items: center; }
+.row-with-action > .list-link { flex: 1; min-width: 0; }
+.row-action { flex: none; margin-inline-end: var(--s2); color: var(--ink-3); }
+.row-action svg { width: 17px; height: 17px; }
+.row-action:hover { color: var(--danger); }
+
+/* Two equal ways to start */
+.choice-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); width: min(440px, 100%); }
+.choice { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s1); min-height: 116px; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.choice:hover { border-color: var(--ink-3); }
+.choice svg { width: 22px; height: 22px; color: var(--pine); margin-bottom: var(--s1); }

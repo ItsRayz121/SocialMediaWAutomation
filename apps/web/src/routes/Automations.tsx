@@ -1,3 +1,4 @@
+import { BROAD_WORDS, SKIP_WORDS } from '@autopilot/core';
 import { Check, Clock, Pencil, Plus, RefreshCw, Send, Workflow, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
@@ -5,6 +6,7 @@ import { Field } from '../components/Field';
 import { HelpTip } from '../components/HelpTip';
 import { Sheet } from '../components/Sheet';
 import { SlopChip } from '../components/SlopMeter';
+import { TagInput } from '../components/TagInput';
 import { useToast } from '../components/Toast';
 import { api, type AutomationRun, type Channel, type MySource, type Prompt, type Rule, type TelegramStatus } from '../lib/api';
 import { ago, keywords } from '../lib/time';
@@ -196,9 +198,15 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
   const [mode, setMode] = useState<Rule['mode']>(rule?.mode ?? 'approve');
   const [picked, setPicked] = useState<string[]>(rule?.channelIds ?? (channels[0] ? [channels[0].id] : []));
   const [srcs, setSrcs] = useState<string[]>(rule?.sourceIds ?? []);
+  const [name, setName] = useState(rule?.name ?? '');
+  // Words that come up in the user's own latest headlines.
+  const [terms, setTerms] = useState<string[]>([]);
+  useEffect(() => { api<{ terms: string[] }>('/api/sources/terms').then((r) => setTerms(r.terms)).catch(() => undefined); }, []);
+  const words = useMemo(() => [...BROAD_WORDS, ...terms], [terms]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [image, setImage] = useState<'off' | 'site' | 'ai'>(rule?.image ? rule.imageFrom : 'off');
   // Automatic images use only the user's own image keys (Quilark free is for Studio). null = still loading.
   const [ownImage, setOwnImage] = useState<boolean | null>(null);
   useEffect(() => {
@@ -216,7 +224,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       name: f.name, enabled: rule?.enabled ?? true, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), promptId: f.promptId,
       channelIds: picked, sourceIds: srcs, mode, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC',
       quietStart: qs, quietEnd: qe, maxSlop: mode === 'auto' ? Number(f.maxSlop) : rule?.maxSlop ?? 30,
-      unslop: f.unslop === 'on', image: f.image === 'on',
+      unslop: f.unslop === 'on', image: image !== 'off', imageFrom: image === 'off' ? rule?.imageFrom ?? 'site' : image,
     };
     setBusy(true);
     setError('');
@@ -239,12 +247,12 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
 
   return (
     <form className="stack" onSubmit={submit}>
-      <Field label="Name"><input className="input" name="name" required maxLength={60} defaultValue={rule?.name ?? ''} placeholder="AI news" /></Field>
-      <Field label="Match words" help="Comma separated. An item matches if its title or summary has any of them. Empty matches every item.">
-        <input className="input" name="include" defaultValue={rule?.include.join(', ') ?? ''} placeholder="openai, robots" autoCapitalize="off" />
+      <Field label="Name"><input className="input" name="name" required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="AI news" /></Field>
+      <Field label="Match words" help="A story matches if its title or summary has any of these. More words, more stories. Empty matches every story.">
+        <TagInput name="include" label="Match words" defaultValue={rule?.include} suggestions={words} context={name} />
       </Field>
       <Field label="Skip words" help="Items with any of these are ignored.">
-        <input className="input" name="exclude" defaultValue={rule?.exclude.join(', ') ?? ''} placeholder="rumor, sponsored" autoCapitalize="off" />
+        <TagInput name="exclude" label="Skip words" defaultValue={rule?.exclude} suggestions={SKIP_WORDS} />
       </Field>
 
       <fieldset className="fieldset">
@@ -302,13 +310,20 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
           <span>Unslop the text</span>
           <HelpTip label="Unslop">Rewrites drafts that read like AI, with your Unslop models. Uses one more AI call per post.</HelpTip>
         </label>
-        <label className="check-row">
-          <input type="checkbox" name="image" defaultChecked={rule?.image ?? false} disabled={ownImage === false && !rule?.image} />
-          <span>Add an image</span>
-          <HelpTip label="Image">Draws a picture of the story with your own image key, a few minutes after the text. Needed for Instagram, Pinterest and TikTok. If it fails, the post goes without one.</HelpTip>
-        </label>
-        {ownImage === false && <p className="small muted">Needs your own image model. <Link to="/models">Models</Link></p>}
       </fieldset>
+
+      <div className="field">
+        <div className="field-label">
+          <span id="image-label">Image</span>
+          <HelpTip label="Image">From story: the official picture on the story’s page, free, with a credit line when it fits. AI: drawn with your own image key. Added a few minutes after the text. Instagram, Pinterest and TikTok need one.</HelpTip>
+        </div>
+        <div className="seg" role="radiogroup" aria-labelledby="image-label">
+          {([['off', 'None'], ['site', 'From story'], ['ai', 'AI']] as const).map(([v, text]) => (
+            <button key={v} type="button" role="radio" aria-checked={image === v} aria-selected={image === v} onClick={() => setImage(v)}>{text}</button>
+          ))}
+        </div>
+        {image === 'ai' && ownImage === false && <p className="field-error">Needs your own image model. <Link to="/models">Models</Link></p>}
+      </div>
 
       <div className="field">
         <div className="field-label"><span>Quiet hours</span><HelpTip label="Quiet hours">No posts go out in this window. They wait until it ends.</HelpTip></div>

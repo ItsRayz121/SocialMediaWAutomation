@@ -25,7 +25,7 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
    Restart `wrangler dev` after rebuilding the web app: it stops serving the app when `dist/` is replaced under it.
 
 ## Checks
-- `npm test` (core 164, api 150, fetcher 7), `npm run typecheck`
+- `npm test` (core 170, api 161, fetcher 7), `npm run typecheck`
 - Browser smoke test: `python apps/web/e2e/smoke.py <screenshot-dir>` with the dev server running (reads `INGEST_SECRET` from `apps/api/.dev.vars` to seed the inbox)
 - Catalogue check against live feeds: `python scripts/verify-catalog.py`
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
@@ -153,9 +153,21 @@ Phase 8 (so far):
   - Cost: Unslop adds up to one AI call per platform, so free-model users get about half as many automatic posts a day; an image is ~58 Neurons.
   - Home: "Create an automation" is now a required step; Telegram comes before channels (linking adds the inbox).
   - **Cross-check (Dec 20, review of the Telegram/models/automation passes), all fixed with tests:** the image tick could post a draft already published from Studio, ran after the rule was turned off, and overwrote an image the user attached; Unslop could swap a draft that fit for one over the network's limit; a rewrite could take the last free call a later draft needed and lose the whole item (now all drafts first, then up to 3 rewrites, worst first); automatic images filled the 40-file Studio library within days; an interrupted image tick went silent (now falls back to asking, and the stuck-run sweep sends the Telegram message).
-  - Automatic images use only the user's own image keys (never Quilark free); the rule's "Add an image" is disabled until an own image model is set. They are `media.auto = 1` (migration 0014): their own allowance of 15 per workspace, outside the 40-file library, and pruned hourly after 3 days unless a queued post or a waiting draft uses them.
+  - Automatic images use only the user's own image keys (never Quilark free); the rule's AI image needs an own image model. They are `media.auto = 1` (migration 0014): their own allowance of 15 per workspace, outside the 40-file library, and pruned hourly after 3 days unless a queued post or a waiting draft uses them.
   - Help guides at `/help/guides/:slug` (`routes/Guide.tsx`): Get an AI key (built from `PROVIDERS`: key page, free note, pricing link), Pick a Write model, Unslop, Pick an image model, How automations work. Advice is by model tier, not by price; pricing links checked 2026-12-20. Linked from Help, and inside the (?) tips on Models and Automations.
   - To ship: `npx wrangler d1 migrations apply quilark --env production --remote` (0014), then build and deploy.
+
+- **Publish, word suggestions, My flow (Dec 21).** Publishing by hand: a channel with no text of its own now sends the first written version that fits (`publishText` in core, used by the sheet and `queueDraft`); before, only webhooks did, so Telegram showed "No text" when only X was written. Automations still use only channels that have their own text. If nothing is written, the sheet says so and offers "Write it now"; its errors show inside the sheet.
+  - Match / skip words are chips with suggestions from fixed lists (`packages/core/src/sources/suggest.ts`, no AI calls), the rule's name and the user's headlines. Lists hold 20 words, as the server does.
+  - `/flow` ("My flow": More menu, sidebar, Home) shows each rule's steps in order. Help tips inside sheets now open on top of them. Nothing to migrate.
+
+- **Staying connected, app inside Telegram, website pictures (Dec 21).**
+  - Why links dropped: bot messages carried a tappable `/stop` that unlinked at once, and blocking the bot deleted the link. Now only Settings › Unlink (with a confirm, logged in Activity) unlinks. A blocked bot sets `tg_link.blocked_at`; sending pauses and resumes when the user taps Start.
+  - Why people looked signed out: a failed `/api/me` counted as signed out (now a "Can't connect" screen), and API calls renewed the session without renewing the cookie (now only `/api/auth/get-session` renews). A busy network during a token refresh retries instead of saying "connect it again".
+  - Mini App: menu buttons, Edit and the chat's Open button load `/open?to=/path` in Telegram. `/api/auth/sign-in/telegram` checks Telegram's signature (10 min) and signs in only when the chat is linked to exactly one account. Whoever holds that Telegram account can open the Quilark account. Telegram Web can't show it: our pages refuse to load in frames, on purpose.
+  - Pictures from a page: Studio › Image › Website (`/api/images/site`), and per rule Image = None / From story / AI (`rule.image_from`). Credited as "Image: site". Google News links only forward, so those stories use the feed's picture, if any.
+  - Studio: delete is on the drafts list. Help topics are tiles on phones and tablets.
+  - Migration 0015. The bot's menu updates itself on the next automation tick after a deploy.
 
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).

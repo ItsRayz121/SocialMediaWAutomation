@@ -1,25 +1,28 @@
-import { CARD_THEMES, cardSizeFor } from '@autopilot/core';
+import { CARD_THEMES, cardSizeFor, isForwarder } from '@autopilot/core';
 import { ImageUp, Search, Sparkles } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { api, type ImageProviders, type Media, type PlatformId, type StockImage } from '../lib/api';
-import { canvasToUpload, drawCard, shrinkFile, uploadBlob } from '../lib/image';
+import { api, type ImageProviders, type Media, type PlatformId, type SiteImages, type StockImage } from '../lib/api';
+import { canvasToUpload, drawCard, saveSiteImage, shrinkFile, siteFileUrl, uploadBlob } from '../lib/image';
 import { HelpTip } from './HelpTip';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
 
-type Tab = 'stock' | 'card' | 'ai' | 'upload';
+type Tab = 'stock' | 'site' | 'card' | 'ai' | 'upload';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'stock', label: 'Stock' },
+  { id: 'site', label: 'Website' },
   { id: 'card', label: 'Card' },
   { id: 'ai', label: 'AI' },
   { id: 'upload', label: 'Upload' },
 ];
 
-export function ImagePicker({ open, onClose, onPicked, platform, title }: {
-  open: boolean; onClose: () => void; onPicked: (m: Media) => void; platform: PlatformId; title: string;
+export function ImagePicker({ open, onClose, onPicked, platform, title, sourceUrl }: {
+  open: boolean; onClose: () => void; onPicked: (m: Media) => void; platform: PlatformId; title: string; sourceUrl: string | null;
 }) {
-  const [tab, setTab] = useState<Tab>('stock');
+  // A draft from a story starts on that story's own pictures.
+  const page = sourceUrl && !isForwarder(sourceUrl) ? sourceUrl : '';
+  const [tab, setTab] = useState<Tab>(page ? 'site' : 'stock');
   const [providers, setProviders] = useState<ImageProviders | null>(null);
   useEffect(() => { if (open && !providers) api<ImageProviders>('/api/images/providers').then(setProviders).catch(() => undefined); }, [open, providers]);
   const picked = (m: Media) => { onPicked(m); onClose(); };
@@ -30,6 +33,7 @@ export function ImagePicker({ open, onClose, onPicked, platform, title }: {
         {TABS.map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
       {tab === 'stock' && <StockTab providers={providers} title={title} onPicked={picked} />}
+      {tab === 'site' && <SiteTab page={page} onPicked={picked} />}
       {tab === 'card' && <CardTab platform={platform} title={title} onPicked={picked} />}
       {tab === 'ai' && <AiTab providers={providers} title={title} onPicked={picked} />}
       {tab === 'upload' && <UploadTab onPicked={picked} />}
@@ -99,6 +103,76 @@ function StockTab({ providers, title, onPicked }: { providers: ImageProviders | 
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/** Pictures from a web page. Opens with the story's own page already read. */
+function SiteTab({ page, onPicked }: { page: string; onPicked: (m: Media) => void }) {
+  const [url, setUrl] = useState(page);
+  const [found, setFound] = useState<SiteImages | null>(null);
+  // Sites that refuse to show their pictures elsewhere: load through our server; drop the picture if that fails too.
+  const [proxied, setProxied] = useState<string[]>([]);
+  const [broken, setBroken] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState('');
+  const [error, setError] = useState('');
+
+  const load = useCallback(async (u: string) => {
+    setBusy(true);
+    setError('');
+    setFound(null);
+    setProxied([]);
+    setBroken([]);
+    try {
+      setFound(await api<SiteImages>(`/api/images/site?url=${encodeURIComponent(u.trim())}`));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not read that page.');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  useEffect(() => { if (page) void load(page); }, [page, load]);
+
+  async function pick(i: SiteImages['images'][number]) {
+    setSaving(i.url);
+    setError('');
+    try {
+      onPicked(await saveSiteImage(i.url, i.alt || found!.title, found!.url));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add.');
+      setSaving('');
+    }
+  }
+  const images = found?.images.filter((i) => !broken.includes(i.url)) ?? [];
+
+  return (
+    <div className="stack">
+      <form className="row" onSubmit={(e) => { e.preventDefault(); void load(url); }}>
+        <input className="input grow" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Page address" aria-label="Page address" maxLength={2000} autoCapitalize="off" spellCheck={false} />
+        <button className="btn btn-primary" disabled={busy || !url.trim()}>{busy ? 'Reading…' : 'Get images'}</button>
+      </form>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {busy && <p className="muted small" aria-busy="true">Reading the page…</p>}
+      {found && images.length === 0 && <p className="muted small">No pictures on that page. Try another one.</p>}
+      {images.length > 0 && (
+        <>
+          <p className="small muted row">From {found!.site}<HelpTip label="Pictures from a website">These belong to the site. A credit line is added when it fits. Check you may use them, above all for ads or sales.</HelpTip></p>
+          <ul className="img-grid" aria-label="Pictures on the page">
+            {images.map((i) => (
+              <li key={i.url}>
+                <button className="img-tile" onClick={() => pick(i)} disabled={!!saving} aria-label={`Use ${i.alt || 'picture'}`}>
+                  <img
+                    src={proxied.includes(i.url) ? siteFileUrl(i.url) : i.url} alt="" loading="lazy" referrerPolicy="no-referrer"
+                    onError={() => (proxied.includes(i.url) ? setBroken : setProxied)((l) => [...l, i.url])}
+                  />
+                  <span className="img-cap">{saving === i.url ? 'Adding…' : i.kind === 'main' ? 'Main picture' : i.kind === 'logo' ? 'Logo' : 'On the page'}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

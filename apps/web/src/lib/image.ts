@@ -83,8 +83,19 @@ export async function shrinkFile(file: File): Promise<Blob> {
   throw new Error('Image is too large.');
 }
 
-export async function uploadBlob(blob: Blob, kind: 'upload' | 'card', alt: string) {
-  const res = await fetch(`/api/media/upload?kind=${kind}&alt=${encodeURIComponent(alt.slice(0, 200))}`, {
+/** A web page's picture, fetched through our server. */
+export const siteFileUrl = (url: string) => `/api/images/site/file?url=${encodeURIComponent(url)}`;
+
+/** Saves a picture found on a web page: fetched through our server, shrunk here if it is large. */
+export async function saveSiteImage(url: string, alt: string, from: string) {
+  const res = await fetch(siteFileUrl(url), { credentials: 'same-origin' });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'Could not get that picture.');
+  const blob = await res.blob();
+  return uploadBlob(await shrinkFile(new File([blob], 'image', { type: blob.type })), 'upload', alt, from);
+}
+
+export async function uploadBlob(blob: Blob, kind: 'upload' | 'card', alt: string, from = '') {
+  const res = await fetch(`/api/media/upload?kind=${kind}&alt=${encodeURIComponent(alt.slice(0, 200))}${from ? `&from=${encodeURIComponent(from)}` : ''}`, {
     method: 'POST', credentials: 'same-origin', headers: { 'content-type': blob.type || 'application/octet-stream' }, body: blob,
   });
   const data = await res.json().catch(() => null);

@@ -1,4 +1,4 @@
-import { Bell, Check, ChevronRight } from 'lucide-react';
+import { Bell, Check, ChevronRight, Route } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { HelpTip } from '../components/HelpTip';
@@ -77,7 +77,7 @@ export function Home() {
           </ol>
         </>
       )}
-      <div className="section-gap"><InstallButton /></div>
+      <div className="section-gap row row-wrap"><Link className="btn btn-quiet" to="/flow"><Route aria-hidden />See my flow</Link><InstallButton /></div>
     </>
   );
 }

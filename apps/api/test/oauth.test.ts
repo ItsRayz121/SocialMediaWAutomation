@@ -214,6 +214,21 @@ describe('tokens and images', () => {
     expect(after.secret_ciphertext).not.toContain('NEW-access');
   });
 
+  it('a network hiccup while renewing a token retries later instead of asking to reconnect', async () => {
+    const u = await signUp();
+    const { grant } = await signIn(u.cookie, 'reddit');
+    const ch: any = await (await post(u.cookie, `/api/oauth/grants/${grant}`, { accountId: 'ada', target: 'tech' })).json();
+    const { seal } = await import('../src/data/vault');
+    await env.DB.prepare('UPDATE channel SET secret_ciphertext = ? WHERE id = ?')
+      .bind(await seal(env, JSON.stringify({ access: 'old-access-123456', refresh: 'REFRESH-token-0123456', expiresAt: Date.now() - 1000 })), ch.id).run();
+    const { freshSecret } = await import('../src/data/oauth');
+    const row: any = await env.DB.prepare('SELECT * FROM channel WHERE id = ?').bind(ch.id).first();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('busy', { status: 503 })));
+    await expect(freshSecret(env, row)).rejects.toMatchObject({ retryable: true });
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'invalid_grant' }, 400)));
+    await expect(freshSecret(env, row)).rejects.toMatchObject({ retryable: false, message: expect.stringContaining('Connect it again') });
+  });
+
   it('Pinterest refuses a draft with no image', async () => {
     const u = await signUp();
     const { grant } = await signIn(u.cookie, 'pinterest');

@@ -5,7 +5,7 @@ import {
 import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
-import { AUTO_IMAGE_STYLE, makeAiImage } from '../routes/media';
+import { AUTO_IMAGE_STYLE, makeAiImage, makeSiteImage } from '../routes/media';
 import { loadChain } from './chains';
 import { recordUsage } from './usage';
 import { isFreeLimit } from './platform-ai';
@@ -27,7 +27,7 @@ const CHAIN_LINKS = 2;
 export interface RuleRow {
   id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
   prompt_id: string; channel_ids_json: string; mode: RuleMode; daily_cap: number; quiet_start: number | null; quiet_end: number | null;
-  tz: string; max_slop: number; unslop: number; image: number; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
+  tz: string; max_slop: number; unslop: number; image: number; image_from: 'ai' | 'site'; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
 }
 export interface RunRow {
   id: string; workspace_id: string; rule_id: string; item_id: string; item_title: string; draft_id: string | null; status: string;
@@ -41,7 +41,7 @@ export const ruleOut = (r: RuleRow) => ({
   id: r.id, name: r.name, enabled: r.enabled === 1, sourceIds: JSON.parse(r.source_ids_json) as string[],
   include: JSON.parse(r.include_json) as string[], exclude: JSON.parse(r.exclude_json) as string[], promptId: r.prompt_id,
   channelIds: JSON.parse(r.channel_ids_json) as string[], mode: r.mode, dailyCap: r.daily_cap, quiet: quietOf(r), tz: r.tz,
-  maxSlop: r.max_slop, unslop: r.unslop !== 0, image: r.image === 1, pausedReason: r.paused_reason, createdAt: r.created_at,
+  maxSlop: r.max_slop, unslop: r.unslop !== 0, image: r.image === 1, imageFrom: r.image_from, pausedReason: r.paused_reason, createdAt: r.created_at,
 });
 
 export const runOut = (r: RunRow & { rule_name?: string }) => ({
@@ -236,8 +236,8 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<'awaiting' | 
 async function finishWithImage(env: Env, run: RunRow): Promise<'awaiting' | 'queued' | 'skipped'> {
   const ws = run.workspace_id;
   const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(run.rule_id).first<RuleRow>();
-  const draft = await env.DB.prepare('SELECT variants_json, platforms_json, media_json, source_title, source_url FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
-    .first<{ variants_json: string; platforms_json: string; media_json: string; source_title: string | null; source_url: string | null }>();
+  const draft = await env.DB.prepare('SELECT d.variants_json, d.platforms_json, d.media_json, d.source_title, d.source_url, i.image_url FROM draft d LEFT JOIN item i ON i.id = d.item_id WHERE d.id = ? AND d.workspace_id = ?').bind(run.draft_id, ws)
+    .first<{ variants_json: string; platforms_json: string; media_json: string; source_title: string | null; source_url: string | null; image_url: string | null }>();
   const skip = async (reason: string) => { await setRun(env, run.id, { status: 'skipped', reason }).run(); return 'skipped' as const; };
   if (!rule) return skip('Rule was deleted.');
   if (!draft) return skip('Draft was deleted.');
@@ -253,9 +253,12 @@ async function finishWithImage(env: Env, run: RunRow): Promise<'awaiting' | 'que
   let hasImage = (JSON.parse(draft.media_json || '[]') as string[]).length > 0;
   let imageNote: string | null = null;
   try {
-    // Only the user's own image keys: Quilark free isn't used for automatic images.
+    // Taken from the story's page, or drawn with the user's own image keys (never Quilark free).
     if (!hasImage) {
-      const img = await makeAiImage(env, ws, AUTO_IMAGE_STYLE, title.slice(0, 300), undefined, { auto: true }).catch(() => ({ error: 'failed' }));
+      const make = rule.image_from === 'site'
+        ? makeSiteImage(env, ws, draft.source_url, draft.image_url, title)
+        : makeAiImage(env, ws, AUTO_IMAGE_STYLE, title.slice(0, 300), undefined, { auto: true });
+      const img = await make.catch(() => ({ error: 'failed' }));
       if ('row' in img) {
         // Only if the user hasn't attached one in Studio meanwhile.
         const r = await env.DB.prepare("UPDATE draft SET media_json = ? WHERE id = ? AND media_json = '[]'").bind(JSON.stringify([img.row.id]), run.draft_id).run();

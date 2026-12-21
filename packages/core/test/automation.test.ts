@@ -97,7 +97,7 @@ describe('telegram helpers', () => {
     const kb = approvalKeyboard('ar_1', 'dr_1', 'https://app.example');
     const labels = kb.inline_keyboard.flat().map((b: any) => b.text);
     expect(labels).toEqual(['Approve', 'In 1 hour', 'Regenerate', 'Skip', 'Edit']);
-    expect(kb.inline_keyboard.flat().find((b: any) => b.text === 'Edit')).toMatchObject({ url: 'https://app.example/studio/dr_1' });
+    expect(kb.inline_keyboard.flat().find((b: any) => b.text === 'Edit')).toMatchObject({ web_app: { url: 'https://app.example/open?to=%2Fstudio%2Fdr_1' } });
     const local = approvalKeyboard('ar_1', 'dr_1', 'http://localhost:8787');
     expect(local.inline_keyboard.flat().map((b: any) => b.text)).not.toContain('Edit');
   });

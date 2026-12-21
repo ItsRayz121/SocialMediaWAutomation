@@ -98,6 +98,17 @@ describe('publishing', () => {
     expect(JSON.parse(String(calls[0]!.init.body)).text).toBe('Telegram words.');
   });
 
+  it('a channel with no text of its own sends the version that was written', async () => {
+    const u = await setup('');
+    const d: any = await (await call(`/api/drafts/${u.draft.id}`, { cookie: u.cookie })).json();
+    await call(`/api/drafts/${u.draft.id}`, { method: 'PATCH', cookie: u.cookie, body: JSON.stringify({ revision: d.revision, platforms: ['x'], variants: { x: 'Written for X only.' } }) });
+    const calls = stubTelegram();
+    const res = await post(u.cookie, `/api/drafts/${u.draft.id}/publish`, { channelIds: [u.channel.id] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).posts[0].status).toBe('sent');
+    expect(JSON.parse(String(calls[0]!.init.body)).text).toBe('Written for X only.');
+  });
+
   it('refuses empty or over-limit text', async () => {
     const u = await setup('x'.repeat(5000));
     expect((await post(u.cookie, `/api/drafts/${u.draft.id}/publish`, { channelIds: [u.channel.id] })).status).toBe(400);

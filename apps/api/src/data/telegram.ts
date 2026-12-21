@@ -1,4 +1,4 @@
-import { tgCall } from '@autopilot/core';
+import { menuKeyboard, tgCall } from '@autopilot/core';
 import type { Env } from '../env';
 import { newId, now as nowMs } from '../ids';
 import { seal } from './vault';
@@ -9,7 +9,8 @@ export const botReady = (env: Env) => Boolean(env.TG_BOT_TOKEN && env.TG_WEBHOOK
 export const appUrl = (env: Env) => (env.APP_URL || env.BETTER_AUTH_URL).replace(/\/+$/, '');
 
 export async function linkedChat(env: Env, ws: string) {
-  return env.DB.prepare('SELECT chat_id, username, created_at FROM tg_link WHERE workspace_id = ?').bind(ws).first<{ chat_id: string; username: string | null; created_at: number }>();
+  return env.DB.prepare('SELECT chat_id, username, created_at, blocked_at FROM tg_link WHERE workspace_id = ?').bind(ws)
+    .first<{ chat_id: string; username: string | null; created_at: number; blocked_at: number | null }>();
 }
 
 /**
@@ -19,20 +20,36 @@ export async function linkedChat(env: Env, ws: string) {
 export async function notify(env: Env, ws: string, text: string, replyMarkup?: unknown): Promise<number | null> {
   if (!botReady(env)) return null;
   const link = await linkedChat(env, ws);
-  if (!link) return null;
+  if (!link || link.blocked_at) return null;
   try {
     const r = await tgCall<{ message_id: number }>(env.TG_BOT_TOKEN!, 'sendMessage', {
       chat_id: link.chat_id, text: text.slice(0, 4096), link_preview_options: { is_disabled: true }, ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
     return r.message_id;
   } catch (e) {
-    // 403 = the user blocked the bot: drop the link so we stop trying.
-    if (e instanceof Error && 'status' in e && (e as { status: number }).status === 403) {
-      await env.DB.prepare('DELETE FROM tg_link WHERE workspace_id = ?').bind(ws).run();
-    }
+    // 403 = the user blocked the bot. Stop sending but keep the link: it works again as soon as they unblock it.
+    if (e instanceof Error && 'status' in e && (e as { status: number }).status === 403) await setBlocked(env, link.chat_id, true);
     console.error('tg notify failed', e instanceof Error && 'status' in e ? (e as { status: number }).status : 0);
     return null;
   }
+}
+
+/** Marks a chat as blocked by its user, or as back. One chat can be linked to several workspaces. */
+export async function setBlocked(env: Env, chatId: string, blocked: boolean) {
+  await env.DB.prepare(blocked ? 'UPDATE tg_link SET blocked_at = ?1 WHERE chat_id = ?2 AND blocked_at IS NULL' : 'UPDATE tg_link SET blocked_at = ?1 WHERE chat_id = ?2 AND blocked_at IS NOT NULL')
+    .bind(blocked ? nowMs() : null, chatId).run();
+}
+
+/** Links a private chat to a workspace and gives it the inbox channel. */
+export async function linkChat(env: Env, ws: string, userId: string, chatId: string, username: string | null) {
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO tg_link (workspace_id, user_id, chat_id, username, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id) DO UPDATE SET user_id = excluded.user_id, chat_id = excluded.chat_id, username = excluded.username, created_at = excluded.created_at, blocked_at = NULL`,
+    ).bind(ws, userId, chatId, username, nowMs()),
+    env.DB.prepare('INSERT INTO audit_log (id, workspace_id, user_id, action, target, at) VALUES (?, ?, ?, ?, ?, ?)').bind(newId('au'), ws, userId, 'telegram.link', null, nowMs()),
+  ]);
+  return ensureInboxChannel(env, ws, userId, chatId, username).catch(() => null);
 }
 
 /** Replaces a message's text and removes its buttons. Errors are ignored (the message may be too old to edit). */
@@ -49,24 +66,25 @@ async function sha256(s: string) {
 
 /**
  * Registers the bot's webhook from the Worker itself (some networks can't reach Telegram, Cloudflare can).
- * One D1 read per call; Telegram is called only when the address or secret changed since the last success.
+ * One D1 read per call; Telegram is called only when the address, a secret or the setup below (bump v2) changed.
  * Never throws: it tries again on the next tick.
  */
 export async function ensureWebhook(env: Env): Promise<boolean> {
   if (!botReady(env)) return false;
   try {
     const url = `${appUrl(env)}/api/telegram/webhook`;
-    const want = await sha256(`${url}\n${env.TG_WEBHOOK_SECRET}\n${env.TG_BOT_TOKEN}`);
+    const want = await sha256(`v2\n${url}\n${env.TG_WEBHOOK_SECRET}\n${env.TG_BOT_TOKEN}`);
     const row = await env.DB.prepare("SELECT value FROM app_setting WHERE key = 'tg_webhook'").first<{ value: string }>();
     if (row?.value === want) return false;
-    await tgCall(env.TG_BOT_TOKEN!, 'setWebhook', { url, secret_token: env.TG_WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true });
+    await tgCall(env.TG_BOT_TOKEN!, 'setWebhook', { url, secret_token: env.TG_WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query', 'my_chat_member'] });
     await tgCall(env.TG_BOT_TOKEN!, 'setMyCommands', {
       commands: [
-        { command: 'start', description: 'Link this chat' },
-        { command: 'stop', description: 'Unlink this chat' },
+        { command: 'menu', description: 'Open Quilark, drafts and settings' },
         { command: 'help', description: 'What this bot does' },
       ],
     });
+    // The button beside the message box opens the app inside Telegram.
+    if (menuKeyboard(appUrl(env))) await tgCall(env.TG_BOT_TOKEN!, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open', web_app: { url: `${appUrl(env)}/open` } } });
     await env.DB.prepare("INSERT INTO app_setting (key, value, updated_at) VALUES ('tg_webhook', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
       .bind(want, Date.now()).run();
     return true;
