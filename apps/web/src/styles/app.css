@@ -584,11 +584,30 @@ i.slop-ok { background: var(--pine); } i.slop-mid { background: #c9a227; } i.slo
 .flow { list-style: none; margin: var(--s3) 0 0; padding: 0; max-width: 560px; }
 .flow-step { text-align: start; }
 .flow-step > svg { width: 20px; height: 20px; flex: none; color: var(--pine); }
-.flow-step.off { background: transparent; border-style: dashed; }
-.flow-step.off > svg { color: var(--ink-3); }
-.flow-step.you { border-color: var(--pine); background: var(--pine-soft); }
-.flow-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.flow-step.you .muted { color: var(--ink-2); }
+.flow-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); }
+.flow-card.off { background: transparent; border-style: dashed; }
+.flow-card.you { border-color: var(--pine); }
+.flow-card > .flow-step { width: 100%; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.flow-card > .flow-step:focus-visible { outline: 2px solid var(--pine); outline-offset: -2px; }
+.flow-card.off .flow-step > svg, .flow-step > .step-chev { color: var(--ink-3); }
+.flow-step > .step-chev { width: 18px; height: 18px; }
+.flow-step[aria-expanded='false'] > .step-chev { transform: rotate(-90deg); }
+.flow-text { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.flow-count { flex: none; max-width: 40%; text-align: end; font-size: var(--t-sm); font-weight: 600; }
+.flow-count.now { color: var(--pine); }
+.flow-count.bad { color: var(--danger); }
+.flow-body { border-top: 1px solid var(--line); padding: var(--s3) var(--s4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); }
+.flow-body[hidden] { display: none; }
+.flow-body > div { width: 100%; }
+.flow-group { font-size: var(--t-sm); font-weight: 600; }
+.flow-list { list-style: none; margin: 0; padding: 0; }
+.flow-list > li { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; }
+.flow-list > li > .btn { flex: none; }
+.flow-list > li + li { border-top: 1px solid var(--line); }
+.flow-list .list-title { font-size: var(--t-sm); }
+.flow-list .list-title a { color: inherit; text-decoration: none; }
+.flow-list .list-title a:hover { text-decoration: underline; }
+.flow-live { margin-top: var(--s2); }
 .flow-arrow { display: block; width: 18px; height: 18px; margin: var(--s1) auto; color: var(--ink-3); }
 
 /* A list row with one small action beside its link */

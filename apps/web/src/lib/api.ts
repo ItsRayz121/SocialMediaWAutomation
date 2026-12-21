@@ -102,4 +102,14 @@ export interface AutomationRun {
   status: 'pending' | 'drafting' | 'awaiting' | 'queued' | 'skipped' | 'capped' | 'failed'; reason: string | null; slop: number | null;
   regen: number; createdAt: number; updatedAt: number;
 }
+export interface FlowStory { id: string; title: string; url: string; source: string; at: number; note: string; taken: boolean }
+export interface FlowRun {
+  id: string; title: string; status: AutomationRun['status']; reason: string | null; slop: number | null; draftId: string | null; at: number; hasImage: boolean;
+  posts: { id: string; status: 'queued' | 'sending' | 'sent' | 'failed'; channel: string; url: string | null; error: string | null; at: number }[];
+}
+/** One rule's pipeline right now (the last 24 hours). */
+export interface FlowLive {
+  rule: Rule; checkedAt: number | null; counts: { stories: number; matched: number; missed: number };
+  stories: FlowStory[]; matched: FlowStory[]; missed: FlowStory[]; hints: string[]; draftedToday: number; runs: FlowRun[];
+}
 export interface TelegramStatus { ready: boolean; bot: string | null; linked: { username: string | null; linkedAt: number; blocked?: boolean } | null }

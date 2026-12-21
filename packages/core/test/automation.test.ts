@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  localMinutes, nextAllowed, inQuiet, isTimeZone, validateRule, parseCallback, callbackData, approvalKeyboard, approvalText,
+  localMinutes, nextAllowed, inQuiet, isTimeZone, validateRule, parseCallback, callbackData, approvalKeyboard, postKeyboard, approvalText,
   tgCall, TelegramError, parseStart, hhmm,
 } from '../src/index';
 
@@ -96,10 +96,16 @@ describe('telegram helpers', () => {
   it('builds the approval keyboard, with Edit only for https app links', () => {
     const kb = approvalKeyboard('ar_1', 'dr_1', 'https://app.example');
     const labels = kb.inline_keyboard.flat().map((b: any) => b.text);
-    expect(labels).toEqual(['Approve', 'In 1 hour', 'Regenerate', 'Skip', 'Edit']);
+    expect(labels).toEqual(['Approve', 'In 1 hour', 'Copy', 'Regenerate', 'Unslop', 'Edit', 'Skip']);
     expect(kb.inline_keyboard.flat().find((b: any) => b.text === 'Edit')).toMatchObject({ web_app: { url: 'https://app.example/open?to=%2Fstudio%2Fdr_1' } });
     const local = approvalKeyboard('ar_1', 'dr_1', 'http://localhost:8787');
     expect(local.inline_keyboard.flat().map((b: any) => b.text)).not.toContain('Edit');
+  });
+
+  it('copies short text straight from the button, and asks the bot for long text', () => {
+    const copy = (text: string) => postKeyboard('po_1', 'dr_1', 'https://app.example', text).inline_keyboard[0]![0];
+    expect(copy('x'.repeat(256))).toEqual({ text: 'Copy', copy_text: { text: 'x'.repeat(256) } });
+    expect(copy('x'.repeat(257))).toEqual({ text: 'Copy', callback_data: 'pc:po_1' });
   });
 
   it('writes a plain-text approval message that fits Telegram', () => {

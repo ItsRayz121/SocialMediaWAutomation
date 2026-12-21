@@ -104,7 +104,7 @@ async function ruleChannels(env: Env, rule: RuleRow) {
 }
 
 /** Writes every platform version with the user's own AI chain. Throws ProviderError when the chain fails. */
-async function writeVariants(env: Env, ws: string, rule: RuleRow, platforms: PlatformId[], item: { title: string; summary: string; url: string }) {
+export async function writeVariants(env: Env, ws: string, rule: Pick<RuleRow, 'prompt_id' | 'unslop'>, platforms: PlatformId[], item: { title: string; summary: string; url: string }) {
   const prompt = await resolvePrompt(env, ws, rule.prompt_id);
   if (!prompt) throw new ProviderError(400, 'The rule’s prompt was deleted.');
   const chain = (await loadChain(env, ws, 'draft')).slice(0, CHAIN_LINKS);
@@ -169,7 +169,7 @@ async function noteFailure(env: Env, rule: RuleRow, reason: string) {
 }
 
 async function sendApproval(env: Env, run: RunRow, rule: RuleRow, d: { title: string; text: string; slop: number; platforms: PlatformId[]; url: string | null; note?: string }) {
-  const msgId = await notify(env, rule.workspace_id, approvalText({ rule: rule.name, ...d }), approvalKeyboard(run.id, run.draft_id!, appUrl(env)));
+  const msgId = await notify(env, rule.workspace_id, approvalText({ rule: rule.name, ...d }), approvalKeyboard(run.id, run.draft_id!, appUrl(env), d.text));
   if (msgId) await setRun(env, run.id, { tg_message_id: msgId }).run();
 }
 
@@ -287,6 +287,8 @@ async function decide(env: Env, d: {
   const ws = run.workspace_id;
   const draftId = run.draft_id!;
   const extra = d.notes.filter(Boolean).join('\n') || null;
+  // Kept on the run, so My flow can say why a post went out without its picture.
+  const noImage = d.notes.find((n) => n?.startsWith('No image')) ?? null;
   const msg = { title: d.title, text: d.variants[platforms[0]!] ?? '', slop: d.slop, platforms, url: d.url };
 
   // Autopilot only when every version passes the slop limit and fits; anything else waits for a person.
@@ -298,14 +300,14 @@ async function decide(env: Env, d: {
     const at = nextAllowed(now(), quietOf(rule), rule.tz);
     const q = await queueDraft(env, ws, draftId, postable(d.chans, d.variants, platforms, d.hasImage), at);
     if (q.ok) {
-      await setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: d.slop, reason: 'Autopilot' }).run();
+      await setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: d.slop, reason: noImage ?? 'Autopilot' }).run();
       await refreshDraftStatus(env, draftId);
       await notify(env, ws, `Queued · ${rule.name}\n${d.title.slice(0, 200)}\nPosts at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz}).${extra ? `\n${extra}` : ''}`);
       return 'queued';
     }
     hold = q.error;
   }
-  await setRun(env, run.id, { status: 'awaiting', draft_id: draftId, slop: d.slop, reason: hold }).run();
+  await setRun(env, run.id, { status: 'awaiting', draft_id: draftId, slop: d.slop, reason: [hold, noImage].filter(Boolean).join(' ') || null }).run();
   await sendApproval(env, run, rule, { ...msg, note: [hold, extra].filter(Boolean).join('\n') || undefined });
   return 'awaiting';
 }
@@ -386,6 +388,88 @@ export async function regenerateRun(env: Env, ws: string, id: string): Promise<D
     await release();
     return { ok: false, error: e instanceof ProviderError ? e.message : 'Drafting failed.' };
   }
+}
+
+/** One Unslop pass on one text. Returns null when the rewrite is no better or no longer fits. */
+export async function unslopOnce(env: Env, ws: string, platform: PlatformId, text: string): Promise<{ text: string; score: number } | null> {
+  const style = await getStyle(env, ws);
+  const before = lintText(text, { platform, banned: style.banned });
+  const out = await runWithFallback((await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS), buildRewriteRequest({ text, lint: before, platform, houseStyle: style.houseStyle }));
+  await recordUsage(env, ws, out.used.keyId, out.usage);
+  const next = out.text.trim();
+  if (!next || next === text) return null;
+  const score = lintText(next, { platform, banned: style.banned }).score;
+  const fits = countFor(platform, next) <= PLATFORMS[platform].limit || countFor(platform, text) > PLATFORMS[platform].limit;
+  return score <= before.score && fits ? { text: next, score } : null;
+}
+
+export const ALREADY_CLEAN = 'It already reads clean. Tap Regenerate for a different version.';
+export const NO_BETTER = 'The rewrite wasn’t better, so the text stays.';
+
+/** The bot's Unslop button on a draft that waits: rewrites the versions that read like AI, then asks again. */
+export async function unslopRun(env: Env, ws: string, id: string): Promise<Decision> {
+  const run = await env.DB.prepare("UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'awaiting' AND draft_id IS NOT NULL RETURNING *")
+    .bind(now(), id, ws).first<RunRow>();
+  if (!run) return { ok: false, error: 'Already handled.' };
+  const release = async (error: string): Promise<Decision> => { await setRun(env, id, { status: 'awaiting' }).run(); return { ok: false, error }; };
+  try {
+    const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(run.rule_id).first<RuleRow>();
+    const draft = await env.DB.prepare('SELECT variants_json, platforms_json, source_url FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
+      .first<{ variants_json: string; platforms_json: string; source_url: string | null }>();
+    if (!rule || !draft) { await setRun(env, id, { status: 'skipped', reason: 'Draft was deleted.' }).run(); return { ok: false, error: 'Draft was deleted.' }; }
+    const { banned } = await getStyle(env, ws);
+    const platforms = JSON.parse(draft.platforms_json) as PlatformId[];
+    const variants = JSON.parse(draft.variants_json) as Record<string, string>;
+    const scoreOf = (p: PlatformId) => lintText(variants[p] ?? '', { platform: p, banned }).score;
+    const worst = platforms.filter((p) => variants[p] && scoreOf(p) > 0).sort((a, b) => scoreOf(b) - scoreOf(a)).slice(0, 3);
+    if (!worst.length) return await release(ALREADY_CLEAN);
+    let changed = false;
+    for (const p of worst) {
+      const r = await unslopOnce(env, ws, p, variants[p]!);
+      if (r) { variants[p] = r.text; changed = true; }
+    }
+    if (!changed) return await release(NO_BETTER);
+    const slop = Math.max(0, ...platforms.map(scoreOf));
+    await env.DB.batch([
+      env.DB.prepare('UPDATE draft SET variants_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?').bind(JSON.stringify(variants), now(), run.draft_id),
+      setRun(env, id, { status: 'awaiting', slop, tg_message_id: null }),
+    ]);
+    await sendApproval(env, run, rule, { title: run.item_title, text: variants[platforms[0]!] ?? '', slop, platforms, url: draft.source_url });
+    return { ok: true, text: 'Rewritten. New version sent.' };
+  } catch (e) {
+    return release(e instanceof ProviderError ? e.message : 'Unslop failed.');
+  }
+}
+
+/** The text a waiting draft shows in Telegram (its first network's version). */
+export async function runText(env: Env, ws: string, id: string): Promise<string | null> {
+  const d = await env.DB.prepare('SELECT d.variants_json, d.platforms_json FROM automation_run r JOIN draft d ON d.id = r.draft_id WHERE r.id = ? AND r.workspace_id = ?')
+    .bind(id, ws).first<{ variants_json: string; platforms_json: string }>();
+  if (!d) return null;
+  return (JSON.parse(d.variants_json) as Record<string, string>)[(JSON.parse(d.platforms_json) as string[])[0]!] || null;
+}
+
+/**
+ * Puts one story through a rule by hand, whatever its words or age. It becomes a pending run like any match, so the
+ * next tick writes it and the rule's own mode, limits and quiet hours still apply.
+ */
+export async function runStory(env: Env, ws: string, rule: RuleRow, itemId: string): Promise<Decision> {
+  if (!rule.enabled) return { ok: false, error: 'This automation is off. Turn it on first.' };
+  const item = await env.DB.prepare(
+    'SELECT i.title FROM item i JOIN workspace_source w ON w.source_id = i.source_id AND w.workspace_id = ?1 WHERE i.id = ?2',
+  ).bind(ws, itemId).first<{ title: string }>();
+  if (!item) return { ok: false, error: 'Story not found.' };
+  if (await env.DB.prepare('SELECT 1 FROM draft WHERE workspace_id = ? AND item_id = ? LIMIT 1').bind(ws, itemId).first()) return { ok: false, error: 'This story already has a draft in Studio.' };
+  const t = now();
+  const used = await env.DB.prepare("SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND (drafted_at > ? OR (status = 'pending' AND draft_id IS NULL))")
+    .bind(rule.id, t - 86_400_000).first<{ n: number }>();
+  if ((used?.n ?? 0) >= rule.daily_cap) return { ok: false, error: `Daily limit of ${rule.daily_cap} reached. Raise it in Automations.` };
+  const row = await env.DB.prepare(
+    `INSERT INTO automation_run (id, workspace_id, rule_id, item_id, item_title, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?6)
+     ON CONFLICT(rule_id, item_id) DO UPDATE SET status = 'pending', reason = NULL, created_at = ?6, updated_at = ?6
+       WHERE automation_run.draft_id IS NULL AND automation_run.status IN ('capped', 'failed', 'skipped') RETURNING id`,
+  ).bind(newId('ar'), ws, rule.id, itemId, item.title.slice(0, 200), t).first();
+  return row ? { ok: true, text: 'Picked. It gets written within 5 minutes.' } : { ok: false, error: 'Already in your flow.' };
 }
 
 /** Edits the Telegram message of a run once it's decided in the app, so stale buttons don't linger. */

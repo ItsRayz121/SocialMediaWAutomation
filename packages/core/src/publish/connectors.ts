@@ -86,7 +86,8 @@ export const CHANNEL_KINDS: Record<ChannelKind, ChannelKindInfo> = {
 export const isChannelKind = (k: unknown): k is ChannelKind => typeof k === 'string' && Object.hasOwn(CHANNEL_KINDS, k);
 
 export interface PublishImage { url?: string; bytes?: Uint8Array; mime?: string; alt: string }
-export interface PublishPost { id: string; text: string; images: PublishImage[] }
+/** buttons: a Telegram inline keyboard for the message that carries the text. Other networks ignore it. */
+export interface PublishPost { id: string; text: string; images: PublishImage[]; buttons?: unknown }
 export interface PublishResult { id?: string; url?: string }
 
 type Valid = { ok: true; config: Record<string, string>; secret: string } | { ok: false; error: string };
@@ -214,6 +215,7 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
       const link = (id?: number) => (id && chat.startsWith('@') ? `https://t.me/${chat.slice(1)}/${id}` : undefined);
       const usable = images.filter((i) => i.bytes || i.url);
       const captionFits = post.text.length <= 1024;
+      const markup = post.buttons ? { reply_markup: post.buttons } : {};
       let firstId: number | undefined;
       if (usable.length === 1) {
         const img = usable[0]!;
@@ -224,9 +226,10 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
           fd.set('chat_id', chat);
           fd.set('photo', blobOf(img), `photo.${extOf(img.mime)}`);
           if (caption) fd.set('caption', caption);
+          if (caption && post.buttons) fd.set('reply_markup', JSON.stringify(post.buttons));
           r = await send(`${base}/sendPhoto`, { method: 'POST', body: fd }, sec);
         } else {
-          r = await send(`${base}/sendPhoto`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, photo: img.url, caption }) }, sec);
+          r = await send(`${base}/sendPhoto`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, photo: img.url, caption, ...(caption ? markup : {}) }) }, sec);
         }
         firstId = r?.result?.message_id;
       } else if (usable.length > 1) {
@@ -241,7 +244,7 @@ export async function publishTo(kind: ChannelKind, config: Record<string, string
         firstId = r?.result?.[0]?.message_id;
       }
       if (!usable.length || !captionFits) {
-        const r = await send(`${base}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: post.text.slice(0, 4096) }) }, sec);
+        const r = await send(`${base}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: post.text.slice(0, 4096), ...markup }) }, sec);
         firstId ??= r?.result?.message_id;
       }
       return { id: firstId ? String(firstId) : undefined, url: link(firstId) };

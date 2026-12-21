@@ -25,8 +25,10 @@ export async function tgCall<T = any>(token: string, method: string, body: Recor
   return data.result as T;
 }
 
-export type CallbackAction = 'ok' | 'later' | 're' | 'skip' | 'retry';
-const ACTIONS = new Set<CallbackAction>(['ok', 'later', 're', 'skip', 'retry']);
+/** ok…un act on an automation run (a draft waiting for you); retry, pc, pr and pu act on a post. */
+export type CallbackAction = 'ok' | 'later' | 're' | 'skip' | 'cp' | 'un' | 'retry' | 'pc' | 'pr' | 'pu';
+const ACTIONS = new Set<CallbackAction>(['ok', 'later', 're', 'skip', 'cp', 'un', 'retry', 'pc', 'pr', 'pu']);
+export const POST_ACTIONS: ReadonlySet<CallbackAction> = new Set(['retry', 'pc', 'pr', 'pu']);
 
 /** callback_data is capped at 64 bytes by Telegram. */
 export const callbackData = (action: CallbackAction, id: string) => `${action}:${id}`;
@@ -45,7 +47,7 @@ export function parseStart(text: unknown): string | null {
   return m ? (m[1] ?? '') : null;
 }
 
-export interface TgButton { text: string; callback_data?: string; web_app?: { url: string } }
+export interface TgButton { text: string; callback_data?: string; web_app?: { url: string }; copy_text?: { text: string } }
 
 /** Opens a screen of the app inside Telegram. null without https (localhost): Telegram refuses those buttons. */
 export const appButton = (text: string, appUrl: string, to = '/'): TgButton | null =>
@@ -58,10 +60,26 @@ export function menuKeyboard(appUrl: string): { inline_keyboard: TgButton[][] } 
   return { inline_keyboard: [[b('Open Quilark', '/')], [b('Drafts to approve', '/automations'), b('New post', '/studio')], [b('Settings', '/settings')]] };
 }
 
-export function approvalKeyboard(runId: string, draftId: string, appUrl: string) {
+/** Telegram copies up to 256 characters straight from a button. Longer text is sent back as a tap-to-copy message. */
+const COPY_MAX = 256;
+const copyButton = (text: string, action: 'cp' | 'pc', id: string): TgButton =>
+  (text && text.length <= COPY_MAX ? { text: 'Copy', copy_text: { text } } : { text: 'Copy', callback_data: callbackData(action, id) });
+
+export function approvalKeyboard(runId: string, draftId: string, appUrl: string, text = '') {
+  const skip: TgButton = { text: 'Skip', callback_data: callbackData('skip', runId) };
+  const edit = appButton('Edit', appUrl, `/studio/${draftId}`);
   const rows: TgButton[][] = [
     [{ text: 'Approve', callback_data: callbackData('ok', runId) }, { text: 'In 1 hour', callback_data: callbackData('later', runId) }],
-    [{ text: 'Regenerate', callback_data: callbackData('re', runId) }, { text: 'Skip', callback_data: callbackData('skip', runId) }],
+    [copyButton(text, 'cp', runId), { text: 'Regenerate', callback_data: callbackData('re', runId) }, { text: 'Unslop', callback_data: callbackData('un', runId) }],
+    edit ? [edit, skip] : [skip],
+  ];
+  return { inline_keyboard: rows };
+}
+
+/** Under a post in the user's own chat. */
+export function postKeyboard(postId: string, draftId: string, appUrl: string, text: string) {
+  const rows: TgButton[][] = [
+    [copyButton(text, 'pc', postId), { text: 'Regenerate', callback_data: callbackData('pr', postId) }, { text: 'Unslop', callback_data: callbackData('pu', postId) }],
   ];
   const edit = appButton('Edit', appUrl, `/studio/${draftId}`);
   if (edit) rows.push([edit]);

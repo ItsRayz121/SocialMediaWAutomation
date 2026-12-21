@@ -2,8 +2,9 @@ import { Hono } from 'hono';
 import { validateRule, type RuleInput } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
 import {
-  approveRun, closeRunMessage, regenerateRun, ruleOut, runOut, skipRun, type Decision, type RuleRow, type RunRow,
+  approveRun, closeRunMessage, regenerateRun, ruleOut, runOut, runStory, skipRun, type Decision, type RuleRow, type RunRow,
 } from '../data/automation';
+import { flowOf } from '../data/flow';
 import { allow } from '../data/rate-limit';
 import { newId, now } from '../ids';
 import { resolvePrompt } from './studio';
@@ -95,6 +96,22 @@ automations.post('/automations/:id/enabled', async (c) => {
 automations.delete('/automations/:id', async (c) => {
   const res = await c.env.DB.prepare('DELETE FROM rule WHERE id = ? AND workspace_id = ?').bind(c.req.param('id'), c.var.workspaceId).run();
   return res.meta.changes ? c.body(null, 204) : c.json({ error: 'Not found' }, 404);
+});
+
+// My flow, live: what each step of this rule holds right now. The page asks again every 30 s while it is visible.
+automations.get('/automations/:id/flow', async (c) => {
+  const rule = await getRule(c.env, c.var.workspaceId, c.req.param('id'));
+  if (!rule) return c.json({ error: 'Not found' }, 404);
+  return c.json(await flowOf(c.env, rule));
+});
+
+// "Write it" on a story the rule didn't pick.
+automations.post('/automations/:id/stories/:item', async (c) => {
+  const ws = c.var.workspaceId;
+  const rule = await getRule(c.env, ws, c.req.param('id'));
+  if (!rule) return c.json({ error: 'Not found' }, 404);
+  const d = await runStory(c.env, ws, rule, c.req.param('item'));
+  return d.ok ? c.json({ text: d.text }) : c.json({ error: d.error }, 400);
 });
 
 automations.post('/automations/runs/:id/:action', async (c) => {

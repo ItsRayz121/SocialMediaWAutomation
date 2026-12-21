@@ -1,43 +1,25 @@
-import { ArrowDown, Filter, ImagePlus, Newspaper, PenLine, Radio, UserCheck, Wand2, Zap, type LucideIcon } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowDown, ChevronDown } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import { stepsFor, type FlowData, type StepId } from '../components/FlowSteps';
 import { HelpTip } from '../components/HelpTip';
-import { api, type Channel, type MySource, type Prompt, type Rule, type TelegramStatus } from '../lib/api';
+import { useToast } from '../components/Toast';
+import { api, type Channel, type FlowLive, type FlowStory, type MySource, type Prompt, type Rule, type TelegramStatus } from '../lib/api';
 
-type Data = { rules: Rule[]; sources: MySource[]; channels: Channel[]; prompts: Prompt[]; telegram: boolean };
-type Step = { icon: LucideIcon; title: string; detail: ReactNode; to: string; off?: boolean; you?: boolean };
+/** How often the page asks for fresh numbers. It only asks while it is on screen. */
+const REFRESH_MS = 30_000;
 
-const time = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-const some = (names: string[], n = 3) => (names.length > n ? `${names.slice(0, n).join(', ')} +${names.length - n}` : names.join(', '));
-
-function stepsFor(rule: Rule, d: Data): Step[] {
-  const sources = rule.sourceIds.length ? d.sources.filter((s) => rule.sourceIds.includes(s.id)) : d.sources;
-  const channels = d.channels.filter((c) => rule.channelIds.includes(c.id));
-  const auto = rule.mode === 'auto';
-  return [
-    { icon: Newspaper, title: 'New story arrives', detail: sources.length ? some(sources.map((s) => s.label)) : 'No source yet', to: '/sources', off: !sources.length },
-    {
-      icon: Filter, title: 'Words match', to: '/automations',
-      detail: <>{rule.include.length ? some(rule.include, 5) : 'Any story'}{rule.exclude.length > 0 && <> · skips {some(rule.exclude)}</>}</>,
-    },
-    { icon: PenLine, title: 'Post is written', detail: `${d.prompts.find((p) => p.id === rule.promptId)?.name ?? 'Your prompt'} · up to ${rule.dailyCap} a day`, to: '/prompts' },
-    { icon: Wand2, title: 'Unslop', detail: rule.unslop ? 'Rewrites text that reads like AI' : 'Off', to: '/automations', off: !rule.unslop },
-    { icon: ImagePlus, title: 'Image', detail: !rule.image ? 'Off' : rule.imageFrom === 'site' ? 'The story’s own picture' : 'Drawn by your AI image model', to: '/automations', off: !rule.image },
-    auto
-      ? { icon: Zap, title: 'Autopilot', detail: `Nothing to tap. Asks you only if slop is over ${rule.maxSlop} or the text is too long`, to: '/automations' }
-      : { icon: UserCheck, title: 'You approve', detail: d.telegram ? 'One tap in Telegram, or in Automations' : 'In Automations. Link Telegram to approve there', to: d.telegram ? '/automations' : '/settings', you: true },
-    {
-      icon: Radio, title: 'It is posted', to: '/channels', off: !channels.length,
-      detail: <>{channels.length ? some(channels.map((c) => c.label)) : 'No channel yet'}{rule.quiet && <> · quiet {time(rule.quiet.start)}–{time(rule.quiet.end)}</>}</>,
-    },
-  ];
-}
-
-/** The user's own pipeline, top to bottom, read from their rules. */
+/** The user's own pipeline, top to bottom: the settings of each step, and what is in it right now. */
 export function Flow() {
-  const [d, setD] = useState<Data | null>(null);
+  const toast = useToast();
+  const [d, setD] = useState<FlowData | null>(null);
   const [failed, setFailed] = useState(false);
   const [picked, setPicked] = useState('');
+  const [live, setLive] = useState<Record<string, FlowLive>>({});
+  const [stale, setStale] = useState(false);
+  // Words match is where stories stop most often, so it starts open.
+  const [open, setOpen] = useState<StepId[]>(['words']);
+  const [writing, setWriting] = useState<string | null>(null);
   useEffect(() => {
     Promise.all([
       api<{ rules: Rule[] }>('/api/automations'), api<{ sources: MySource[] }>('/api/sources'), api<{ channels: Channel[] }>('/api/channels'),
@@ -46,11 +28,45 @@ export function Flow() {
       .catch(() => setFailed(true));
   }, []);
 
-  const rule = d?.rules.find((r) => r.id === picked) ?? d?.rules[0];
+  const ruleId = (d?.rules.find((r) => r.id === picked) ?? d?.rules[0])?.id;
+  const refresh = useCallback(async (id: string) => {
+    try {
+      const next = await api<FlowLive>(`/api/automations/${id}/flow`);
+      setLive((all) => ({ ...all, [id]: next }));
+      setStale(false);
+    } catch {
+      setStale(true); // keep the last numbers on screen and try again
+    }
+  }, []);
+  useEffect(() => {
+    if (!ruleId) return;
+    const tick = () => { if (!document.hidden) void refresh(ruleId); };
+    tick();
+    const timer = setInterval(tick, REFRESH_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, [ruleId, refresh]);
+
+  const now = (ruleId && live[ruleId]) || null;
+  const rule = now?.rule ?? d?.rules.find((r) => r.id === ruleId);
+
+  async function write(s: FlowStory) {
+    if (!ruleId) return;
+    setWriting(s.id);
+    try {
+      toast((await api<{ text: string }>(`/api/automations/${ruleId}/stories/${encodeURIComponent(s.id)}`, { method: 'POST', json: {} })).text);
+      setOpen((o) => (o.includes('write') ? o : [...o, 'write']));
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+    await refresh(ruleId);
+    setWriting(null);
+  }
+
   return (
     <>
       <div className="page-head">
-        <h1>My flow<HelpTip label="My flow">What happens to a story, from your sources to your channels. Tap a step to change it. <Link to="/help/guides/automation-flow">Full guide</Link></HelpTip></h1>
+        <h1>My flow<HelpTip label="My flow">Your stories from the last 24 hours, step by step. It updates by itself while open. Tap a step to see what is in it. Write it turns any story into a post. <Link to="/help/guides/automation-flow">Full guide</Link></HelpTip></h1>
       </div>
       {failed ? <div className="panel empty"><p className="muted">Could not load. Reload to try again.</p></div>
         : !d ? <div className="panel empty muted" aria-busy="true">Loading…</div>
@@ -70,16 +86,26 @@ export function Flow() {
             {(!rule.enabled || rule.pausedReason) && (
               <Link className="notice" to="/automations"><span>{rule.pausedReason ? `Paused: ${rule.pausedReason}` : `${rule.name} is off`}</span></Link>
             )}
+            <p className="small muted flow-live">{stale ? 'Can’t refresh. Trying again.' : 'Live · last 24 hours'}</p>
             <ol className="flow">
-              {stepsFor(rule, d).map((s, i) => {
+              {stepsFor(rule, d, now, write, writing).map((s, i) => {
                 const Icon = s.icon;
+                const shown = open.includes(s.id);
                 return (
-                  <li key={s.title}>
+                  <li key={s.id}>
                     {i > 0 && <ArrowDown aria-hidden className="flow-arrow" />}
-                    <Link to={s.to} className={`step flow-step${s.off ? ' off' : ''}${s.you ? ' you' : ''}`}>
-                      <Icon aria-hidden />
-                      <span className="flow-text"><strong>{s.title}</strong><span className="small muted">{s.detail}</span></span>
-                    </Link>
+                    <div className={`flow-card${s.off ? ' off' : ''}${s.you ? ' you' : ''}`}>
+                      <button className="step flow-step" aria-expanded={shown} aria-controls={`flow-${s.id}`} onClick={() => setOpen(shown ? open.filter((x) => x !== s.id) : [...open, s.id])}>
+                        <Icon aria-hidden />
+                        <span className="flow-text"><strong>{s.title}</strong><span className="small muted">{s.detail}</span></span>
+                        {s.count && <span className={`flow-count num${s.tone ? ` ${s.tone}` : ''}`}>{s.count}</span>}
+                        <ChevronDown aria-hidden className="step-chev" />
+                      </button>
+                      <div className="flow-body" id={`flow-${s.id}`} hidden={!shown}>
+                        {s.body || <p className="small muted">{now ? 'Nothing here in the last 24 hours' : 'Loading…'}</p>}
+                        <Link className="small" to={s.to}>Change: {s.change}</Link>
+                      </div>
+                    </div>
                   </li>
                 );
               })}

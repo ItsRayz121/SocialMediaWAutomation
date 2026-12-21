@@ -169,6 +169,13 @@ Phase 8 (so far):
   - Studio: delete is on the drafts list. Help topics are tiles on phones and tablets.
   - Migration 0015. The bot's menu updates itself on the next automation tick after a deploy.
 
+- **Live My flow, buttons in Telegram (Dec 21).** No migration.
+  - Why Inbox stories got no draft: the Inbox shows every story, a rule takes only new stories with its match words. The live rule wanted "crypto" and none of the 6 stories since it was made had that word.
+  - `/flow` shows each step's stories, runs and posts of the last 24 hours (`GET /api/automations/:id/flow`, `data/flow.ts`), with why a story was passed over. It asks again every 30 s while on screen (at most ~120 requests an hour per open page). "Write it" puts any story through the rule (`POST /api/automations/:id/stories/:item`); the daily limit still applies.
+  - Telegram: waiting drafts have Copy and Unslop too; posts in the user's own chat have Copy, Regenerate, Unslop and Edit (`data/inbox-post.ts`). The message changes in place and keeps its picture. Text over 256 characters is sent back as a tap-to-copy block (Telegram's limit for copy buttons). Never on public channels.
+  - A run now keeps why it has no image. Some sites (CryptoPotato) block automated visitors, so "From story" finds nothing there.
+  - GitHub runs the hourly fetch late: every 3.5 to 7 hours in practice (Dec 19-21).
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

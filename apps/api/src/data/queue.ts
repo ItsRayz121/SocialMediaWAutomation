@@ -1,12 +1,12 @@
 import {
-  CHANNEL_KINDS, countFor, PLATFORMS, PublishError, publishTo, retryKeyboard, stockHostAllowed, publishText,
+  CHANNEL_KINDS, countFor, PLATFORMS, postKeyboard, PublishError, publishTo, retryKeyboard, stockHostAllowed, publishText,
   type ChannelKind, type PlatformId, type PublishImage, type StockProviderId,
 } from '@autopilot/core';
 import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { safeFetch } from './fetch';
 import { fetchSource, recordResult, type SourceRow } from './sources';
-import { notify } from './telegram';
+import { appUrl, notify } from './telegram';
 import { freshSecret, signedMediaUrl, takeSharedQuota, watchExpiry } from './oauth';
 
 export const MAX_QUEUED = 500;
@@ -43,10 +43,10 @@ export const postOut = (r: PostRow & { channel_label?: string; channel_kind?: st
 
 export const errText = (e: unknown) => (e instanceof PublishError ? e.message : 'Could not reach the service.');
 
-interface MediaRow { id: string; kind: string; mime: string; url: string | null; alt: string; provider: string | null; attribution: string }
+export interface MediaRow { id: string; kind: string; mime: string; url: string | null; alt: string; provider: string | null; attribution: string }
 
 /** Stock credit goes into the text when the licence asks for it and it fits. */
-function withCredits(text: string, platform: PlatformId, media: MediaRow[]): string {
+export function withCredits(text: string, platform: PlatformId, media: MediaRow[]): string {
   const lines = media
     .filter((m) => m.provider === 'web' || (m.kind === 'stock' && ['openverse', 'wikimedia', 'unsplash'].includes(m.provider ?? '') && !/CC0|Public domain/i.test(m.attribution)))
     .map((m) => m.attribution);
@@ -125,6 +125,13 @@ async function imagesFor(env: Env, ws: string, kind: ChannelKind, mediaIds: stri
   return out;
 }
 
+/** The user's own chat with the Quilark bot: posts there carry buttons. Never on a public channel or group. */
+export function isInbox(ch: Pick<ChannelRow, 'kind' | 'config_json'>) {
+  if (ch.kind !== 'telegram') return false;
+  const c = JSON.parse(ch.config_json) as Record<string, string>;
+  return c.via === 'app' && !!c.chatId && c.chatId === c.owner;
+}
+
 export async function sendPost(env: Env, p: PostRow): Promise<'sent' | 'retry' | 'failed'> {
   const t = now();
   const ch = await env.DB.prepare('SELECT * FROM channel WHERE id = ? AND workspace_id = ?').bind(p.channel_id, p.workspace_id).first<ChannelRow>();
@@ -137,7 +144,9 @@ export async function sendPost(env: Env, p: PostRow): Promise<'sent' | 'retry' |
     giveBack = await takeSharedQuota(env, ch);
     const secret = await freshSecret(env, ch);
     const images = await imagesFor(env, p.workspace_id, ch.kind, JSON.parse(p.media_json));
-    const r = await publishTo(ch.kind, JSON.parse(ch.config_json), secret, { id: p.id, text: p.text, images });
+    const r = await publishTo(ch.kind, JSON.parse(ch.config_json), secret, {
+      id: p.id, text: p.text, images, ...(isInbox(ch) && { buttons: postKeyboard(p.id, p.draft_id, appUrl(env), p.text) }),
+    });
     giveBack = null;
     await env.DB.batch([
       env.DB.prepare("UPDATE post SET status = 'sent', attempts = attempts + 1, result_url = ?, error = NULL, updated_at = ? WHERE id = ?").bind(r.url ?? null, now(), p.id),

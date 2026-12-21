@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
-import { menuKeyboard, parseCallback, parseStart, tgCall, verifyInitData } from '@autopilot/core';
+import { menuKeyboard, parseCallback, POST_ACTIONS, parseStart, tgCall, verifyInitData } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
-import { approveRun, regenerateRun, skipRun, type Decision } from '../data/automation';
+import { approveRun, regenerateRun, runText, skipRun, unslopRun, type Decision } from '../data/automation';
+import { rewritePost } from '../data/inbox-post';
 import { retryPost } from '../data/queue';
 import { allow } from '../data/rate-limit';
 import { audit } from '../data/audit';
@@ -148,7 +149,7 @@ async function handleCallback(c: Context<AppEnv>, cq: any) {
   const chatId = cq?.message?.chat?.id;
   const messageId = cq?.message?.message_id;
   if (!parsed || chatId === undefined) return answer('Unknown button.');
-  const table = parsed.action === 'retry' ? 'post' : 'automation_run';
+  const table = POST_ACTIONS.has(parsed.action) ? 'post' : 'automation_run';
   const owner = await env.DB.prepare(`SELECT workspace_id FROM ${table} WHERE id = ?`).bind(parsed.id).first<{ workspace_id: string }>();
   const link = owner ? await linkedChat(env, owner.workspace_id) : null;
   // Only the chat linked to that workspace may act on it.
@@ -161,9 +162,26 @@ async function handleCallback(c: Context<AppEnv>, cq: any) {
     await answer('Retrying…');
     return later(c, retryPost(env, ws, parsed.id).then((r) => close(!r ? 'Already handled.' : r.outcome === 'sent' ? 'Sent.' : r.outcome === 'retry' ? 'Will retry soon.' : 'Failed again.')));
   }
-  if (parsed.action === 're') {
-    await answer('Rewriting…');
-    return later(c, regenerateRun(env, ws, parsed.id).then((d) => (d.ok ? close('Rewritten. See the new version below.') : reply(env, chatId, d.error))));
+  if (parsed.action === 'cp' || parsed.action === 'pc') {
+    const text = parsed.action === 'cp' ? await runText(env, ws, parsed.id)
+      : (await env.DB.prepare('SELECT text FROM post WHERE id = ?').bind(parsed.id).first<{ text: string }>())?.text;
+    if (!text) return answer('That text is gone.');
+    await answer('Tap the text below to copy it.');
+    // A "pre" entity makes Telegram copy the whole block on tap. Offsets count UTF-16 units, like JS string length.
+    const body = text.slice(0, 4096);
+    return tgCall(env.TG_BOT_TOKEN!, 'sendMessage', { chat_id: chatId, text: body, entities: [{ type: 'pre', offset: 0, length: body.length }], link_preview_options: { is_disabled: true } }).catch(() => null);
+  }
+  if (parsed.action !== 'ok' && parsed.action !== 'later' && parsed.action !== 'skip') {
+    // The rest write with AI. One at a time per message, so a double tap costs one call.
+    if (!(await allow(env, `tgre:${parsed.id}`, 1, 15_000))) return answer('Still working on it…');
+    if (!(await allow(env, `gen:${ws}`, 20, 60_000))) return answer('Too many requests. Try again in a minute.');
+    await answer(parsed.action === 'un' || parsed.action === 'pu' ? 'Unslopping…' : 'Rewriting…');
+    if (parsed.action === 'pr' || parsed.action === 'pu') {
+      const msg = { chatId, messageId, photo: Array.isArray(cq.message?.photo) };
+      return later(c, rewritePost(env, ws, parsed.id, parsed.action === 'pr' ? 'regenerate' : 'unslop', msg).then((error) => (error ? reply(env, chatId, error) : null)));
+    }
+    const work = parsed.action === 're' ? regenerateRun(env, ws, parsed.id) : unslopRun(env, ws, parsed.id);
+    return later(c, work.then((d) => (d.ok ? close('Rewritten. See the new version below.') : reply(env, chatId, d.error))));
   }
   const d: Decision = parsed.action === 'skip' ? await skipRun(env, ws, parsed.id) : await approveRun(env, ws, parsed.id, parsed.action === 'later' ? 3_600_000 : 0);
   await answer(d.ok ? d.text : d.error);

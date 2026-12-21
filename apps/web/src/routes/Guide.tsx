@@ -244,17 +244,17 @@ function AutomationFlow() {
         <h2>The flow</h2>
         <ol className="guide-steps">
           <li><b>New stories arrive.</b> Your sources are checked about once an hour. Stories land in the Inbox.</li>
-          <li><b>A rule matches.</b> Each rule watches its sources for its match words and skips its skip words. It only reacts to stories that arrive after you create it or turn it back on.</li>
+          <li><b>A rule matches.</b> Each rule watches its sources for its match words and skips its skip words. It only reacts to stories that arrive after you create it or turn it back on. To use any other story, open <b>My flow</b> › Words match and tap <b>Write it</b>.</li>
           <li><b>Write.</b> Every five minutes, one matched story is drafted for each network in the rule, with the rule’s prompt and your Write models.</li>
           <li><b>Unslop</b> (if on). Drafts that score above 0 are rewritten and kept only if they get better and still fit.</li>
           <li><b>Image</b> (if on). About five minutes later, the story’s own picture is attached, or one is drawn with your image model.</li>
           <li><b>Ask me or Autopilot.</b>
             <ul>
-              <li><b>Ask me:</b> the post arrives in your Telegram chat with the {SITE.name} bot (and in Automations) with buttons: Approve, In 1 hour, Regenerate (up to 3 times), Skip, and Edit to open it in Studio.</li>
+              <li><b>Ask me:</b> the post arrives in your Telegram chat with the {SITE.name} bot (and in Automations) with buttons: Approve, In 1 hour, Copy, Regenerate (up to 3 times), Unslop, Skip, and Edit to open it in Studio.</li>
               <li><b>Autopilot:</b> it posts by itself if the slop score is at or under your limit and every version fits. Otherwise it asks you, with the reason.</li>
             </ul>
           </li>
-          <li><b>Post.</b> Queued posts go out within five minutes, outside your quiet hours. Failed ones retry after 2, 10 and 30 minutes, then you get a message with a Retry button.</li>
+          <li><b>Post.</b> Queued posts go out within five minutes, outside your quiet hours. Failed ones retry after 2, 10 and 30 minutes, then you get a message with a Retry button. Posts in your Telegram inbox have Copy, Regenerate and Unslop under them.</li>
         </ol>
       </section>
       <section className="help-topic">
