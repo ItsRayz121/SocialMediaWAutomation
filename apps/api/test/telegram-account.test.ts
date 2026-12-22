@@ -105,6 +105,27 @@ describe('adding an email', () => {
     expect((await post('/api/account/email', s.cookie, { email: 'x@example.com', password: 'correct-horse-battery' })).status).toBe(409);
   });
 
+  it('menu: Latest post resends the newest post clean, Post now explains what is missing', async () => {
+    const stranger = person();
+    await tap(stranger, 'last:menu');
+    expect(texts.at(-1)).toBe('Send /start first.');
+    const id = person();
+    await say(id, '/start');
+    await tap(id, 'now:menu');
+    expect(texts.at(-1)).toContain('Turn on an automation first');
+    await tap(id, 'last:menu');
+    expect(texts.at(-1)).toBe('No posts yet. Tap Post now.');
+    const ch = (await env.DB.prepare("SELECT c.id, c.workspace_id FROM channel c JOIN tg_link l ON l.workspace_id = c.workspace_id WHERE l.chat_id = ? AND c.kind = 'telegram'").bind(String(id)).first<{ id: string; workspace_id: string }>())!;
+    const t = Date.now();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO draft (id, workspace_id, title, source_url, created_at, updated_at) VALUES ('dr_menu1', ?, 'T', 'https://news.example/a', ?, ?)").bind(ch.workspace_id, t, t),
+      env.DB.prepare("INSERT INTO post (id, workspace_id, draft_id, channel_id, platform, text, scheduled_at, next_at, status, created_at, updated_at) VALUES ('po_menu1', ?, 'dr_menu1', ?, 'telegram', ?, ?, ?, 'sent', ?, ?)")
+        .bind(ch.workspace_id, ch.id, 'Big news today.\n\nRead more: https://news.example/a', t, t, t, t),
+    ]);
+    await tap(id, 'last:menu');
+    expect(texts.at(-1)).toBe('Big news today.');
+  });
+
   it('makes Unlink remove Telegram sign-in and other sessions, keeping this one', async () => {
     const id = person();
     const [s, other] = [await open(id), await open(id)];

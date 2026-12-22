@@ -54,6 +54,24 @@ describe('built-in free model', () => {
     expect(t.error).toContain('busy');
   });
 
+  it('asks Gemma without thinking, falls back once on an empty answer, and never charges for nothing', async () => {
+    const { cookie } = await signUp();
+    const gen = (c: (p: string, b?: any) => Promise<Response>) => c('/api/generate-test', { method: 'POST', cookie, body: JSON.stringify({ step: 'draft', prompt: 'hi' }) } as any);
+    const one = withAi((model) => ({ choices: [{ message: { content: model.includes('llama') ? 'From Llama.' : '' } }] }));
+    const r: any = await (await gen(one.call as any)).json();
+    expect(r.text).toBe('From Llama.');
+    expect(one.calls[0]!.input.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(one.calls[1]!.model).toContain('llama');
+    expect(one.calls[1]!.input.chat_template_kwargs).toBeUndefined();
+
+    const none = withAi(() => ({ choices: [{ message: { content: '' } }] }));
+    const before: any = await (await none.call('/api/platform-ai', { cookie })).json();
+    const e = await gen(none.call as any);
+    expect(((await e.json()) as any).error).toContain('busy');
+    const after: any = await (await none.call('/api/platform-ai', { cookie })).json();
+    expect(after.used.text).toBe(before.used.text);
+  });
+
   it('makes an image with the free model when no image key is set', async () => {
     const { cookie } = await signUp();
     const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(32).fill(0)));

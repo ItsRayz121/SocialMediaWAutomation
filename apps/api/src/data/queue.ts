@@ -1,5 +1,5 @@
 import {
-  CHANNEL_KINDS, countFor, PLATFORMS, postKeyboard, PublishError, publishTo, retryKeyboard, sniffImage, stockHostAllowed, publishText,
+  CHANNEL_KINDS, chatText, countFor, PLATFORMS, postKeyboard, PublishError, publishTo, retryKeyboard, sniffImage, stockHostAllowed, publishText,
   type ChannelKind, type PlatformId, type PublishImage, type StockProviderId,
 } from '@autopilot/core';
 import type { Env } from '../env';
@@ -128,6 +128,24 @@ async function imagesFor(env: Env, ws: string, kind: ChannelKind, mediaIds: stri
   return out;
 }
 
+/** Menu › Latest post: the newest post sent to this chat, again, as it first looked. False when there is none. */
+export async function resendLatest(env: Env, workspaceIds: string[], chatId: string): Promise<boolean> {
+  if (!workspaceIds.length) return false;
+  const { results } = await env.DB.prepare(
+    `SELECT p.*, c.kind, c.config_json FROM post p JOIN channel c ON c.id = p.channel_id
+     WHERE p.workspace_id IN (${workspaceIds.map(() => '?').join(',')}) AND p.status = 'sent' AND c.kind = 'telegram' ORDER BY p.updated_at DESC LIMIT 20`,
+  ).bind(...workspaceIds).all<PostRow & Pick<ChannelRow, 'kind' | 'config_json'>>();
+  const p = results.find((r) => isInbox(r) && JSON.parse(r.config_json).chatId === chatId);
+  if (!p) return false;
+  const story = await env.DB.prepare('SELECT source_url AS url FROM draft WHERE id = ?').bind(p.draft_id).first<{ url: string | null }>();
+  const text = chatText(p.text) || p.text;
+  await publishTo('telegram', { chatId }, env.TG_BOT_TOKEN!, {
+    id: p.id, text, images: await imagesFor(env, p.workspace_id, 'telegram', JSON.parse(p.media_json)),
+    buttons: postKeyboard(p.id, p.draft_id, appUrl(env), text, story?.url),
+  });
+  return true;
+}
+
 /** The user's own chat with the Quilark bot: posts there carry buttons. Never on a public channel or group. */
 export function isInbox(ch: Pick<ChannelRow, 'kind' | 'config_json'>) {
   if (ch.kind !== 'telegram') return false;
@@ -150,7 +168,7 @@ export async function sendPost(env: Env, p: PostRow): Promise<'sent' | 'retry' |
     const inbox = isInbox(ch);
     const story = inbox ? await env.DB.prepare('SELECT source_url AS url FROM draft WHERE id = ?').bind(p.draft_id).first<{ url: string | null }>() : null;
     const r = await publishTo(ch.kind, JSON.parse(ch.config_json), secret, {
-      id: p.id, text: p.text, images, ...(inbox && { buttons: postKeyboard(p.id, p.draft_id, appUrl(env), p.text, story?.url) }),
+      id: p.id, text: inbox ? chatText(p.text) || p.text : p.text, images, ...(inbox && { buttons: postKeyboard(p.id, p.draft_id, appUrl(env), chatText(p.text) || p.text, story?.url) }),
     });
     giveBack = null;
     await env.DB.batch([

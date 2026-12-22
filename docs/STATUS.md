@@ -206,6 +206,8 @@ Phase 8 (so far):
   - `/start CODE` changes nothing: the bot shows the masked email and waits for Connect (`link:CODE`) or No (`nolink:CODE`). Codes from an account with no email work only for its own Telegram person.
   - Email is proven with a typed 6-digit code (`data/email-code.ts`: 10 min, one use, 10 tries and 5 sends an hour), never a link, so nobody can confirm a stranger's account by tapping. With email on, Add email stores nothing until the code is right. With it off, addresses stay unconfirmed and `ADMIN_EMAIL` is refused.
   - A password reset removes Telegram sign-in and link and all sessions, and marks the address confirmed.
+- Dec 22: Telegram chat posts and drafts show and copy only the words (`chatText`: no links, no image credits); Read story carries the link. Bot menu is now Latest post (resends the newest chat post) and Post now (writes the newest matched story at once, inside the daily limit); the app opens from the Open button beside the message box.
+- Dec 22, bot went quiet: Gemma 4's thinking used the whole token budget and returned nothing, three times, which paused a rule. Now Gemma runs with `chat_template_kwargs.enable_thinking: false` (measured live: 66 output tokens instead of 582, ~5 Neurons instead of 19), an empty answer tries Llama 3.1 8B once, and a still-empty answer is refunded and counts as busy (never pauses a rule). Separately, "Daily limit of 3 reached" runs are the rule's own posts-per-day setting, not a fault.
 
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).

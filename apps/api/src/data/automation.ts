@@ -171,7 +171,7 @@ async function noteFailure(env: Env, rule: RuleRow, reason: string) {
 }
 
 async function sendApproval(env: Env, run: RunRow, rule: RuleRow, d: { title: string; text: string; slop: number; platforms: PlatformId[]; url: string | null; note?: string }) {
-  const msgId = await notify(env, rule.workspace_id, approvalText({ rule: rule.name, ...d }), approvalKeyboard(run.id, run.draft_id!, appUrl(env), d.text));
+  const msgId = await notify(env, rule.workspace_id, approvalText({ rule: rule.name, ...d }), approvalKeyboard(run.id, run.draft_id!, appUrl(env), d.text, d.url));
   if (msgId) await setRun(env, run.id, { tg_message_id: msgId }).run();
 }
 
@@ -512,6 +512,34 @@ export async function runStory(env: Env, ws: string, rule: RuleRow, itemId: stri
        WHERE automation_run.draft_id IS NULL AND automation_run.status IN ('capped', 'failed', 'skipped') RETURNING id`,
   ).bind(newId('ar'), ws, rule.id, itemId, item.title.slice(0, 200), t).first();
   return row ? { ok: true, text: 'Picked. It gets written within 5 minutes.' } : { ok: false, error: 'Already in your flow.' };
+}
+
+/**
+ * Menu › Post now: the newest story the automation matched but hasn't written (waiting, or held back earlier), written
+ * right away. The daily limit, mode and quiet hours still apply. `work` is the writing, to run after replying.
+ */
+export async function postNow(env: Env, ws: string): Promise<Decision & { work?: Promise<unknown> }> {
+  const rule = await env.DB.prepare('SELECT * FROM rule WHERE workspace_id = ? AND enabled = 1 ORDER BY updated_at DESC LIMIT 1').bind(ws).first<RuleRow>();
+  if (!rule) return { ok: false, error: 'Turn on an automation first: Open › Automations.' };
+  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND drafted_at > ?').bind(rule.id, now() - 86_400_000).first<{ n: number }>();
+  if ((used?.n ?? 0) >= rule.daily_cap) return { ok: false, error: `Daily limit of ${rule.daily_cap} reached. Raise it in Automations.` };
+  const pick = await env.DB.prepare(
+    `SELECT r.item_id, r.status FROM automation_run r JOIN item i ON i.id = r.item_id
+     WHERE r.rule_id = ? AND r.draft_id IS NULL AND r.status IN ('pending', 'capped', 'skipped', 'failed')
+       AND NOT EXISTS (SELECT 1 FROM draft d WHERE d.workspace_id = r.workspace_id AND d.item_id = r.item_id)
+     ORDER BY (r.status = 'pending') DESC, i.fetched_at DESC LIMIT 1`,
+  ).bind(rule.id).first<{ item_id: string; status: string }>();
+  if (!pick) return { ok: false, error: 'No new story yet. New ones arrive every few minutes.' };
+  // A waiting one is already counted; writing it checks the daily limit again (draftRun).
+  if (pick.status !== 'pending') {
+    const queued = await runStory(env, ws, rule, pick.item_id);
+    if (!queued.ok) return queued;
+  }
+  const t = now();
+  const claimed = await env.DB.prepare("UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE rule_id = ? AND item_id = ? AND status = 'pending' RETURNING *")
+    .bind(t, rule.id, pick.item_id).first<RunRow>();
+  if (!claimed) return { ok: false, error: 'It’s being written already.' };
+  return { ok: true, text: rule.mode === 'auto' ? 'Writing it now. It arrives here in a few minutes.' : 'Writing it now. The draft arrives here to approve.', work: draftRun(env, claimed).catch(() => null) };
 }
 
 /** Edits the Telegram message of a run once it's decided in the app, so stale buttons don't linger. */

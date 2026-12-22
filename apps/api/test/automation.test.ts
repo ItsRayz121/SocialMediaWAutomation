@@ -258,6 +258,26 @@ describe('automation cron', () => {
     expect(net.calls.some((c) => c.url.includes('groq'))).toBe(false);
   });
 
+  it('Post now in Telegram writes a waiting story at once, and keeps the daily limit', async () => {
+    const u = await setup();
+    await makeRule(u, { dailyCap: 2 });
+    const chat = await linkTelegram(u.cookie, 7_000_000 + Math.floor(Math.random() * 1e6));
+    await ingestItems(u.sourceId, [story('Robots one'), story('Robots two'), story('Robots three')]);
+    stubNet();
+    await runAutomation(env);
+    const tapNow = () => webhook({ callback_query: { id: 'q', data: 'now:menu', from: { id: chat }, message: { message_id: 9, chat: { id: chat, type: 'private' } } } });
+    let net = stubNet();
+    await tapNow();
+    expect(botCalls(net, 'answerCallbackQuery')[0]!.body.text).toContain('Writing it now');
+    expect(botCalls(net, 'sendMessage').map((c) => c.body.text).join()).toMatch(/New draft/);
+    const runs: any = await (await call('/api/automations', { cookie: u.cookie })).json();
+    expect(runs.runs.filter((r: any) => r.status === 'awaiting')).toHaveLength(2);
+    net = stubNet();
+    await tapNow();
+    expect(botCalls(net, 'answerCallbackQuery')[0]!.body.text).toContain('Daily limit of 2');
+    expect(net.calls.some((c) => c.url.includes('groq'))).toBe(false);
+  });
+
   it('pauses a rule after three drafting failures and says why', async () => {
     const u = await setup();
     const rule = await makeRule(u, { dailyCap: 10 });

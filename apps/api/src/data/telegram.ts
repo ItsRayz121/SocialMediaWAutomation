@@ -1,4 +1,4 @@
-import { menuKeyboard, tgCall } from '@autopilot/core';
+import { appButton, tgCall } from '@autopilot/core';
 import type { Env } from '../env';
 import { newId, now as nowMs } from '../ids';
 import { seal } from './vault';
@@ -87,7 +87,7 @@ export async function ensureWebhook(env: Env): Promise<boolean> {
       ],
     });
     // The button beside the message box opens the app inside Telegram.
-    if (menuKeyboard(appUrl(env))) await tgCall(env.TG_BOT_TOKEN!, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open', web_app: { url: `${appUrl(env)}/open` } } });
+    if (appButton('', appUrl(env))) await tgCall(env.TG_BOT_TOKEN!, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open', web_app: { url: `${appUrl(env)}/open` } } });
     await env.DB.prepare("INSERT INTO app_setting (key, value, updated_at) VALUES ('tg_webhook', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
       .bind(want, Date.now()).run();
     return true;

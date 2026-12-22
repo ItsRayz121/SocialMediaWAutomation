@@ -1,4 +1,4 @@
-import { countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, tgCall, type PlatformId } from '@autopilot/core';
+import { chatText, countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, tgCall, type PlatformId } from '@autopilot/core';
 import type { Env } from '../env';
 import { now } from '../ids';
 import { getStyle } from '../routes/studio';
@@ -56,13 +56,14 @@ export async function rewritePost(
   ]);
 
   const token = env.TG_BOT_TOKEN!;
-  const common = { chat_id: msg.chatId, reply_markup: postKeyboard(p.id, p.draft_id, appUrl(env), full, d.source_url) };
-  if (msg.messageId && (!msg.photo || full.length <= CAPTION_MAX)) {
+  const shown = chatText(full) || full;
+  const common = { chat_id: msg.chatId, reply_markup: postKeyboard(p.id, p.draft_id, appUrl(env), shown, d.source_url) };
+  if (msg.messageId && (!msg.photo || shown.length <= CAPTION_MAX)) {
     try {
-      await tgCall(token, msg.photo ? 'editMessageCaption' : 'editMessageText', { ...common, message_id: msg.messageId, ...(msg.photo ? { caption: full } : { text: full.slice(0, 4096) }) });
+      await tgCall(token, msg.photo ? 'editMessageCaption' : 'editMessageText', { ...common, message_id: msg.messageId, ...(msg.photo ? { caption: shown } : { text: shown.slice(0, 4096) }) });
       return null;
     } catch { /* too old or unchanged: send it as a new message */ }
   }
-  await tgCall(token, 'sendMessage', { ...common, text: full.slice(0, 4096) });
+  await tgCall(token, 'sendMessage', { ...common, text: shown.slice(0, 4096) });
   return null;
 }

@@ -43,13 +43,13 @@ async function linked() {
 }
 
 describe('bot menu', () => {
-  it('answers with buttons that open the app, never with /stop', async () => {
+  it('answers with the Latest post and Post now buttons, never with /stop', async () => {
     const u = await linked();
     const hello = calls.at(-1)!.body;
     expect(hello.text).toMatch(/^Linked to u1?.*•••@example\.com/);
     expect(hello.text).not.toContain('/stop');
-    const urls = hello.reply_markup.inline_keyboard.flat().map((b: any) => b.web_app.url);
-    expect(urls).toEqual(['https://quilark.example/open', 'https://quilark.example/open?to=%2Fautomations', 'https://quilark.example/open?to=%2Fstudio', 'https://quilark.example/open?to=%2Fsettings']);
+    // The app opens from the Open button beside the message box; the menu keeps the two chat actions.
+    expect(hello.reply_markup.inline_keyboard.flat()).toEqual([{ text: 'Latest post', callback_data: 'last:menu' }, { text: 'Post now', callback_data: 'now:menu' }]);
     await say(u.chat, 'hi');
     expect(calls.at(-1)!.body.text).toContain('Nothing needs you right now.');
     await say(chatId(), 'hi');

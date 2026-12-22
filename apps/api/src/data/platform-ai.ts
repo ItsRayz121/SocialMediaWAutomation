@@ -41,9 +41,10 @@ export const platformReady = (env: Env) => Boolean(env.AI);
 /** Bound and not paused by the admin (Admin › Switches). One small D1 read. */
 export const platformOn = async (env: Env) => Boolean(env.AI) && !(await getSwitch(env, 'free_ai_paused'));
 const paused = () => new ProviderError(503, `${PAUSED_MARK} right now. Add your own key in AI keys.`);
-// Gemma 4 reasons before it answers (375 output tokens for a one-line reply, measured live), and those tokens count
-// toward max_tokens. Below this floor a short limit can leave nothing for the answer.
-const REASONING_FLOOR = 1500;
+// Gemma 4 thinks before it answers, and those tokens count toward max_tokens: on long prompts it used them all and
+// returned nothing, which paused rules. With thinking off (measured live 2026-12-22) a post took 66 tokens instead
+// of 582, about 5 Neurons instead of 19.
+const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } };
 export const platformModels = (step: 'text' | 'image') => (step === 'image' ? PLATFORM_IMAGE : PLATFORM_TEXT);
 export const isPlatformModel = (step: 'text' | 'image', model: string) => platformModels(step).some((m) => m.id === model);
 
@@ -73,16 +74,28 @@ export async function platformText(env: Env, ws: string, req: GenerateRequest, m
     throw new ProviderError(429, `You’ve used today’s ${textCap} free drafts. They reset at 00:00 UTC, or add your own key in AI keys.`);
   }
   const messages = [...(req.system ? [{ role: 'system', content: req.system }] : []), { role: 'user', content: req.prompt }];
+  const ask = (model: string) => env.AI!.run(model, {
+    messages, max_tokens: Math.min(req.maxTokens ?? 1200, 2500), ...(req.temperature !== undefined && { temperature: req.temperature }),
+    ...(model.includes('gemma-4') && NO_THINKING),
+  } as any);
+  // Newer models answer in chat-completions shape, older ones as { response }.
+  const textOf = (r: any) => String(r?.choices?.[0]?.message?.content ?? r?.response ?? '').trim();
   let r: any;
+  let text = '';
   try {
-    r = await env.AI.run(req.model, { messages, max_tokens: Math.min(Math.max(req.maxTokens ?? 1200, REASONING_FLOOR), 2500), ...(req.temperature !== undefined && { temperature: req.temperature }) });
-  } catch {
-    await refund(env, `pf:text:${ws}`, DAY); // a refused call (allowance used, busy) shouldn't use up the user's daily drafts
+    r = await ask(req.model);
+    text = textOf(r);
+    // An empty answer once: the other free model, still one draft.
+    if (!text) {
+      r = await ask(PLATFORM_TEXT.find((m) => m.id !== req.model)!.id);
+      text = textOf(r);
+    }
+  } catch { /* refused (allowance used, busy): handled below */ }
+  if (!text) {
+    // Not the user's fault, so it doesn't use up their drafts, and "busy" never counts toward pausing a rule.
+    await refund(env, `pf:text:${ws}`, DAY);
     throw busy();
   }
-  // Newer models answer in chat-completions shape, older ones as { response }.
-  const text = String(r?.choices?.[0]?.message?.content ?? r?.response ?? '').trim();
-  if (!text) throw new ProviderError(502, 'The free model returned nothing. Try again.');
   const u = r?.usage;
   return u ? { text, usage: { input: Number(u.prompt_tokens) || 0, output: Number(u.completion_tokens) || 0 } } : { text };
 }

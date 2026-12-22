@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  localMinutes, nextAllowed, inQuiet, isTimeZone, validateRule, parseCallback, callbackData, approvalKeyboard, postKeyboard, approvalText,
+  localMinutes, nextAllowed, inQuiet, isTimeZone, validateRule, parseCallback, callbackData, approvalKeyboard, chatText, postKeyboard, approvalText,
   tgCall, TelegramError, parseStart, hhmm,
 } from '../src/index';
 
@@ -101,6 +101,7 @@ describe('telegram helpers', () => {
     expect(kb.inline_keyboard.flat().find((b: any) => b.text === 'Edit')).toMatchObject({ web_app: { url: 'https://app.example/open?to=%2Fstudio%2Fdr_1' } });
     const local = approvalKeyboard('ar_1', 'dr_1', 'http://localhost:8787');
     expect(local.inline_keyboard.flat().map((b: any) => b.text)).not.toContain('Edit');
+    expect(approvalKeyboard('ar_1', 'dr_1', 'https://app.example', 'x', 'https://s.example/a').inline_keyboard[2]!.map((b: any) => b.text)).toEqual(['Edit', 'Read story', 'Skip']);
   });
 
   it('copies short text straight from the button, and asks the bot for long text', () => {
@@ -118,6 +119,8 @@ describe('telegram helpers', () => {
     expect(t).toContain('Big story');
     expect(t).toContain('Slop 12');
     expect(t).toContain('X, Bluesky');
+    const s = approvalText({ rule: 'R', title: 'T', text: 'News here https://s.example/a', slop: 0, platforms: ['x'], url: 'https://s.example/a' });
+    expect(s).not.toContain('https://');
   });
 
   it('parses /start codes', () => {
@@ -142,5 +145,18 @@ describe('telegram helpers', () => {
   it('returns the result on success', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 9 } }))));
     expect(await tgCall(TG, 'sendMessage', { chat_id: 1, text: 'hi' })).toEqual({ message_id: 9 });
+  });
+});
+
+describe('chatText', () => {
+  it('drops links and image credits, keeps the words', () => {
+    const post = 'Bitcoin tops $100k.\n\nRead more: https://news.example/a?x=1\nETFs saw inflows (https://t.co/x).\n\nImage: news.example\nPhoto: Ann Lee / Unsplash (Unsplash License)';
+    expect(chatText(post)).toBe('Bitcoin tops $100k.\n\nETFs saw inflows.');
+    expect(chatText('Plain post, no links.')).toBe('Plain post, no links.');
+    expect(chatText('Image / Openverse (CC BY 4.0)')).toBe('');
+    expect(chatText('Line one www.site.com end\nImage: is a word here')).toBe('Line one end\nImage: is a word here');
+  });
+  it('copies the clean text from the Copy button', () => {
+    expect(postKeyboard('po_1', 'dr_1', 'https://app.example', 'Hi https://a.example').inline_keyboard[0]![0]!.copy_text).toEqual({ text: 'Hi' });
   });
 });

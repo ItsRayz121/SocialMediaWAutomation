@@ -1,9 +1,9 @@
 import { Hono, type Context } from 'hono';
-import { menuKeyboard, parseCallback, POST_ACTIONS, parseStart, tgCall, verifyInitData } from '@autopilot/core';
+import { chatText, menuKeyboard, MENU_ACTIONS, parseCallback, POST_ACTIONS, parseStart, tgCall, verifyInitData } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
-import { approveRun, regenerateRun, runText, skipRun, unslopRun, type Decision } from '../data/automation';
+import { approveRun, postNow, regenerateRun, runText, skipRun, unslopRun, type Decision } from '../data/automation';
 import { rewritePost } from '../data/inbox-post';
-import { retryPost } from '../data/queue';
+import { resendLatest, retryPost } from '../data/queue';
 import { allow } from '../data/rate-limit';
 import { audit } from '../data/audit';
 import { appUrl, botReady, closeMessage, linkChat, linkedChat, notify, setBlocked } from '../data/telegram';
@@ -229,6 +229,20 @@ async function handleCallback(c: Context<AppEnv>, cq: any) {
   const chatId = cq?.message?.chat?.id;
   const messageId = cq?.message?.message_id;
   if (!parsed || chatId === undefined) return answer('Unknown button.');
+  if (MENU_ACTIONS.has(parsed.action)) {
+    const { results } = await env.DB.prepare('SELECT workspace_id FROM tg_link WHERE chat_id = ?').bind(String(chatId)).all<{ workspace_id: string }>();
+    const spaces = results.map((r) => r.workspace_id);
+    if (!spaces.length) return answer('Send /start first.');
+    if (!(await allow(env, `tgmenu:${chatId}`, 10, 60_000))) return answer('Too many taps. Try again in a minute.');
+    if (parsed.action === 'last') {
+      await answer('Sending your latest post…');
+      return later(c, resendLatest(env, spaces, String(chatId)).then((sent) => (sent ? null : reply(env, chatId, 'No posts yet. Tap Post now.'))).catch(() => reply(env, chatId, 'Could not send it. Try again.')));
+    }
+    if (spaces.length > 1) return answer(MANY);
+    const d = await postNow(env, spaces[0]!);
+    await answer(d.ok ? d.text : d.error);
+    return d.work ? later(c, d.work) : undefined;
+  }
   const table = POST_ACTIONS.has(parsed.action) ? 'post' : 'automation_run';
   const owner = await env.DB.prepare(`SELECT workspace_id FROM ${table} WHERE id = ?`).bind(parsed.id).first<{ workspace_id: string }>();
   const link = owner ? await linkedChat(env, owner.workspace_id) : null;
@@ -243,8 +257,9 @@ async function handleCallback(c: Context<AppEnv>, cq: any) {
     return later(c, retryPost(env, ws, parsed.id).then((r) => close(!r ? 'Already handled.' : r.outcome === 'sent' ? 'Sent.' : r.outcome === 'retry' ? 'Will retry soon.' : 'Failed again.')));
   }
   if (parsed.action === 'cp' || parsed.action === 'pc') {
-    const text = parsed.action === 'cp' ? await runText(env, ws, parsed.id)
+    const raw = parsed.action === 'cp' ? await runText(env, ws, parsed.id)
       : (await env.DB.prepare('SELECT text FROM post WHERE id = ?').bind(parsed.id).first<{ text: string }>())?.text;
+    const text = raw && (chatText(raw) || raw);
     if (!text) return answer('That text is gone.');
     await answer('Tap the text below to copy it.');
     // A "pre" entity makes Telegram copy the whole block on tap. Offsets count UTF-16 units, like JS string length.
