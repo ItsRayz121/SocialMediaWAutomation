@@ -14,8 +14,9 @@ const BACKOFF_MIN = [2, 10, 30];
 const STUCK_MS = 10 * 60_000;
 // Free plan: 50 outside subrequests per invocation; D1 has its own 1,000 (checked live 2026-12-22). Worst post ≈ 10
 // outside calls (Bluesky with 4 stock images: 4 downloads, session, 4 uploads, post) + 1 for a failure alert, so 4 posts
-// + 1 keyed source (a few fetches) stay under 50.
-const PER_TICK = 4;
+// + 1 keyed source (a few fetches) stay under 50. CPU is the tighter limit: one send measured 42 ms live (free limit
+// 10 ms, tolerated so far), so 2 per tick (576 posts/day) until Workers Paid.
+const PER_TICK = 2;
 const KEYED_PER_TICK = 1;
 
 export interface ChannelRow {
