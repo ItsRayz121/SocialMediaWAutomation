@@ -75,7 +75,7 @@ const ids = (v: unknown, max: number) =>
 const int = (v: unknown, dflt: number) => (v === undefined || v === null || v === '' ? dflt : Number(v));
 const minute = (v: unknown) => (v === undefined || v === null || v === '' ? null : Number(v));
 
-/** The most a rule may write in 24 hours. The user picks the number; the automation cron writes one draft every 5 minutes for everyone. */
+/** The most a rule may write in 24 hours. The user picks the number; the automation cron writes one draft a minute for everyone. */
 export const MAX_DAILY_CAP = 50;
 
 export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: false; error: string } {

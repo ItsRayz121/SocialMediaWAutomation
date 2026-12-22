@@ -125,7 +125,8 @@ app.onError((err, c) => {
   return c.json({ error: 'Something went wrong' }, 500);
 });
 
-// Crons (wrangler.jsonc): the publisher on */5, automations on the minutes between. Each gets its own subrequest budget.
+// Crons (wrangler.jsonc): the publisher and automations each every minute, as separate triggers so each gets its own
+// CPU and subrequest budget.
 // Logs counts only, never post text or errors with data. Health runs hourly with its own budget. Each run first leaves
 // a heartbeat, so Admin and the health cron can tell when one stops.
 const scheduled: ExportedHandlerScheduledHandler<AppEnv['Bindings']> = (event, env, ctx) => {

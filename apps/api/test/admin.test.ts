@@ -84,6 +84,23 @@ describe('plans', () => {
   });
 });
 
+describe('priority', () => {
+  it('admin turns priority on for every workspace a user owns', async () => {
+    const boss = await asAdmin();
+    const u = await signUp();
+    const find = async () => ((await (await req(`/api/admin/users?q=${encodeURIComponent(u.email)}`, { cookie: boss })).json()) as any).users[0];
+    const before = await find();
+    expect(before.priority).toBe(false);
+    const put = (cookie: string, body: unknown) => req(`/api/admin/users/${before.id}/priority`, { method: 'PUT', cookie, body: JSON.stringify(body) });
+    expect((await put(u.cookie, { priority: true })).status).toBe(404);
+    expect((await put(boss, { priority: 'yes' })).status).toBe(400);
+    expect((await put(boss, { priority: true })).status).toBe(200);
+    expect((await find()).priority).toBe(true);
+    expect((await put(boss, { priority: false })).status).toBe(200);
+    expect((await find()).priority).toBe(false);
+  });
+});
+
 describe('shared sign-in apps', () => {
   it('lets a user sign in to X with Quilark’s app (PKCE), posts, and enforces the daily cap', async () => {
     const boss = await asAdmin();

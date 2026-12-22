@@ -19,7 +19,7 @@ interface SharedApp {
   id: string; name: string; console: string; setup: string; redirectUri: string; usedToday: number; channels: number;
   app: { clientId: string; masked: string; enabled: boolean; wsDailyCap: number; dailyCap: number } | null;
 }
-interface UserRow { id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; admin: boolean; plan: 'free' | 'pro' }
+interface UserRow { id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; admin: boolean; plan: 'free' | 'pro'; priority: boolean }
 
 const toMs = (v: string | number | null) => (v === null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
 const SWITCHES: { id: Switch; label: string; help: string }[] = [
@@ -290,6 +290,16 @@ function UsersPanel() {
     }
   }
 
+  async function setPriority(u: UserRow, priority: boolean) {
+    try {
+      await api(`/api/admin/users/${u.id}/priority`, { method: 'PUT', json: { priority } });
+      setUsers((list) => list?.map((x) => (x.id === u.id ? { ...x, priority } : x)) ?? null);
+      toast(priority ? `${u.email} goes first.` : `${u.email} waits in line.`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+  }
+
   async function remove() {
     if (!deleting) return;
     try {
@@ -304,13 +314,13 @@ function UsersPanel() {
 
   return (
     <section className="panel admin-card" aria-labelledby="h-users">
-      <h2 id="h-users">Users</h2>
+      <h2 id="h-users" className="row">Users <HelpTip label="Priority">Priority users get their stories written and posts sent first when the free plan is busy. Everyone else waits a little longer.</HelpTip></h2>
       <label className="field">
         <span className="sr-only">Search by email</span>
         <span className="search"><Search aria-hidden /><input className="input" type="search" placeholder="Search email" value={q} onChange={(e) => setQ(e.target.value)} autoCapitalize="off" spellCheck={false} /></span>
       </label>
       {!users ? <p className="muted" aria-busy="true">Loading…</p> : users.length === 0 ? <p className="muted">No users found.</p> : (
-        <ul className="list">
+        <ul className="list users-list">
           {users.map((u) => {
             const created = toMs(u.created);
             const seen = toMs(u.seen);
@@ -331,6 +341,7 @@ function UsersPanel() {
                     <option value="pro">Pro</option>
                   </select>
                 </label>
+                <button className="chip-btn" aria-pressed={u.priority} onClick={() => setPriority(u, !u.priority)} aria-label={`Priority for ${u.email}`}>Priority</button>
                 {!u.admin && <button className="btn btn-ghost btn-icon" onClick={() => { setDeleting(u); setConfirm(''); }} aria-label={`Delete ${u.email}`}><Trash2 aria-hidden /></button>}
               </li>
             );

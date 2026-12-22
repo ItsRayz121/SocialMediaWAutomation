@@ -148,10 +148,11 @@ admin.get('/users', async (c) => {
        (SELECT COUNT(*) FROM channel ch JOIN workspace w ON w.id = ch.workspace_id WHERE w.owner_id = u.id) AS channels,
        (SELECT COUNT(*) FROM post p JOIN workspace w ON w.id = p.workspace_id WHERE w.owner_id = u.id AND p.status = 'sent' AND p.updated_at > ?2) AS sent7d,
        (SELECT MAX(s.updatedAt) FROM session s WHERE s.userId = u.id) AS seen,
-       (SELECT CASE WHEN SUM(w.plan = 'pro') > 0 THEN 'pro' ELSE 'free' END FROM workspace w WHERE w.owner_id = u.id) AS plan
+       (SELECT CASE WHEN SUM(w.plan = 'pro') > 0 THEN 'pro' ELSE 'free' END FROM workspace w WHERE w.owner_id = u.id) AS plan,
+       (SELECT COALESCE(MAX(w.priority), 0) FROM workspace w WHERE w.owner_id = u.id) AS priority
      FROM "user" u WHERE (?1 = '' OR lower(u.email) LIKE '%' || ?1 || '%') ORDER BY u.createdAt DESC LIMIT 100`,
-  ).bind(q, now() - 7 * DAY).all<{ id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; plan: string }>();
-  return c.json({ users: results.map((u) => ({ ...u, admin: u.id === c.var.userId })) });
+  ).bind(q, now() - 7 * DAY).all<{ id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; plan: string; priority: number }>();
+  return c.json({ users: results.map((u) => ({ ...u, priority: u.priority > 0, admin: u.id === c.var.userId })) });
 });
 
 /** Sets the plan on every workspace the user owns. Billing can call the same update later. */
@@ -166,6 +167,20 @@ admin.put('/users/:id/plan', async (c) => {
     audit(c.env, c.var.workspaceId, c.var.userId, 'admin.user.plan', `${id}:${body.plan}`),
   ]);
   return c.json({ ok: true, plan: body.plan });
+});
+
+/** Priority on every workspace the user owns: their stories are written and their posts sent first when the crons are busy. */
+admin.put('/users/:id/priority', async (c) => {
+  const id = c.req.param('id');
+  const body: any = (await c.req.json().catch(() => null)) ?? {};
+  if (typeof body.priority !== 'boolean') return c.json({ error: 'Say on or off.' }, 400);
+  const user = await c.env.DB.prepare('SELECT id FROM "user" WHERE id = ?').bind(id).first();
+  if (!user) return c.json({ error: 'Not found' }, 404);
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE workspace SET priority = ? WHERE owner_id = ?').bind(body.priority ? 1 : 0, id),
+    audit(c.env, c.var.workspaceId, c.var.userId, 'admin.user.priority', `${id}:${body.priority ? 'on' : 'off'}`),
+  ]);
+  return c.json({ ok: true, priority: body.priority });
 });
 
 /** Deletes another account and its workspaces (same as the user's own Delete account). Type the email to confirm. */

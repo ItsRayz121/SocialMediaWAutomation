@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { env } from 'cloudflare:test';
 import app from '../src/index';
 import { call, connectSource, ingestItems, makePro, ORIGIN, signUp, sourceIdOf } from './helpers';
-import { runAutomation, TICK } from '../src/data/automation';
+import { runAutomation, scanRules, TICK } from '../src/data/automation';
 import { ensureWebhook } from '../src/data/telegram';
 import { runScheduled } from '../src/routes/publish';
 
@@ -509,6 +509,25 @@ describe('unslop and image switches', () => {
     expect((await runAutomation(env)).outcome).toBe('awaiting');
     const msg = botCalls(net, 'sendMessage').at(-1)!.body.text as string;
     expect(msg).toContain('No image: Set an image model with your own key in Models.');
+  });
+});
+
+describe('priority', () => {
+  it('writes a priority workspace’s story first, even when another waited longer', async () => {
+    const a = await setup();
+    const b = await setup();
+    const ruleA = await makeRule(a, { include: 'tapirs' });
+    const ruleB = await makeRule(b, { include: 'tapirs' });
+    await ingestItems(a.sourceId, [story('Tapirs one')]);
+    await scanRules(env);
+    const runOf = (ruleId: string) => env.DB.prepare('SELECT id, status FROM automation_run WHERE rule_id = ?').bind(ruleId).first<{ id: string; status: string }>();
+    await env.DB.prepare('UPDATE automation_run SET created_at = created_at - 60000 WHERE id = ?').bind((await runOf(ruleA.id))!.id).run();
+    await env.DB.prepare('UPDATE workspace SET priority = 1 WHERE owner_id = (SELECT id FROM "user" WHERE email = ?)').bind(b.email).run();
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect((await runOf(ruleB.id))!.status).toBe('awaiting');
+    expect((await runOf(ruleA.id))!.status).toBe('pending');
+    await env.DB.prepare('UPDATE workspace SET priority = 0 WHERE owner_id = (SELECT id FROM "user" WHERE email = ?)').bind(b.email).run();
   });
 });
 

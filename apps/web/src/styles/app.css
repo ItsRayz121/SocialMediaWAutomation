@@ -586,6 +586,8 @@ i.slop-ok { background: var(--pine); } i.slop-mid { background: #c9a227; } i.slo
 .feed { overflow-x: clip; }
 
 .plan-pick .input { width: auto; min-height: 40px; padding-block: 6px; }
+/* Phones: the user row puts its plan, priority and delete on a line under the email. */
+@media (max-width: 520px) { .users-list .list-row { flex-wrap: wrap; } .users-list .list-main { flex-basis: 100%; } }
 .tag-more { text-transform: none; color: var(--pine); }
 
 /* My flow: sources, the rule's steps and channels as a chart. The lines are measured and drawn in FlowChart.tsx. */

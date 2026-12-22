@@ -96,7 +96,7 @@ export function findAlerts(u: Usage | null, crons: Record<CronName, number | nul
       if (step) out.push({ key: `${k}:${step}`, text: `${label}: ${Math.round(pct)}% of the free ${k === 'dbBytes' ? 'size' : 'daily limit'}.` });
     }
   }
-  // Publisher and automation run every 5 minutes; 20 minutes of silence means they stopped.
+  // Publisher and automation run every minute; 20 minutes of silence means they stopped.
   for (const c of ['publisher', 'automation'] as const) {
     const last = crons[c];
     if (last && t - last > 20 * 60_000) out.push({ key: `cron:${c}`, text: `The ${c} cron hasn't run for ${Math.round((t - last) / 60_000)} minutes.` });

@@ -80,7 +80,7 @@ interface Hit { id: string; title: string; summary: string; inc: string; exc: st
  * never take a tick: the newest that fit become pending, the rest wait (claimWaiting picks them up when there's room). */
 export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<number> {
   const t = now();
-  const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE enabled = 1 AND last_scan_at < ? ORDER BY last_scan_at LIMIT ?')
+  const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE enabled = 1 AND last_scan_at < ? ORDER BY (SELECT priority FROM workspace WHERE workspace.id = rule.workspace_id) DESC, last_scan_at LIMIT ?')
     .bind(t - SCAN_EVERY_MS, limit).all<RuleRow>();
   let created = 0;
   for (const rule of rules) {
@@ -607,32 +607,32 @@ export async function closeRunMessage(env: Env, ws: string, run: Pick<RunRow, 't
 // ---------- Cron ----------
 
 /** Must match the second entry of triggers.crons in wrangler.jsonc. (The Worker entry may only export handlers.) */
-export const AUTOMATION_CRON = '2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
+export const AUTOMATION_CRON = '0-59 * * * *';
 
 const notSeen = (seen: string[], col: string) => (seen.length ? `AND ${col} NOT IN (${seen.map(() => '?').join(',')})` : '');
 
-/** The oldest pending run not already handled this tick. */
+/** The oldest pending run not already handled this tick, priority workspaces first. */
 function claimPending(env: Env, t: number, seen: string[]) {
   return env.DB.prepare(
     `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
-       SELECT id FROM automation_run WHERE status = 'pending' ${notSeen(seen, 'id')} ORDER BY created_at LIMIT 1
+       SELECT id FROM automation_run WHERE status = 'pending' ${notSeen(seen, 'id')} ORDER BY (SELECT priority FROM workspace WHERE workspace.id = automation_run.workspace_id) DESC, created_at LIMIT 1
      ) RETURNING *`,
   ).bind(t, ...seen).first<RunRow>();
 }
 
-/** Nothing new to write: the newest story held by a daily limit that has room again. */
+/** Nothing new to write: the newest story held by a daily limit that has room again, priority workspaces first. */
 function claimWaiting(env: Env, t: number, seen: string[]) {
   return env.DB.prepare(
     `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
        SELECT r.id FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
        WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
          AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
-       ORDER BY r.created_at DESC LIMIT 1
+       ORDER BY (SELECT priority FROM workspace WHERE workspace.id = r.workspace_id) DESC, r.created_at DESC LIMIT 1
      ) RETURNING *`,
   ).bind(t, t - WAIT_MS, ...seen, t - DAY_MS).first<RunRow>();
 }
 
-/** Automation cron, every 5 minutes (offset from the publisher). */
+/** Automation cron, every minute (its own trigger, so its own budget beside the publisher). */
 export async function runAutomation(env: Env) {
   await ensureWebhook(env);
   const t = now();
