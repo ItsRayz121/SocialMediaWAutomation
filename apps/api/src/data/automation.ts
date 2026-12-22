@@ -18,8 +18,12 @@ import { appUrl, closeMessage, ensureWebhook, linkedChat, notify } from './teleg
 // outside calls: a draft is at most ~14 (own-key AI chain + Unslop + Telegram), an image step ~7, so 3 per tick stay
 // under 50 even if Workers AI counted as outside. Holds and skips make no outside call (one Telegram note a day at most).
 const RULES_PER_TICK = 15;
-/** Per-tick limits (tests set heavy and steps to 1 to step through one run at a time). */
-export const TICK = { heavy: 3, steps: 10 };
+/**
+ * Per-tick limits (tests set heavy and steps to 1 to step through one run at a time). heavy stays at 1 on the free plan:
+ * a draft or image step measured ~40 ms CPU in production (2026-12-22) against a 10 ms limit that Cloudflare has so far
+ * tolerated, and 3 per tick measured ~2.3× one locally. Raise to 3 on Workers Paid (30 s CPU) or after cutting CPU.
+ */
+export const TICK = { heavy: 1, steps: 10 };
 // Rows read per rule per scan. A full window moves the cursor only to its last row, so the rest is read next time.
 const SCAN_WINDOW = 200;
 const SCAN_EVERY_MS = 4 * 60_000;
