@@ -1,5 +1,5 @@
 import {
-  CHANNEL_KINDS,  approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, countFor, hhmm, lintText, localMinutes, variantFor, matchesKeywords, nextAllowed, PLATFORMS,
+  CHANNEL_KINDS, appButton, approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, countFor, hhmm, lintText, localMinutes, variantFor, matchesKeywords, nextAllowed, PLATFORMS,
   ProviderError, runWithFallback, voiceUsesEmoji, type PlatformId, type Quiet, type RuleMode, type Voice,
 } from '@autopilot/core';
 import type { Env } from '../env';
@@ -26,11 +26,16 @@ const PAUSE_AFTER_FAILS = 3;
 const CHAIN_LINKS = 2;
 // Autopilot rewrites a draft it can't post this many times, one per tick, then drops it. It never asks.
 const AUTO_RETRIES = 2;
+// A story over the daily limit waits instead of being dropped. When the limit has room, the newest waiting story
+// from the last WAIT_MS is written; older ones are stale news and stay held.
+const WAITING = 'Waiting.';
+const WAIT_MS = 12 * 3_600_000;
+const DAY_MS = 86_400_000;
 
 export interface RuleRow {
   id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
   prompt_id: string; channel_ids_json: string; mode: RuleMode; daily_cap: number; quiet_start: number | null; quiet_end: number | null;
-  tz: string; max_slop: number; unslop: number; image: number; image_from: 'ai' | 'site'; voice_id: string | null; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
+  tz: string; max_slop: number; unslop: number; image: number; image_from: 'ai' | 'site'; voice_id: string | null; cap_noted_at: number | null; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
 }
 export interface RunRow {
   id: string; workspace_id: string; rule_id: string; item_id: string; item_title: string; draft_id: string | null; status: string;
@@ -49,7 +54,8 @@ export const ruleOut = (r: RuleRow) => ({
 
 export const runOut = (r: RunRow & { rule_name?: string }) => ({
   id: r.id, ruleId: r.rule_id, ruleName: r.rule_name, itemTitle: r.item_title, draftId: r.draft_id, status: r.status,
-  reason: r.reason, slop: r.slop, regen: r.regen, createdAt: r.created_at, updatedAt: r.updated_at,
+  reason: r.status === 'capped' && r.reason?.startsWith(WAITING) && r.created_at < now() - WAIT_MS ? `${r.reason.slice(WAITING.length).trim()} Too old to post now.` : r.reason,
+  slop: r.slop, regen: r.regen, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
 const setRun = (env: Env, id: string, fields: Partial<Pick<RunRow, 'status' | 'reason' | 'slop' | 'draft_id' | 'tg_message_id' | 'drafted_at' | 'regen'>>) => {
@@ -178,6 +184,17 @@ async function sendApproval(env: Env, run: RunRow, rule: RuleRow, d: { title: st
   if (msgId) await setRun(env, run.id, { tg_message_id: msgId }).run();
 }
 
+/** Over the daily limit: the story waits (runAutomation picks the newest when there's room), and Telegram hears once a day. */
+async function holdForLimit(env: Env, run: RunRow, rule: RuleRow, t: number) {
+  await setRun(env, run.id, { status: 'capped', reason: `${WAITING} Daily limit of ${rule.daily_cap} reached.` }).run();
+  if (rule.cap_noted_at && rule.cap_noted_at > t - DAY_MS) return;
+  await env.DB.prepare('UPDATE rule SET cap_noted_at = ? WHERE id = ?').bind(t, rule.id).run();
+  const raise = appButton('Raise the limit', appUrl(env), '/automations');
+  await notify(env, rule.workspace_id,
+    `Daily limit reached · ${rule.name}\n${rule.daily_cap} posts in the last 24 h. New stories wait, and the newest goes out when there's room.`,
+    raise ? { inline_keyboard: [[raise]] } : undefined).catch(() => undefined);
+}
+
 /** Drafts one pending run, then asks for approval or queues it, by the rule's mode and limits. */
 export async function draftRun(env: Env, claimed: RunRow): Promise<Decided | 'capped' | 'imaging'> {
   if (claimed.draft_id) return finishWithImage(env, claimed);
@@ -185,8 +202,8 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<Decided | 'ca
   const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id).first<RuleRow>();
   if (!rule || !rule.enabled) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Rule is off.' }).run(); return 'skipped'; }
   const t = now();
-  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND drafted_at > ?').bind(rule.id, t - 86_400_000).first<{ n: number }>();
-  if ((used?.n ?? 0) >= rule.daily_cap) { await setRun(env, claimed.id, { status: 'capped', reason: `Daily limit of ${rule.daily_cap} reached.` }).run(); return 'capped'; }
+  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND drafted_at > ?').bind(rule.id, t - DAY_MS).first<{ n: number }>();
+  if ((used?.n ?? 0) >= rule.daily_cap) { await holdForLimit(env, claimed, rule, t); return 'capped'; }
   const item = await env.DB.prepare('SELECT id, title, url, summary FROM item WHERE id = ?').bind(claimed.item_id).first<{ id: string; title: string; url: string; summary: string }>();
   if (!item) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Item expired.' }).run(); return 'skipped'; }
   const existing = await env.DB.prepare('SELECT id FROM draft WHERE workspace_id = ? AND item_id = ? LIMIT 1').bind(ws, item.id).first();
@@ -559,6 +576,18 @@ export async function closeRunMessage(env: Env, ws: string, run: Pick<RunRow, 't
 /** Must match the second entry of triggers.crons in wrangler.jsonc. (The Worker entry may only export handlers.) */
 export const AUTOMATION_CRON = '2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
 
+/** Nothing new to write: the newest story held by a daily limit that has room again. */
+function claimWaiting(env: Env, t: number) {
+  return env.DB.prepare(
+    `UPDATE automation_run SET status = 'drafting', updated_at = ?1 WHERE id = (
+       SELECT r.id FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
+       WHERE r.status = 'capped' AND r.created_at > ?2 AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%'
+         AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?3) < ru.daily_cap
+       ORDER BY r.created_at DESC LIMIT 1
+     ) RETURNING *`,
+  ).bind(t, t - WAIT_MS, t - DAY_MS).first<RunRow>();
+}
+
 /** Automation cron, every 5 minutes (offset from the publisher). */
 export async function runAutomation(env: Env) {
   await ensureWebhook(env);
@@ -582,7 +611,7 @@ export async function runAutomation(env: Env) {
     `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
        SELECT id FROM automation_run WHERE status = 'pending' ORDER BY created_at LIMIT 1
      ) RETURNING *`,
-  ).bind(t).first<RunRow>();
+  ).bind(t).first<RunRow>() ?? await claimWaiting(env, t);
   const outcome = claimed ? await draftRun(env, claimed) : null;
   return { scanned, outcome };
 }

@@ -258,6 +258,53 @@ describe('automation cron', () => {
     expect(net.calls.some((c) => c.url.includes('groq'))).toBe(false);
   });
 
+  it('holds stories over the daily limit and writes the newest when the limit has room', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 1, include: 'wombats' });
+    await ingestItems(u.sourceId, [story('Wombats one'), story('Wombats two'), story('Wombats three')]);
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect((await runAutomation(env)).outcome).toBe('capped');
+    expect((await runAutomation(env)).outcome).toBe('capped');
+    // Limit still full: nothing to pick, and no AI call.
+    let net = stubNet();
+    expect((await runAutomation(env)).outcome).toBeNull();
+    expect(net.calls.some((c) => c.url.includes('groq'))).toBe(false);
+    const held = (await env.DB.prepare("SELECT id, reason FROM automation_run WHERE rule_id = ? AND status = 'capped' ORDER BY id").bind(rule.id).all<{ id: string; reason: string }>()).results;
+    expect(held.map((h) => h.reason)).toEqual(['Waiting. Daily limit of 1 reached.', 'Waiting. Daily limit of 1 reached.']);
+    // 25 hours later the limit has room: the newest held story is written, the older one keeps waiting.
+    await env.DB.prepare('UPDATE automation_run SET drafted_at = drafted_at - 90000000 WHERE rule_id = ?').bind(rule.id).run();
+    await env.DB.prepare('UPDATE automation_run SET created_at = created_at - 60000 WHERE id = ?').bind(held[0]!.id).run();
+    net = stubNet();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    const status = async (id: string) => (await env.DB.prepare('SELECT status FROM automation_run WHERE id = ?').bind(id).first<{ status: string }>())!.status;
+    expect(await status(held[1]!.id)).toBe('awaiting');
+    expect(await status(held[0]!.id)).toBe('capped');
+    expect((await runAutomation(env)).outcome).toBeNull();
+  });
+
+  it('tells Telegram once a day when the limit is reached, and drops held stories that got old', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 1, include: 'numbats' });
+    await linkTelegram(u.cookie, 6_000_000 + Math.floor(Math.random() * 1e6));
+    await ingestItems(u.sourceId, [story('Numbats one'), story('Numbats two'), story('Numbats three')]);
+    stubNet();
+    await runAutomation(env);
+    let net = stubNet();
+    await runAutomation(env);
+    await runAutomation(env);
+    const notes = botCalls(net, 'sendMessage').filter((c) => String(c.body.text).startsWith('Daily limit reached'));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.body.text).toContain('AI news');
+    // Held 13 hours ago and the limit has room again: too old, so nothing is written.
+    await env.DB.prepare('UPDATE automation_run SET drafted_at = drafted_at - 90000000, created_at = created_at - 46800000 WHERE rule_id = ?').bind(rule.id).run();
+    net = stubNet();
+    expect((await runAutomation(env)).outcome).toBeNull();
+    const { runs }: any = await (await call('/api/automations', { cookie: u.cookie })).json();
+    const old = runs.filter((r: any) => r.status === 'capped' && r.itemTitle.startsWith('Numbats'));
+    expect(old.map((r: any) => r.reason)).toEqual(['Daily limit of 1 reached. Too old to post now.', 'Daily limit of 1 reached. Too old to post now.']);
+  });
+
   it('Post now in Telegram writes a waiting story at once, and keeps the daily limit', async () => {
     const u = await setup();
     await makeRule(u, { dailyCap: 2 });

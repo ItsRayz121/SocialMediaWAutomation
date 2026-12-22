@@ -302,7 +302,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       </div>
 
       <div className="grid-2">
-        <Field label="Posts per day" hint="You choose: 1 to 50" help="The most this rule writes in 24 hours. Each post uses your AI quota: Quilark free covers 25 a day for all your rules together, and Unslop uses one more each. Add your own key for more.">
+        <Field label="Posts per day" hint="You choose: 1 to 50" help="The most this rule writes in 24 hours. Stories past it wait, and the newest goes out when there’s room. Each post uses your AI quota: Quilark free covers 25 a day for all your rules together, and Unslop uses one more each. Add your own key for more.">
           <input className="input num" name="dailyCap" type="number" min={1} max={50} defaultValue={rule?.dailyCap} placeholder="e.g. 10" inputMode="numeric" required />
         </Field>
         {mode === 'auto' && (
