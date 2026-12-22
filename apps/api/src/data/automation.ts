@@ -7,7 +7,7 @@ import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
 import { getVoice } from '../routes/voices';
 import { AUTO_IMAGE_STYLE, makeAiImage, makeHeadlineCard, makeSiteImage } from '../routes/media';
-import { loadChain } from './chains';
+import { loadChain, loadChains } from './chains';
 import { recordUsage } from './usage';
 import { isFreeLimit } from './platform-ai';
 import { channelPlatform, isInbox, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
@@ -134,13 +134,14 @@ async function ruleChannels(env: Env, rule: RuleRow) {
 export async function writeVariants(env: Env, ws: string, rule: Pick<RuleRow, 'prompt_id' | 'unslop'> & { voice_id?: string | null }, platforms: PlatformId[], item: { title: string; summary: string; url: string }) {
   const prompt = await resolvePrompt(env, ws, rule.prompt_id);
   if (!prompt) throw new ProviderError(400, 'The rule’s prompt was deleted.');
-  const chain = (await loadChain(env, ws, 'draft')).slice(0, CHAIN_LINKS);
+  const chains = await loadChains(env, ws, rule.unslop ? ['draft', 'unslop'] : ['draft']);
+  const chain = (chains.draft ?? []).slice(0, CHAIN_LINKS);
   if (!chain.length) throw new ProviderError(400, 'Add an AI key and pick a Write model first.');
   const style = await getStyle(env, ws);
   const voice = await getVoice(env, ws, rule.voice_id);
   const lintOpts = (platform: PlatformId) => ({ platform, banned: style.banned, allowEmoji: voiceUsesEmoji(voice) });
   // Unslop falls back to Write's chain when it has none of its own (loadChain).
-  const unslopChain = rule.unslop ? (await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS) : [];
+  const unslopChain = (chains.unslop ?? []).slice(0, CHAIN_LINKS);
   const variants: Record<string, string> = {};
   let slop = 0;
   let unslopNote: string | null = null;
@@ -223,15 +224,20 @@ async function noteLimit(env: Env, rule: RuleRow, t: number) {
 export async function draftRun(env: Env, claimed: RunRow): Promise<Decided | 'capped' | 'imaging'> {
   if (claimed.draft_id) return finishWithImage(env, claimed);
   const ws = claimed.workspace_id;
-  const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id).first<RuleRow>();
-  if (!rule || !rule.enabled) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Rule is off.' }).run(); return 'skipped'; }
   const t = now();
-  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND drafted_at > ?').bind(rule.id, t - DAY_MS).first<{ n: number }>();
-  if ((used?.n ?? 0) >= rule.daily_cap) { await holdForLimit(env, claimed, rule, t); return 'capped'; }
-  const item = await env.DB.prepare('SELECT id, title, url, summary FROM item WHERE id = ?').bind(claimed.item_id).first<{ id: string; title: string; url: string; summary: string }>();
+  // One round trip for the four checks: each D1 query costs CPU in the Worker.
+  const [ruleQ, usedQ, itemQ, existingQ] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND drafted_at > ?').bind(claimed.rule_id, t - DAY_MS),
+    env.DB.prepare('SELECT id, title, url, summary FROM item WHERE id = ?').bind(claimed.item_id),
+    env.DB.prepare('SELECT id FROM draft WHERE workspace_id = ? AND item_id = ? LIMIT 1').bind(ws, claimed.item_id),
+  ]);
+  const rule = (ruleQ!.results[0] as RuleRow | undefined) ?? null;
+  if (!rule || !rule.enabled) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Rule is off.' }).run(); return 'skipped'; }
+  if (((usedQ!.results[0] as { n: number } | undefined)?.n ?? 0) >= rule.daily_cap) { await holdForLimit(env, claimed, rule, t); return 'capped'; }
+  const item = (itemQ!.results[0] as { id: string; title: string; url: string; summary: string } | undefined) ?? null;
   if (!item) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Item expired.' }).run(); return 'skipped'; }
-  const existing = await env.DB.prepare('SELECT id FROM draft WHERE workspace_id = ? AND item_id = ? LIMIT 1').bind(ws, item.id).first();
-  if (existing) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Already drafted.' }).run(); return 'skipped'; }
+  if (existingQ!.results.length) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Already drafted.' }).run(); return 'skipped'; }
   const chans = await ruleChannels(env, rule);
   const all = [...new Set(chans.map(channelPlatform))];
   const platforms = all.length > 1 ? all.filter((p) => p !== 'webhook') : all;
@@ -380,8 +386,11 @@ async function decide(env: Env, d: {
     const ids = postable(d.chans, d.variants, platforms, d.hasImage);
     const q = ids.length ? await queueDraft(env, ws, draftId, ids, at) : { ok: false as const, error: 'No channel on this rule can take it.' };
     if (q.ok) {
-      await setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: d.slop, reason: noImage ?? 'Autopilot' }).run();
-      await refreshDraftStatus(env, draftId);
+      // Posts were just queued, so the draft is "scheduled" (what refreshDraftStatus would work out, without its query).
+      await env.DB.batch([
+        setRun(env, run.id, { status: 'queued', draft_id: draftId, slop: d.slop, reason: noImage ?? 'Autopilot' }),
+        env.DB.prepare("UPDATE draft SET status = 'scheduled' WHERE id = ?").bind(draftId),
+      ]);
       // The post itself lands in the user's own chat within minutes: a notice there first is noise.
       const soon = at - now() < 6 * 60_000 && d.chans.filter((c) => ids.includes(c.id)).every(isInbox);
       if (!soon) await notify(env, ws, `Queued · ${rule.name}\n${d.title.slice(0, 200)}\nPosts at ${hhmm(localMinutes(at, rule.tz))} (${rule.tz}).${extra ? `\n${extra}` : ''}`);

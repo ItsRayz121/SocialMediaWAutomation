@@ -63,12 +63,17 @@ export type QueueResult = { ok: true; rows: PostRow[] } | { ok: false; error: st
  * the caller sends); otherwise the post waits in the queue for the cron.
  */
 export async function queueDraft(env: Env, ws: string, draftId: string, channelIds: string[], at: number | null): Promise<QueueResult> {
-  const draft = await env.DB.prepare('SELECT id, variants_json, media_json, platforms_json FROM draft WHERE id = ? AND workspace_id = ?').bind(draftId, ws)
-    .first<{ id: string; variants_json: string; media_json: string; platforms_json: string }>();
+  // One round trip for the three reads: each D1 query costs CPU in the Worker (cron runs get 10 ms on the free plan).
+  const [draftQ, chansQ, queuedQ] = await env.DB.batch([
+    env.DB.prepare('SELECT id, variants_json, media_json, platforms_json FROM draft WHERE id = ? AND workspace_id = ?').bind(draftId, ws),
+    env.DB.prepare(`SELECT * FROM channel WHERE workspace_id = ? AND id IN (${channelIds.map(() => '?').join(',')})`).bind(ws, ...channelIds),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM post WHERE workspace_id = ? AND status = 'queued'").bind(ws),
+  ]);
+  const draft = draftQ!.results[0] as { id: string; variants_json: string; media_json: string; platforms_json: string } | undefined;
   if (!draft) return { ok: false, error: 'Draft not found.' };
-  const { results: chans } = await env.DB.prepare(`SELECT * FROM channel WHERE workspace_id = ? AND id IN (${channelIds.map(() => '?').join(',')})`).bind(ws, ...channelIds).all<ChannelRow>();
+  const chans = chansQ!.results as unknown as ChannelRow[];
   if (chans.length !== channelIds.length) return { ok: false, error: 'Channel not found.' };
-  const queued = await env.DB.prepare("SELECT COUNT(*) AS n FROM post WHERE workspace_id = ? AND status = 'queued'").bind(ws).first<{ n: number }>();
+  const queued = queuedQ!.results[0] as { n: number } | undefined;
   if ((queued?.n ?? 0) + chans.length > MAX_QUEUED) return { ok: false, error: `Limit is ${MAX_QUEUED} queued posts.` };
 
   const variants = JSON.parse(draft.variants_json) as Record<string, string>;

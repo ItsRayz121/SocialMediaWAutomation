@@ -31,17 +31,36 @@ function platformLink(env: Env, ws: string, step: Step, model: string): AppChain
  * where the built-in model is available it is the last resort, so a new workspace can draft with no key at all.
  */
 export async function loadChain(env: Env, workspaceId: string, step: Step): Promise<AppChainLink[]> {
-  let saved = await readChain(env, workspaceId, step);
-  if (!saved.length && step === 'unslop') saved = await readChain(env, workspaceId, 'draft');
-  const links: AppChainLink[] = [];
-  for (const l of saved) {
-    if (l.keyId === PLATFORM_KEY) {
-      if (platformReady(env)) links.push(platformLink(env, workspaceId, step, l.model));
-      continue;
+  return (await loadChains(env, workspaceId, [step]))[step]!;
+}
+
+/**
+ * loadChain for several steps at once: one query for the saved chains and one per key, each key decrypted once even
+ * when two steps use it. Every D1 query costs CPU in the Worker (~0.5–1 ms), and the free plan allows 10 ms a run.
+ */
+export async function loadChains(env: Env, workspaceId: string, steps: Step[]): Promise<Partial<Record<Step, AppChainLink[]>>> {
+  const want = [...new Set<Step>([...steps, ...(steps.includes('unslop') ? ['draft' as const] : [])])];
+  const { results } = await env.DB.prepare(`SELECT step, chain_json FROM model_setting WHERE workspace_id = ? AND step IN (${want.map(() => '?').join(',')})`)
+    .bind(workspaceId, ...want).all<{ step: Step; chain_json: string }>();
+  const saved = new Map(results.map((r) => [r.step, JSON.parse(r.chain_json) as { keyId: string; model: string }[]]));
+  const configs = new Map<string, Awaited<ReturnType<typeof keysRepo.config>>>();
+  let on: boolean | undefined;
+  const out: Partial<Record<Step, AppChainLink[]>> = {};
+  for (const step of steps) {
+    let chain = saved.get(step) ?? [];
+    if (!chain.length && step === 'unslop') chain = saved.get('draft') ?? [];
+    const links: AppChainLink[] = [];
+    for (const l of chain) {
+      if (l.keyId === PLATFORM_KEY) {
+        if (platformReady(env)) links.push(platformLink(env, workspaceId, step, l.model));
+        continue;
+      }
+      if (!configs.has(l.keyId)) configs.set(l.keyId, await keysRepo.config(env, workspaceId, l.keyId));
+      const cfg = configs.get(l.keyId);
+      if (cfg) links.push({ cfg, model: l.model, keyId: l.keyId });
     }
-    const cfg = await keysRepo.config(env, workspaceId, l.keyId);
-    if (cfg) links.push({ cfg, model: l.model, keyId: l.keyId });
+    if (!links.length && (on ??= await platformOn(env))) links.push(platformLink(env, workspaceId, step, (step === 'image' ? PLATFORM_IMAGE : PLATFORM_TEXT)[0]!.id));
+    out[step] = links;
   }
-  if (!links.length && (await platformOn(env))) links.push(platformLink(env, workspaceId, step, (step === 'image' ? PLATFORM_IMAGE : PLATFORM_TEXT)[0]!.id));
-  return links;
+  return out;
 }

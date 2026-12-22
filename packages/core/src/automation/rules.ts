@@ -2,9 +2,18 @@ import { parseKeywords } from '../sources/filter';
 
 export interface Quiet { start: number; end: number } // minutes of the local day; end is exclusive
 
+// Building an Intl.DateTimeFormat loads time-zone data: ~5 ms of CPU the first time in a Worker, ~1 ms after. One per zone.
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
 /** Minutes since local midnight for a timestamp in an IANA time zone. */
 export function localMinutes(ts: number, tz: string): number {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ts));
+  let fmt = formatters.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    if (formatters.size >= 100) formatters.delete(formatters.keys().next().value!);
+    formatters.set(tz, fmt);
+  }
+  const parts = fmt.formatToParts(new Date(ts));
   const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
   return n('hour') * 60 + n('minute');
 }
