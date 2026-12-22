@@ -57,6 +57,8 @@ export interface RuleInput {
   image: boolean;
   /** Where that image comes from: the user's image model, or the story's own page. */
   imageFrom: 'ai' | 'site';
+  /** A copied style (voice table); null writes in the house style. */
+  voiceId: string | null;
 }
 
 const ids = (v: unknown, max: number) =>
@@ -77,6 +79,8 @@ export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: fals
   if (!channelIds || !channelIds.length) return bad('Pick 1 to 5 channels.');
   const promptId = typeof b?.promptId === 'string' ? b.promptId.trim() : '';
   if (!/^[\w-]{1,80}$/.test(promptId)) return bad('Pick a prompt.');
+  const voiceId = b?.voiceId === undefined || b?.voiceId === null || b?.voiceId === '' ? null : String(b.voiceId);
+  if (voiceId !== null && !/^[\w-]{1,80}$/.test(voiceId)) return bad('Pick a style.');
   const mode = b?.mode ?? 'approve';
   if (mode !== 'approve' && mode !== 'auto') return bad('Pick a mode.');
   const dailyCap = int(b?.dailyCap, 3);
@@ -97,7 +101,7 @@ export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: fals
     ok: true,
     rule: {
       name, enabled: b?.enabled !== false, sourceIds, include: parseKeywords(b?.include), exclude: parseKeywords(b?.exclude),
-      promptId, channelIds, mode, dailyCap, quiet, tz, maxSlop, unslop: b?.unslop !== false, image: b?.image === true, imageFrom: b?.imageFrom === 'site' ? 'site' : 'ai',
+      promptId, channelIds, mode, dailyCap, quiet, tz, maxSlop, unslop: b?.unslop !== false, image: b?.image === true, imageFrom: b?.imageFrom === 'site' ? 'site' : 'ai', voiceId,
     },
   };
 }

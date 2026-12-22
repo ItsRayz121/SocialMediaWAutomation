@@ -1,7 +1,8 @@
-import { chatText, countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, tgCall, type PlatformId } from '@autopilot/core';
+import { chatText, countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, tgCall, voiceUsesEmoji, type PlatformId } from '@autopilot/core';
 import type { Env } from '../env';
 import { now } from '../ids';
 import { getStyle } from '../routes/studio';
+import { getVoice } from '../routes/voices';
 import { ALREADY_CLEAN, NO_BETTER, unslopOnce, writeVariants } from './automation';
 import { isInbox, withCredits, type ChannelRow, type MediaRow, type PostRow } from './queue';
 import { appUrl } from './telegram';
@@ -26,19 +27,22 @@ export async function rewritePost(
   if (!d) return 'Its draft was deleted.';
   const platform = p.platform;
   const variants = JSON.parse(d.variants_json) as Record<string, string>;
+  // Written by an automation: its copied style, if it has one.
+  const voiceId = (await env.DB.prepare('SELECT u.voice_id FROM automation_run r JOIN rule u ON u.id = r.rule_id WHERE r.draft_id = ? LIMIT 1').bind(p.draft_id).first<{ voice_id: string | null }>())?.voice_id ?? null;
   let text: string;
   try {
     if (how === 'regenerate') {
       if (!d.source_title) return 'There’s no story behind this post to write from. Tap Edit to change it.';
       const item = { title: d.source_title, summary: d.source_summary ?? '', url: d.source_url ?? '' };
-      text = (await writeVariants(env, ws, { prompt_id: d.prompt_id ?? DEFAULT_PROMPT, unslop: 1 }, [platform], item)).variants[platform] ?? '';
+      text = (await writeVariants(env, ws, { prompt_id: d.prompt_id ?? DEFAULT_PROMPT, unslop: 1, voice_id: voiceId }, [platform], item)).variants[platform] ?? '';
       if (!text) return 'Nothing came back. Try again.';
       if (countFor(platform, text) > PLATFORMS[platform].limit) return 'The new version was too long. Try again.';
     } else {
       const current = publishText(platform, variants, JSON.parse(d.platforms_json) as PlatformId[])?.text;
       if (!current) return 'Its text was deleted.';
-      if (lintText(current, { platform, banned: (await getStyle(env, ws)).banned }).score === 0) return ALREADY_CLEAN;
-      const r = await unslopOnce(env, ws, platform, current);
+      const voice = await getVoice(env, ws, voiceId);
+      if (lintText(current, { platform, banned: (await getStyle(env, ws)).banned, allowEmoji: voiceUsesEmoji(voice) }).score === 0) return ALREADY_CLEAN;
+      const r = await unslopOnce(env, ws, platform, current, voice);
       if (!r) return NO_BETTER;
       text = r.text;
     }

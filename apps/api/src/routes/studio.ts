@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import {
-  buildDraftRequest, buildRewriteRequest, isPlatform, lintText, parseKeywords, ProviderError, runWithFallback,
+  buildDraftRequest, buildRewriteRequest, isPlatform, lintText, parseKeywords, ProviderError, runWithFallback, voiceUsesEmoji,
   type PlatformId, type PromptTemplate,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
@@ -8,6 +8,7 @@ import library from '../../../../catalog/prompts/text.json';
 import { loadChain } from '../data/chains';
 import { recordUsage } from '../data/usage';
 import { allow } from '../data/rate-limit';
+import { getVoice } from './voices';
 import { newId, now } from '../ids';
 
 export const studio = new Hono<AppEnv>();
@@ -243,8 +244,9 @@ studio.post('/drafts/:id/generate', async (c) => {
   if (!prompt) return c.json({ error: 'Pick a prompt.' }, 400);
   if (!(await allow(c.env, `gen:${c.var.workspaceId}`, 20, 60_000))) return c.json({ error: 'Too many requests. Try again in a minute.' }, 429);
   const style = await getStyle(c.env, c.var.workspaceId);
+  const voice = await getVoice(c.env, c.var.workspaceId, str(body?.voiceId, 80) || null);
   const req = buildDraftRequest({
-    prompt, platform: body.platform, tone: str(body?.tone, 80) || style.tone, audience: style.audience, houseStyle: style.houseStyle,
+    voice, prompt, platform: body.platform, tone: str(body?.tone, 80) || style.tone, audience: style.audience, houseStyle: style.houseStyle,
     item: d.source_title ? { title: d.source_title, summary: d.source_summary ?? '', url: d.source_url ?? '' } : undefined,
     extra: str(body?.extra, 2000) || d.notes,
   });
@@ -267,13 +269,15 @@ studio.post('/drafts/:id/rewrite', async (c) => {
   if (!text.trim() || text.length > 20000) return c.json({ error: 'Nothing to rewrite.' }, 400);
   if (!(await allow(c.env, `gen:${c.var.workspaceId}`, 20, 60_000))) return c.json({ error: 'Too many requests. Try again in a minute.' }, 429);
   const style = await getStyle(c.env, c.var.workspaceId);
-  const before = lintText(text, { platform: body.platform, banned: style.banned });
+  const voice = await getVoice(c.env, c.var.workspaceId, str(body?.voiceId, 80) || null);
+  const opts = { platform: body.platform, banned: style.banned, allowEmoji: voiceUsesEmoji(voice) };
+  const before = lintText(text, opts);
   const chain = await loadChain(c.env, c.var.workspaceId, 'unslop'); // falls back to Write's chain
   try {
-    const out = await runWithFallback(chain, buildRewriteRequest({ text, lint: before, platform: body.platform, houseStyle: style.houseStyle }));
+    const out = await runWithFallback(chain, buildRewriteRequest({ text, lint: before, platform: body.platform, houseStyle: style.houseStyle, voice }));
     await recordUsage(c.env, c.var.workspaceId, out.used.keyId, out.usage);
     const rewritten = out.text.trim();
-    const after = lintText(rewritten, { platform: body.platform, banned: style.banned });
+    const after = lintText(rewritten, opts);
     return c.json({ text: rewritten, used: out.used, before: before.score, after: after.score });
   } catch (e) {
     const r = aiError(e);

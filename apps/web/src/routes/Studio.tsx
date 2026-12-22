@@ -1,4 +1,4 @@
-import { countFor, lintText, PLATFORMS } from '@autopilot/core';
+import { countFor, lintText, PLATFORMS, voiceUsesEmoji } from '@autopilot/core';
 import { ChevronLeft, Copy, ExternalLink, ImagePlus, PenLine, Plus, Send, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -9,7 +9,7 @@ import { PlatformPreview } from '../components/PlatformPreview';
 import { Sheet } from '../components/Sheet';
 import { SlopMeter } from '../components/SlopMeter';
 import { useToast } from '../components/Toast';
-import { api, ApiError, type Draft, type DraftSummary, type Media, type PlatformId, type Prompt, type Style } from '../lib/api';
+import { api, ApiError, type Draft, type DraftSummary, type Media, type PlatformId, type Prompt, type Style, type Voice } from '../lib/api';
 import { useSession } from '../lib/session';
 import { ago } from '../lib/time';
 
@@ -119,6 +119,11 @@ export function DraftEditor() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [style, setStyle] = useState<Style | null>(null);
+  const [voices, setVoices] = useState<Voice[]>([]);
+  // The last style picked here, kept on this device.
+  const [voiceId, setVoiceId] = useState(() => localStorage.getItem('quilark.voice') ?? '');
+  const pickVoice = (v: string) => { setVoiceId(v); localStorage.setItem('quilark.voice', v); };
+  const voice = voices.find((v) => v.id === voiceId) ?? null;
   const [active, setActive] = useState<PlatformId>('x');
   const [save, setSave] = useState<SaveState>('saved');
   const [busy, setBusy] = useState<'gen' | 'unslop' | null>(null);
@@ -142,6 +147,7 @@ export function DraftEditor() {
     }).catch(() => nav('/studio', { replace: true }));
     api<{ library: Prompt[]; mine: Prompt[] }>('/api/prompts').then((r) => setPrompts([...r.mine, ...r.library]));
     api<Style>('/api/style').then(setStyle).catch(() => undefined);
+    api<{ voices: Voice[] }>('/api/voices').then((r) => setVoices(r.voices)).catch(() => undefined);
     api<{ media: Media[] }>('/api/media').then((r) => setLibrary(Object.fromEntries(r.media.map((m) => [m.id, m])))).catch(() => undefined);
   }, [id, nav]);
 
@@ -189,7 +195,7 @@ export function DraftEditor() {
   useEffect(() => () => { clearTimeout(timer.current); void flush(); }, [flush]);
 
   const text = draft?.variants[active] ?? '';
-  const lint = useMemo(() => lintText(text, { platform: active, banned: style?.banned }), [text, active, style]);
+  const lint = useMemo(() => lintText(text, { platform: active, banned: style?.banned, allowEmoji: voiceUsesEmoji(voice) }), [text, active, style, voice]);
   const count = countFor(active, text);
   const limit = PLATFORMS[active].limit;
   const promptId = draft?.promptId ?? 'news-summary';
@@ -214,7 +220,7 @@ export function DraftEditor() {
   async function generate(): Promise<string | null> {
     setBusy('gen');
     try {
-      const r = await api<{ text: string; used: { model: string } }>(`/api/drafts/${id}/generate`, { method: 'POST', json: { platform: active, promptId } });
+      const r = await api<{ text: string; used: { model: string } }>(`/api/drafts/${id}/generate`, { method: 'POST', json: { platform: active, promptId, voiceId: voice?.id } });
       setUndo({ platform: active, text });
       setText(r.text);
       toast(`Written with ${r.used.model}.`);
@@ -231,7 +237,7 @@ export function DraftEditor() {
   async function unslop() {
     setBusy('unslop');
     try {
-      const r = await api<{ text: string; before: number; after: number }>(`/api/drafts/${id}/rewrite`, { method: 'POST', json: { platform: active, text } });
+      const r = await api<{ text: string; before: number; after: number }>(`/api/drafts/${id}/rewrite`, { method: 'POST', json: { platform: active, text, voiceId: voice?.id } });
       setUndo({ platform: active, text });
       setText(r.text);
       toast(`Slop ${r.before} to ${r.after}.`);
@@ -305,10 +311,16 @@ export function DraftEditor() {
             </div>
           )}
 
-          <div className="gen-row">
+          <div className={voices.length ? 'gen-row has-voice' : 'gen-row'}>
             <select className="select" value={promptId} onChange={(e) => change({ promptId: e.target.value })} aria-label="Prompt">
               {usable.map((p) => <option key={p.id} value={p.id}>{p.builtIn ? p.name : `${p.name} (mine)`}</option>)}
             </select>
+            {voices.length > 0 && (
+              <select className="select" value={voice?.id ?? ''} onChange={(e) => pickVoice(e.target.value)} aria-label="Style">
+                <option value="">House style</option>
+                {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+              </select>
+            )}
             <button className="btn btn-primary" onClick={generate} disabled={!!busy}><Sparkles aria-hidden />{busy === 'gen' ? 'Writing…' : 'Write'}</button>
           </div>
 

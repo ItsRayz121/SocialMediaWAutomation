@@ -278,6 +278,25 @@ describe('automation cron', () => {
     expect(net.calls.some((c) => c.url.includes('groq'))).toBe(false);
   });
 
+  it('writes in the rule’s copied style, and a deleted style falls back to the house style', async () => {
+    const u = await setup();
+    const other = await setup();
+    const addVoice = async (cookie: string) => ((await (await post(cookie, '/api/voices', { name: 'Pro', card: 'Opening: a bold number first.\nEmoji: none.', examples: ['Post one about the markets today.', 'Post two about the markets today.', 'Post three about the markets today.'] })).json()) as any).id as string;
+    const mine = await addVoice(u.cookie);
+    const theirs = await addVoice(other.cookie);
+    expect((await post(u.cookie, '/api/automations', { name: 'x', channelIds: [u.channel.id], promptId: 'news-summary', voiceId: theirs })).status).toBe(400);
+    const rule = await makeRule(u, { voiceId: mine });
+    expect(rule.voiceId).toBe(mine);
+    await ingestItems(u.sourceId, [story('Robots win')]);
+    const net = stubNet();
+    await runAutomation(env);
+    const asked = net.calls.find((c) => c.url.includes('groq'))!.body.messages;
+    expect(asked[0].content).toContain('a bold number first');
+    expect((await call(`/api/voices/${mine}`, { method: 'DELETE', cookie: u.cookie })).status).toBe(204);
+    const list: any = await (await call('/api/automations', { cookie: u.cookie })).json();
+    expect(list.rules.find((r: any) => r.id === rule.id).voiceId).toBeNull();
+  });
+
   it('pauses a rule after three drafting failures and says why', async () => {
     const u = await setup();
     const rule = await makeRule(u, { dailyCap: 10 });

@@ -38,7 +38,8 @@ const NOT_JUST = /\b(it'?s|this is|is|isn'?t) (not )?(just|only|merely) (a |an |
 const TRIPLET = /\b([A-Za-z]+), ([A-Za-z]+),? and ([A-Za-z]+)\b/g;
 const EMOJI = /\p{Extended_Pictographic}/gu;
 
-export function lintText(input: string, opts: { platform?: PlatformId; banned?: string[] } = {}): LintResult {
+/** allowEmoji: a copied style that uses emoji (see voice.ts), so they aren't counted as slop. */
+export function lintText(input: string, opts: { platform?: PlatformId; banned?: string[]; allowEmoji?: boolean } = {}): LintResult {
   const text = input.replace(/’/g, "'"); // same length, so positions still match the input
   const findings: LintFinding[] = [];
   if (!text.trim()) return { score: 0, findings };
@@ -62,7 +63,7 @@ export function lintText(input: string, opts: { platform?: PlatformId; banned?: 
   }
 
   const emoji = [...text.matchAll(EMOJI)];
-  if (emoji.length > 1 + Math.floor(text.length / 200)) {
+  if (!opts.allowEmoji && emoji.length > 1 + Math.floor(text.length / 200)) {
     const e = emoji[0]!;
     add({ rule: 'emoji', message: `${emoji.length} emoji. Keep one at most.`, start: e.index, end: e.index + e[0].length, excerpt: e[0], weight: 10 });
   }

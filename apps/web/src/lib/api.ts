@@ -53,6 +53,7 @@ export type PlatformId = 'x' | 'threads' | 'bluesky' | 'mastodon' | 'linkedin' |
   | 'discord' | 'slack' | 'reddit' | 'youtube' | 'tiktok' | 'pinterest' | 'whatsapp' | 'webhook';
 export interface Prompt { id: string; name: string; goal: string; platforms: (PlatformId | 'any')[]; system: string; template: string; builtIn?: boolean; baseId?: string | null }
 export interface Style { houseStyle: string; banned: string[]; tone: string; audience: string }
+export interface Voice { id: string; name: string; card: string; examples: string[]; createdAt: number }
 export interface Draft {
   id: string; itemId: string | null; title: string; sourceTitle: string | null; sourceUrl: string | null; sourceSummary: string | null;
   promptId: string | null; platforms: PlatformId[]; variants: Partial<Record<PlatformId, string>>; notes: string; revision: number;
@@ -95,7 +96,7 @@ export interface QueuedPost {
 export interface Rule {
   id: string; name: string; enabled: boolean; sourceIds: string[]; include: string[]; exclude: string[]; promptId: string;
   channelIds: string[]; mode: 'approve' | 'auto'; dailyCap: number; quiet: { start: number; end: number } | null; tz: string;
-  maxSlop: number; unslop: boolean; image: boolean; imageFrom: 'ai' | 'site'; pausedReason: string | null; createdAt: number;
+  maxSlop: number; unslop: boolean; image: boolean; imageFrom: 'ai' | 'site'; voiceId: string | null; pausedReason: string | null; createdAt: number;
 }
 export interface AutomationRun {
   id: string; ruleId: string; ruleName?: string; itemTitle: string; draftId: string | null;

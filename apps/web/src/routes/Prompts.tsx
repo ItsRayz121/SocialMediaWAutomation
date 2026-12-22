@@ -7,6 +7,7 @@ import { Sheet } from '../components/Sheet';
 import { useToast } from '../components/Toast';
 import { api, type PlatformId, type Prompt, type Style } from '../lib/api';
 import { keywords } from '../lib/time';
+import { Voices } from './Voices';
 
 type Tab = 'library' | 'mine' | 'style';
 const VARS = '{source} {source_title} {source_summary} {source_url} {platform} {platform_limits} {tone} {audience}';
@@ -48,7 +49,7 @@ export function Prompts() {
   return (
     <>
       <div className="page-head">
-        <h1>Prompts<HelpTip label="About prompts">Instructions the AI follows when it writes. Copy one to change it, or write your own. Your style applies to every prompt.</HelpTip></h1>
+        <h1>Prompts<HelpTip label="About prompts">Instructions the AI follows when it writes. Copy one to change it, or write your own. Your style applies to every prompt. Under Style you can also copy another account's style.</HelpTip></h1>
         {tab === 'mine' && data && data.mine.length > 0 && <button className="btn btn-primary" onClick={() => setEditing(BLANK)}><Plus aria-hidden />New</button>}
       </div>
       <div className="seg" role="tablist" aria-label="Prompts view">
@@ -57,7 +58,7 @@ export function Prompts() {
         <button role="tab" aria-selected={tab === 'style'} onClick={() => setTab('style')}>Style</button>
       </div>
 
-      {tab === 'style' && <StyleForm />}
+      {tab === 'style' && <div className="stack"><Voices /><StyleForm /></div>}
       {tab !== 'style' && data && (() => {
         const list = tab === 'library' ? data.library : data.mine;
         if (!list.length) {

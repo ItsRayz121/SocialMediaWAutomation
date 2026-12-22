@@ -1,10 +1,11 @@
 import {
   CHANNEL_KINDS,  approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, countFor, hhmm, lintText, localMinutes, variantFor, matchesKeywords, nextAllowed, PLATFORMS,
-  ProviderError, runWithFallback, type PlatformId, type Quiet, type RuleMode,
+  ProviderError, runWithFallback, voiceUsesEmoji, type PlatformId, type Quiet, type RuleMode, type Voice,
 } from '@autopilot/core';
 import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
+import { getVoice } from '../routes/voices';
 import { AUTO_IMAGE_STYLE, makeAiImage, makeHeadlineCard, makeSiteImage } from '../routes/media';
 import { loadChain } from './chains';
 import { recordUsage } from './usage';
@@ -29,7 +30,7 @@ const AUTO_RETRIES = 2;
 export interface RuleRow {
   id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
   prompt_id: string; channel_ids_json: string; mode: RuleMode; daily_cap: number; quiet_start: number | null; quiet_end: number | null;
-  tz: string; max_slop: number; unslop: number; image: number; image_from: 'ai' | 'site'; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
+  tz: string; max_slop: number; unslop: number; image: number; image_from: 'ai' | 'site'; voice_id: string | null; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
 }
 export interface RunRow {
   id: string; workspace_id: string; rule_id: string; item_id: string; item_title: string; draft_id: string | null; status: string;
@@ -43,7 +44,7 @@ export const ruleOut = (r: RuleRow) => ({
   id: r.id, name: r.name, enabled: r.enabled === 1, sourceIds: JSON.parse(r.source_ids_json) as string[],
   include: JSON.parse(r.include_json) as string[], exclude: JSON.parse(r.exclude_json) as string[], promptId: r.prompt_id,
   channelIds: JSON.parse(r.channel_ids_json) as string[], mode: r.mode, dailyCap: r.daily_cap, quiet: quietOf(r), tz: r.tz,
-  maxSlop: r.max_slop, unslop: r.unslop !== 0, image: r.image === 1, imageFrom: r.image_from, pausedReason: r.paused_reason, createdAt: r.created_at,
+  maxSlop: r.max_slop, unslop: r.unslop !== 0, image: r.image === 1, imageFrom: r.image_from, voiceId: r.voice_id ?? null, pausedReason: r.paused_reason, createdAt: r.created_at,
 });
 
 export const runOut = (r: RunRow & { rule_name?: string }) => ({
@@ -106,12 +107,14 @@ async function ruleChannels(env: Env, rule: RuleRow) {
 }
 
 /** Writes every platform version with the user's own AI chain. Throws ProviderError when the chain fails. */
-export async function writeVariants(env: Env, ws: string, rule: Pick<RuleRow, 'prompt_id' | 'unslop'>, platforms: PlatformId[], item: { title: string; summary: string; url: string }) {
+export async function writeVariants(env: Env, ws: string, rule: Pick<RuleRow, 'prompt_id' | 'unslop'> & { voice_id?: string | null }, platforms: PlatformId[], item: { title: string; summary: string; url: string }) {
   const prompt = await resolvePrompt(env, ws, rule.prompt_id);
   if (!prompt) throw new ProviderError(400, 'The rule’s prompt was deleted.');
   const chain = (await loadChain(env, ws, 'draft')).slice(0, CHAIN_LINKS);
   if (!chain.length) throw new ProviderError(400, 'Add an AI key and pick a Write model first.');
   const style = await getStyle(env, ws);
+  const voice = await getVoice(env, ws, rule.voice_id);
+  const lintOpts = (platform: PlatformId) => ({ platform, banned: style.banned, allowEmoji: voiceUsesEmoji(voice) });
   // Unslop falls back to Write's chain when it has none of its own (loadChain).
   const unslopChain = rule.unslop ? (await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS) : [];
   const variants: Record<string, string> = {};
@@ -128,11 +131,11 @@ export async function writeVariants(env: Env, ws: string, rule: Pick<RuleRow, 'p
     // 1) Every draft first, so a rewrite can never take the last free call a later draft needed.
     const lints: Partial<Record<PlatformId, ReturnType<typeof lintText>>> = {};
     for (const platform of platforms) {
-      const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item });
+      const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item, voice });
       const out = await runWithFallback(chain, req);
       count(out);
       variants[platform] = out.text.trim();
-      lints[platform] = lintText(variants[platform]!, { platform, banned: style.banned });
+      lints[platform] = lintText(variants[platform]!, lintOpts(platform));
     }
     // 2) Unslop the worst three (each AI call costs subrequests, and with the free model D1 queries too). A rewrite is
     // kept only if it scores no worse and still fits the platform; a failed one keeps the draft and is noted.
@@ -141,10 +144,10 @@ export async function writeVariants(env: Env, ws: string, rule: Pick<RuleRow, 'p
       const text = variants[platform]!;
       const lint = lints[platform]!;
       try {
-        const re = await runWithFallback(unslopChain, buildRewriteRequest({ text, lint, platform, houseStyle: style.houseStyle }));
+        const re = await runWithFallback(unslopChain, buildRewriteRequest({ text, lint, platform, houseStyle: style.houseStyle, voice }));
         count(re);
         const rewritten = re.text.trim();
-        const after = rewritten ? lintText(rewritten, { platform, banned: style.banned }) : null;
+        const after = rewritten ? lintText(rewritten, lintOpts(platform)) : null;
         const fits = countFor(platform, rewritten) <= PLATFORMS[platform].limit || countFor(platform, text) > PLATFORMS[platform].limit;
         if (after && after.score <= lint.score && fits) { variants[platform] = rewritten; lints[platform] = after; }
       } catch (e) {
@@ -433,14 +436,15 @@ export async function regenerateRun(env: Env, ws: string, id: string): Promise<D
 }
 
 /** One Unslop pass on one text. Returns null when the rewrite is no better or no longer fits. */
-export async function unslopOnce(env: Env, ws: string, platform: PlatformId, text: string): Promise<{ text: string; score: number } | null> {
+export async function unslopOnce(env: Env, ws: string, platform: PlatformId, text: string, voice: Voice | null = null): Promise<{ text: string; score: number } | null> {
   const style = await getStyle(env, ws);
-  const before = lintText(text, { platform, banned: style.banned });
-  const out = await runWithFallback((await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS), buildRewriteRequest({ text, lint: before, platform, houseStyle: style.houseStyle }));
+  const opts = { platform, banned: style.banned, allowEmoji: voiceUsesEmoji(voice) };
+  const before = lintText(text, opts);
+  const out = await runWithFallback((await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS), buildRewriteRequest({ text, lint: before, platform, houseStyle: style.houseStyle, voice }));
   await recordUsage(env, ws, out.used.keyId, out.usage);
   const next = out.text.trim();
   if (!next || next === text) return null;
-  const score = lintText(next, { platform, banned: style.banned }).score;
+  const score = lintText(next, opts).score;
   const fits = countFor(platform, next) <= PLATFORMS[platform].limit || countFor(platform, text) > PLATFORMS[platform].limit;
   return score <= before.score && fits ? { text: next, score } : null;
 }
@@ -460,14 +464,15 @@ export async function unslopRun(env: Env, ws: string, id: string): Promise<Decis
       .first<{ variants_json: string; platforms_json: string; source_url: string | null }>();
     if (!rule || !draft) { await setRun(env, id, { status: 'skipped', reason: 'Draft was deleted.' }).run(); return { ok: false, error: 'Draft was deleted.' }; }
     const { banned } = await getStyle(env, ws);
+    const voice = await getVoice(env, ws, rule.voice_id);
     const platforms = JSON.parse(draft.platforms_json) as PlatformId[];
     const variants = JSON.parse(draft.variants_json) as Record<string, string>;
-    const scoreOf = (p: PlatformId) => lintText(variants[p] ?? '', { platform: p, banned }).score;
+    const scoreOf = (p: PlatformId) => lintText(variants[p] ?? '', { platform: p, banned, allowEmoji: voiceUsesEmoji(voice) }).score;
     const worst = platforms.filter((p) => variants[p] && scoreOf(p) > 0).sort((a, b) => scoreOf(b) - scoreOf(a)).slice(0, 3);
     if (!worst.length) return await release(ALREADY_CLEAN);
     let changed = false;
     for (const p of worst) {
-      const r = await unslopOnce(env, ws, p, variants[p]!);
+      const r = await unslopOnce(env, ws, p, variants[p]!, voice);
       if (r) { variants[p] = r.text; changed = true; }
     }
     if (!changed) return await release(NO_BETTER);

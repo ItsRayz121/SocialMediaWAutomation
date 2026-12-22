@@ -8,7 +8,7 @@ import { Sheet } from '../components/Sheet';
 import { SlopChip } from '../components/SlopMeter';
 import { TagInput } from '../components/TagInput';
 import { useToast } from '../components/Toast';
-import { api, type AutomationRun, type Channel, type MySource, type Prompt, type Rule, type TelegramStatus } from '../lib/api';
+import { api, type AutomationRun, type Channel, type MySource, type Prompt, type Rule, type TelegramStatus, type Voice } from '../lib/api';
 import { ago, keywords } from '../lib/time';
 
 const STATUS: Record<AutomationRun['status'], { label: string; tone: 'ok' | 'bad' | 'mid' }> = {
@@ -213,6 +213,8 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
     api<{ chain: { keyId: string }[] }>('/api/model-settings/image').then((r) => setOwnImage(r.chain.some((l) => l.keyId !== 'quilark')), () => setOwnImage(false));
   }, []);
   const textPrompts = useMemo(() => prompts.filter((p) => p.template), [prompts]);
+  const [voices, setVoices] = useState<Voice[]>([]);
+  useEffect(() => { api<{ voices: Voice[] }>('/api/voices').then((r) => setVoices(r.voices)).catch(() => undefined); }, []);
   const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -221,7 +223,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
     const qs = fromTime(f.quietStart ?? '');
     const qe = fromTime(f.quietEnd ?? '');
     const body = {
-      name: f.name, enabled: rule?.enabled ?? true, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), promptId: f.promptId,
+      name: f.name, enabled: rule?.enabled ?? true, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), promptId: f.promptId, voiceId: f.voiceId || null,
       channelIds: picked, sourceIds: srcs, mode, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC',
       quietStart: qs, quietEnd: qe, maxSlop: mode === 'auto' ? Number(f.maxSlop) : rule?.maxSlop ?? 30,
       unslop: f.unslop === 'on', image: image !== 'off', imageFrom: image === 'off' ? rule?.imageFrom ?? 'site' : image,
@@ -268,6 +270,13 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       <Field label="Prompt">
         <select className="select" name="promptId" defaultValue={rule?.promptId ?? 'news-summary'} required>
           {textPrompts.map((p) => <option key={p.id} value={p.id}>{p.name}{p.builtIn ? '' : ' (yours)'}</option>)}
+        </select>
+      </Field>
+
+      <Field label="Style" help={<>Write like an account you copied in <Link to="/prompts">Prompts</Link> › Style, or in your own house style.</>}>
+        <select className="select" name="voiceId" defaultValue={rule?.voiceId ?? ''}>
+          <option value="">House style</option>
+          {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
         </select>
       </Field>
 
