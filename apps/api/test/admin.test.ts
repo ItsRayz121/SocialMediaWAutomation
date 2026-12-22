@@ -99,6 +99,19 @@ describe('priority', () => {
     expect((await put(boss, { priority: false })).status).toBe(200);
     expect((await find()).priority).toBe(false);
   });
+
+  it('admin sets the priority share (0–100), 80 by default', async () => {
+    const boss = await asAdmin();
+    const u = await signUp();
+    const share = async () => ((await (await req('/api/admin/users', { cookie: boss })).json()) as any).priorityShare;
+    expect(await share()).toBe(80);
+    const put = (cookie: string, body: unknown) => req('/api/admin/priority-share', { method: 'PUT', cookie, body: JSON.stringify(body) });
+    expect((await put(u.cookie, { share: 60 })).status).toBe(404);
+    for (const bad of [101, -1, 50.5, '70']) expect((await put(boss, { share: bad })).status).toBe(400);
+    expect((await put(boss, { share: 60 })).status).toBe(200);
+    expect(await share()).toBe(60);
+    expect((await put(boss, { share: 80 })).status).toBe(200);
+  });
 });
 
 describe('shared sign-in apps', () => {

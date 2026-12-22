@@ -1,7 +1,7 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import { isOAuthPlatform, maskSecret, OAUTH_PROVIDERS, validateOAuthApp } from '@autopilot/core';
 import type { AppEnv } from '../env';
-import { getSwitch, isAdmin, setSwitch, SWITCHES, type Switch } from '../data/admin';
+import { getPriorityShare, getSwitch, isAdmin, setPriorityShare, setSwitch, SWITCHES, type Switch } from '../data/admin';
 import { audit } from '../data/audit';
 import { redirectUri, sharedAppRow } from '../data/oauth';
 import { PLATFORM_LIMITS } from '../data/platform-ai';
@@ -152,7 +152,7 @@ admin.get('/users', async (c) => {
        (SELECT COALESCE(MAX(w.priority), 0) FROM workspace w WHERE w.owner_id = u.id) AS priority
      FROM "user" u WHERE (?1 = '' OR lower(u.email) LIKE '%' || ?1 || '%') ORDER BY u.createdAt DESC LIMIT 100`,
   ).bind(q, now() - 7 * DAY).all<{ id: string; name: string; email: string; created: string | number; channels: number; sent7d: number; seen: string | number | null; plan: string; priority: number }>();
-  return c.json({ users: results.map((u) => ({ ...u, priority: u.priority > 0, admin: u.id === c.var.userId })) });
+  return c.json({ users: results.map((u) => ({ ...u, priority: u.priority > 0, admin: u.id === c.var.userId })), priorityShare: await getPriorityShare(c.env) });
 });
 
 /** Sets the plan on every workspace the user owns. Billing can call the same update later. */
@@ -181,6 +181,16 @@ admin.put('/users/:id/priority', async (c) => {
     audit(c.env, c.var.workspaceId, c.var.userId, 'admin.user.priority', `${id}:${body.priority ? 'on' : 'off'}`),
   ]);
   return c.json({ ok: true, priority: body.priority });
+});
+
+/** Percent of writing and sending slots where priority users go first (0–100). */
+admin.put('/priority-share', async (c) => {
+  const body: any = (await c.req.json().catch(() => null)) ?? {};
+  const share = body.share;
+  if (!Number.isInteger(share) || share < 0 || share > 100) return c.json({ error: 'Pick 0 to 100.' }, 400);
+  await setPriorityShare(c.env, share);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.priority.share', String(share)).run();
+  return c.json({ ok: true, share });
 });
 
 /** Deletes another account and its workspaces (same as the user's own Delete account). Type the email to confirm. */

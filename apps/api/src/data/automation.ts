@@ -7,6 +7,7 @@ import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
 import { getVoice } from '../routes/voices';
 import { AUTO_IMAGE_STYLE, makeAiImage, makeHeadlineCard, makeSiteImage } from '../routes/media';
+import { getPriorityShare, priorityFirst, priorityOrder } from './admin';
 import { loadChain, loadChains } from './chains';
 import { recordUsage } from './usage';
 import { isFreeLimit } from './platform-ai';
@@ -611,23 +612,23 @@ export const AUTOMATION_CRON = '0-59 * * * *';
 
 const notSeen = (seen: string[], col: string) => (seen.length ? `AND ${col} NOT IN (${seen.map(() => '?').join(',')})` : '');
 
-/** The oldest pending run not already handled this tick, priority workspaces first. */
-function claimPending(env: Env, t: number, seen: string[]) {
+/** The oldest pending run not already handled this tick; priority workspaces first or last (see priorityFirst). */
+function claimPending(env: Env, t: number, seen: string[], first: boolean) {
   return env.DB.prepare(
     `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
-       SELECT id FROM automation_run WHERE status = 'pending' ${notSeen(seen, 'id')} ORDER BY (SELECT priority FROM workspace WHERE workspace.id = automation_run.workspace_id) DESC, created_at LIMIT 1
+       SELECT id FROM automation_run WHERE status = 'pending' ${notSeen(seen, 'id')} ORDER BY ${priorityOrder('automation_run.workspace_id', first)}, created_at LIMIT 1
      ) RETURNING *`,
   ).bind(t, ...seen).first<RunRow>();
 }
 
-/** Nothing new to write: the newest story held by a daily limit that has room again, priority workspaces first. */
-function claimWaiting(env: Env, t: number, seen: string[]) {
+/** Nothing new to write: the newest story held by a daily limit that has room again; priority order as claimPending. */
+function claimWaiting(env: Env, t: number, seen: string[], first: boolean) {
   return env.DB.prepare(
     `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
        SELECT r.id FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
        WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
          AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
-       ORDER BY (SELECT priority FROM workspace WHERE workspace.id = r.workspace_id) DESC, r.created_at DESC LIMIT 1
+       ORDER BY ${priorityOrder('r.workspace_id', first)}, r.created_at DESC LIMIT 1
      ) RETURNING *`,
   ).bind(t, t - WAIT_MS, ...seen, t - DAY_MS).first<RunRow>();
 }
@@ -656,8 +657,9 @@ export async function runAutomation(env: Env) {
   const outcomes: Awaited<ReturnType<typeof draftRun>>[] = [];
   const seen: string[] = [];
   let heavy = 0;
+  const first = priorityFirst(await getPriorityShare(env), t);
   for (let step = 0; step < TICK.steps && heavy < TICK.heavy; step++) {
-    const claimed = await claimPending(env, t, seen) ?? await claimWaiting(env, t, seen);
+    const claimed = await claimPending(env, t, seen, first) ?? await claimWaiting(env, t, seen, first);
     if (!claimed) break;
     seen.push(claimed.id);
     const outcome = await draftRun(env, claimed);

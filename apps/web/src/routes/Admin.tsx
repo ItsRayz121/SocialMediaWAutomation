@@ -274,9 +274,10 @@ function UsersPanel() {
   const [users, setUsers] = useState<UserRow[] | null>(null);
   const [deleting, setDeleting] = useState<UserRow | null>(null);
   const [confirm, setConfirm] = useState('');
+  const [share, setShare] = useState<number | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => { api<{ users: UserRow[] }>(`/api/admin/users?q=${encodeURIComponent(q)}`).then((r) => setUsers(r.users)).catch(() => setUsers([])); }, 250);
+    const t = setTimeout(() => { api<{ users: UserRow[]; priorityShare: number }>(`/api/admin/users?q=${encodeURIComponent(q)}`).then((r) => { setUsers(r.users); setShare(r.priorityShare); }).catch(() => setUsers([])); }, 250);
     return () => clearTimeout(t);
   }, [q]);
 
@@ -286,6 +287,18 @@ function UsersPanel() {
       setUsers((list) => list?.map((x) => (x.id === u.id ? { ...x, plan } : x)) ?? null);
       toast(`${u.email} is on ${plan === 'pro' ? 'Pro' : 'Free'}.`);
     } catch (e) {
+      toast(e instanceof Error ? e.message : 'Failed.', true);
+    }
+  }
+
+  async function saveShare(n: number) {
+    const before = share;
+    setShare(n);
+    try {
+      await api('/api/admin/priority-share', { method: 'PUT', json: { share: n } });
+      toast(`Priority users go first in ${n}% of slots.`);
+    } catch (e) {
+      setShare(before);
       toast(e instanceof Error ? e.message : 'Failed.', true);
     }
   }
@@ -314,7 +327,15 @@ function UsersPanel() {
 
   return (
     <section className="panel admin-card" aria-labelledby="h-users">
-      <h2 id="h-users" className="row">Users <HelpTip label="Priority">Priority users get their stories written and posts sent first when the free plan is busy. Everyone else waits a little longer.</HelpTip></h2>
+      <h2 id="h-users" className="row">Users <HelpTip label="Priority">Priority users get their stories written and posts sent first in your share of slots. In the rest, everyone else goes first. If one group has nothing waiting, the other gets the slot.</HelpTip></h2>
+      {share !== null && (
+        <label className="plan-pick share-pick">
+          <span>Priority share</span>
+          <select className="input" value={share} onChange={(e) => saveShare(Number(e.target.value))}>
+            {[...new Set([50, 60, 70, 80, 90, 100, share])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}%</option>)}
+          </select>
+        </label>
+      )}
       <label className="field">
         <span className="sr-only">Search by email</span>
         <span className="search"><Search aria-hidden /><input className="input" type="search" placeholder="Search email" value={q} onChange={(e) => setQ(e.target.value)} autoCapitalize="off" spellCheck={false} /></span>

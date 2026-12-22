@@ -7,6 +7,7 @@ import { newId, now } from '../ids';
 import { safeFetch } from './fetch';
 import { fetchSource, recordResult, type SourceRow } from './sources';
 import { appUrl, notify } from './telegram';
+import { getPriorityShare, priorityFirst, priorityOrder } from './admin';
 import { freshSecret, signedMediaUrl, takeSharedQuota, watchExpiry } from './oauth';
 
 export const MAX_QUEUED = 500;
@@ -230,13 +231,14 @@ async function refreshKeyedSources(env: Env, limit: number) {
   return results.length;
 }
 
-/** Publisher cron, every minute; priority workspaces' posts go first. Exits after two small queries when nothing is due. */
+/** Publisher cron, every minute; priority workspaces' posts go first in the admin's share of minutes. Exits after three small queries when nothing is due. */
 export async function runScheduled(env: Env) {
   const t = now();
+  const first = priorityFirst(await getPriorityShare(env), t);
   await env.DB.prepare("UPDATE post SET status = 'queued', updated_at = ? WHERE status = 'sending' AND updated_at < ?").bind(t, t - STUCK_MS).run();
   const { results } = await env.DB.prepare(
     `UPDATE post SET status = 'sending', updated_at = ? WHERE id IN (
-       SELECT id FROM post WHERE status = 'queued' AND next_at <= ? ORDER BY (SELECT priority FROM workspace WHERE workspace.id = post.workspace_id) DESC, next_at LIMIT ${PER_TICK}
+       SELECT id FROM post WHERE status = 'queued' AND next_at <= ? ORDER BY ${priorityOrder('post.workspace_id', first)}, next_at LIMIT ${PER_TICK}
      ) RETURNING *`,
   ).bind(t, t).all<PostRow>();
   const tally = { sent: 0, retry: 0, failed: 0, sources: 0, expiry: 0 };

@@ -29,3 +29,30 @@ export async function setSwitch(env: Env, key: Switch, on: boolean) {
   await env.DB.prepare('INSERT INTO app_setting (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
     .bind(key, on ? '1' : '0', now()).run();
 }
+
+/**
+ * Priority share: the percent of writing and sending slots where priority users go first. In the other slots everyone
+ * else goes first. A group with nothing waiting gives its slots to the other, so no slot is wasted.
+ */
+export const PRIORITY_SHARE_KEY = 'priority_share';
+export const DEFAULT_PRIORITY_SHARE = 80;
+
+export async function getPriorityShare(env: Env): Promise<number> {
+  const r = await env.DB.prepare('SELECT value FROM app_setting WHERE key = ?').bind(PRIORITY_SHARE_KEY).first<{ value: string }>();
+  const n = r ? Number(r.value) : NaN;
+  return Number.isInteger(n) && n >= 0 && n <= 100 ? n : DEFAULT_PRIORITY_SHARE;
+}
+
+export async function setPriorityShare(env: Env, share: number) {
+  await env.DB.prepare('INSERT INTO app_setting (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+    .bind(PRIORITY_SHARE_KEY, String(share), now()).run();
+}
+
+/**
+ * Whether priority users go first in the minute holding t. Minute × 37 mod 100 visits every value 0–99 once in any
+ * 100 minutes (37 and 100 share no factor), so exactly `share` of every 100 minutes favour priority, spread out.
+ */
+export const priorityFirst = (share: number, t: number) => (Math.floor(t / 60_000) * 37) % 100 < share;
+
+/** ORDER BY term: priority workspaces first, or last. */
+export const priorityOrder = (wsCol: string, first: boolean) => `(SELECT priority FROM workspace WHERE workspace.id = ${wsCol}) ${first ? 'DESC' : 'ASC'}`;

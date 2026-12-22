@@ -3,6 +3,7 @@ import { env } from 'cloudflare:test';
 import app from '../src/index';
 import { call, connectSource, ingestItems, makePro, ORIGIN, signUp, sourceIdOf } from './helpers';
 import { runAutomation, scanRules, TICK } from '../src/data/automation';
+import { priorityFirst, setPriorityShare } from '../src/data/admin';
 import { ensureWebhook } from '../src/data/telegram';
 import { runScheduled } from '../src/routes/publish';
 
@@ -513,7 +514,39 @@ describe('unslop and image switches', () => {
 });
 
 describe('priority', () => {
+  it('gives priority users exactly the share of minutes, spread out', () => {
+    const minutes = (share: number, from: number) => Array.from({ length: 100 }, (_, i) => priorityFirst(share, (from + i) * 60_000 + 5_000));
+    for (const share of [0, 50, 80, 100]) expect(minutes(share, 12_345).filter(Boolean).length).toBe(share);
+    // 80%: never more than one non-priority minute in a row.
+    expect(minutes(80, 0).map((p) => (p ? 'p' : '-')).join('')).not.toContain('--');
+  });
+
+  async function twoWaiting(tag: string) {
+    const a = await setup();
+    const b = await setup();
+    const ruleA = await makeRule(a, { include: tag });
+    const ruleB = await makeRule(b, { include: tag });
+    await ingestItems(a.sourceId, [story(`${tag} one`)]);
+    await scanRules(env);
+    const runOf = (ruleId: string) => env.DB.prepare('SELECT id, status FROM automation_run WHERE rule_id = ?').bind(ruleId).first<{ id: string; status: string }>();
+    await env.DB.prepare('UPDATE automation_run SET created_at = created_at - 60000 WHERE id = ?').bind((await runOf(ruleA.id))!.id).run();
+    await env.DB.prepare('UPDATE workspace SET priority = 1 WHERE owner_id = (SELECT id FROM "user" WHERE email = ?)').bind(b.email).run();
+    return { a, b, ruleA, ruleB, runOf, done: () => env.DB.prepare('UPDATE workspace SET priority = 0 WHERE owner_id = (SELECT id FROM "user" WHERE email = ?)').bind(b.email).run() };
+  }
+
+  it('in a non-priority minute, the user who waited longer goes first', async () => {
+    const w = await twoWaiting('okapis');
+    await setPriorityShare(env, 0);
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect((await w.runOf(w.ruleA.id))!.status).toBe('awaiting');
+    expect((await w.runOf(w.ruleB.id))!.status).toBe('pending');
+    await w.done();
+    await setPriorityShare(env, 80);
+  });
+
   it('writes a priority workspace’s story first, even when another waited longer', async () => {
+    await setPriorityShare(env, 100);
     const a = await setup();
     const b = await setup();
     const ruleA = await makeRule(a, { include: 'tapirs' });
@@ -528,6 +561,7 @@ describe('priority', () => {
     expect((await runOf(ruleB.id))!.status).toBe('awaiting');
     expect((await runOf(ruleA.id))!.status).toBe('pending');
     await env.DB.prepare('UPDATE workspace SET priority = 0 WHERE owner_id = (SELECT id FROM "user" WHERE email = ?)').bind(b.email).run();
+    await setPriorityShare(env, 80);
   });
 });
 
