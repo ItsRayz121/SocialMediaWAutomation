@@ -25,6 +25,11 @@ describe('platforms', () => {
 });
 
 describe('lintText', () => {
+  it('counts a long phrase once, finds custom words, and respects word edges in any script', () => {
+    const r = lintText('In today’s fast-paced world we delve. Ünlock nothing, unlockable too. Мы delve.', { banned: ['Pelican'] });
+    expect(r.findings.filter((f) => f.rule === 'phrase').map((f) => f.excerpt)).toEqual(['In today’s fast-paced world', 'delve', 'delve']);
+    expect(lintText('A pelican landed.', { banned: ['pelican'] }).findings.map((f) => f.excerpt)).toEqual(['pelican']);
+  });
   it('scores clean text 0 and empty text 0', () => {
     expect(lintText('').score).toBe(0);
     const r = lintText('Rates went up 0.25 points today. Mortgage costs follow in about two weeks.');

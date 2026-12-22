@@ -32,6 +32,23 @@ function escape(s: string) {
 }
 
 const MAX_PER_RULE = 50;
+
+// One regex for all banned phrases, longest first so a phrase wins over a word inside it. Compiling ~100 Unicode
+// regexes per call cost ~100 ms of CPU in a fresh Worker (the free plan allows 10 ms per run); one costs ~2 ms.
+// Cached per word list, since a workspace's own banned words are the only thing that changes.
+const phraseCache = new Map<string, RegExp>();
+function phraseRegex(extra: string[]): RegExp {
+  const words = [...new Set([...DEFAULT_BANNED, ...extra].map((w) => w.trim().toLowerCase()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const key = words.join('\n');
+  let re = phraseCache.get(key);
+  if (!re) {
+    re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.map(escape).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+    if (phraseCache.size >= 50) phraseCache.delete(phraseCache.keys().next().value!);
+    phraseCache.set(key, re);
+  }
+  re.lastIndex = 0;
+  return re;
+}
 const OPENER = /^(in today's|ever wondered|are you (tired|ready|looking|struggling)|imagine (a|if|this)|picture this|let's (dive|talk|explore|unpack)|big news|exciting news|attention|did you know|here's (the thing|why)|buckle up|in a world where)/i;
 const CLOSER = /(what do you think\??|thoughts\??|let me know in the comments|stay tuned|drop a comment|agree\?|follow for more|like and share|the future is (here|now)|let's (connect|discuss))[.!?\s]*$/i;
 const NOT_JUST = /\b(it'?s|this is|is|isn'?t) (not )?(just|only|merely) (a |an |the )?[^.,;!?\n]{1,60}[,;—–-]\s*(it'?s|but|this is)\b/gi;
@@ -45,14 +62,10 @@ export function lintText(input: string, opts: { platform?: PlatformId; banned?: 
   if (!text.trim()) return { score: 0, findings };
   const add = (f: LintFinding) => findings.push(f);
 
-  const words = [...new Set([...DEFAULT_BANNED, ...(opts.banned ?? [])].map((w) => w.trim().toLowerCase()).filter(Boolean))];
   let phraseCount = 0;
-  for (const w of words) {
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escape(w)}(?![\\p{L}\\p{N}])`, 'giu');
-    for (const m of text.matchAll(re)) {
-      if (phraseCount++ >= MAX_PER_RULE) break;
-      add({ rule: 'phrase', message: 'Sounds machine-written', start: m.index, end: m.index + m[0].length, excerpt: input.slice(m.index, m.index + m[0].length), weight: 12 });
-    }
+  for (const m of text.matchAll(phraseRegex(opts.banned ?? []))) {
+    if (phraseCount++ >= MAX_PER_RULE) break;
+    add({ rule: 'phrase', message: 'Sounds machine-written', start: m.index, end: m.index + m[0].length, excerpt: input.slice(m.index, m.index + m[0].length), weight: 12 });
   }
 
   const dashes = [...text.matchAll(/—| -- /g)];

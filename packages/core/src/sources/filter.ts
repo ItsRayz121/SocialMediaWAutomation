@@ -7,11 +7,21 @@ function escape(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Compiled once per word: building a Unicode regex for every item × word cost tens of ms of CPU per automation scan
+// (the free plan allows 10 ms per run).
+const wordCache = new Map<string, RegExp>();
+
 function has(text: string, word: string): boolean {
   const w = word.trim().toLowerCase();
   if (!w) return false;
-  // Whole-word match that also works for non-Latin letters.
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escape(w)}($|[^\\p{L}\\p{N}])`, 'u').test(text);
+  let re = wordCache.get(w);
+  if (!re) {
+    // Whole-word match that also works for non-Latin letters.
+    re = new RegExp(`(^|[^\\p{L}\\p{N}])${escape(w)}($|[^\\p{L}\\p{N}])`, 'u');
+    if (wordCache.size >= 500) wordCache.delete(wordCache.keys().next().value!);
+    wordCache.set(w, re);
+  }
+  return re.test(text);
 }
 
 /** Empty include = everything. Any exclude word hides the item. */

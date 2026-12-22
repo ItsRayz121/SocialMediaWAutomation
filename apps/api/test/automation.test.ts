@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { env } from 'cloudflare:test';
 import app from '../src/index';
 import { call, connectSource, ingestItems, makePro, ORIGIN, signUp, sourceIdOf } from './helpers';
-import { runAutomation } from '../src/data/automation';
+import { runAutomation, TICK } from '../src/data/automation';
 import { ensureWebhook } from '../src/data/telegram';
 import { runScheduled } from '../src/routes/publish';
 
@@ -249,12 +249,13 @@ describe('automation cron', () => {
 
   it('stops at the daily cap without calling the AI', async () => {
     const u = await setup();
-    await makeRule(u, { dailyCap: 1 });
-    await ingestItems(u.sourceId, [story('Robots one'), story('Robots two')]);
+    await makeRule(u, { dailyCap: 1, include: 'quokkas' });
+    await ingestItems(u.sourceId, [story('Quokkas one'), story('Quokkas two')]);
     stubNet();
     await runAutomation(env);
     const net = stubNet();
-    expect((await runAutomation(env)).outcome).toBe('capped');
+    // The second story was held during the scan, so there is nothing left to write.
+    expect((await runAutomation(env)).outcome).toBeNull();
     expect(net.calls.some((c) => c.url.includes('groq'))).toBe(false);
   });
 
@@ -263,9 +264,8 @@ describe('automation cron', () => {
     const rule = await makeRule(u, { dailyCap: 1, include: 'wombats' });
     await ingestItems(u.sourceId, [story('Wombats one'), story('Wombats two'), story('Wombats three')]);
     stubNet();
+    // One story fits; the other two are held during the scan, without taking a tick.
     expect((await runAutomation(env)).outcome).toBe('awaiting');
-    expect((await runAutomation(env)).outcome).toBe('capped');
-    expect((await runAutomation(env)).outcome).toBe('capped');
     // Limit still full: nothing to pick, and no AI call.
     let net = stubNet();
     expect((await runAutomation(env)).outcome).toBeNull();
@@ -288,9 +288,8 @@ describe('automation cron', () => {
     const rule = await makeRule(u, { dailyCap: 1, include: 'numbats' });
     await linkTelegram(u.cookie, 6_000_000 + Math.floor(Math.random() * 1e6));
     await ingestItems(u.sourceId, [story('Numbats one'), story('Numbats two'), story('Numbats three')]);
-    stubNet();
-    await runAutomation(env);
     let net = stubNet();
+    await runAutomation(env);
     await runAutomation(env);
     await runAutomation(env);
     const notes = botCalls(net, 'sendMessage').filter((c) => String(c.body.text).startsWith('Daily limit reached'));
@@ -428,7 +427,7 @@ describe('unslop and image switches', () => {
     await imageRule(u, { mode: 'auto', maxSlop: 100 });
     stubNet();
     expect((await runAutomation(env)).outcome).toBe('imaging');
-    const runs: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs;
+    const runs: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs.filter((r: any) => r.draftId);
     expect((await post(u.cookie, `/api/drafts/${runs[0].draftId}/publish`, { channelIds: [u.channel.id] })).status).toBe(200);
     expect((await runAutomation(env)).outcome).toBe('queued');
     const n: any = await env.DB.prepare('SELECT COUNT(*) AS n FROM post WHERE draft_id = ?').bind(runs[0].draftId).first();
@@ -510,6 +509,43 @@ describe('unslop and image switches', () => {
     expect((await runAutomation(env)).outcome).toBe('awaiting');
     const msg = botCalls(net, 'sendMessage').at(-1)!.body.text as string;
     expect(msg).toContain('No image: Set an image model with your own key in Models.');
+  });
+});
+
+describe('several runs per tick', () => {
+  afterEach(() => { Object.assign(TICK, { heavy: 1, steps: 1 }); });
+
+  it('writes up to 3 stories in one tick, with outside calls under the free 50', async () => {
+    Object.assign(TICK, { heavy: 3, steps: 10 });
+    const u = await setup();
+    await linkTelegram(u.cookie, 8_000_000 + Math.floor(Math.random() * 1e6));
+    await makeRule(u, { dailyCap: 10, include: 'axolotls' });
+    await ingestItems(u.sourceId, [1, 2, 3, 4].map((n) => story(`Axolotls ${n}`)));
+    const net = stubNet({ ai: 'In today’s fast-paced world, axolotls delve into ponds.', aiRewrite: 'Axolotls swam.' });
+    await ensureWebhook(env);
+    const before = net.calls.length;
+    const tick = await runAutomation(env);
+    expect(tick.outcomes).toEqual(['awaiting', 'awaiting', 'awaiting']);
+    expect(net.calls.length - before).toBeLessThan(50);
+    expect((await runAutomation(env)).outcomes).toEqual(['awaiting']);
+  });
+
+  it('never draws the image in the same tick that wrote the draft', async () => {
+    Object.assign(TICK, { heavy: 3, steps: 10 });
+    const u = await setup();
+    await makeRule(u, { image: true, imageFrom: 'site', include: 'capybaras' });
+    await ingestItems(u.sourceId, [story('Capybaras relax')]);
+    stubNet();
+    expect((await runAutomation(env)).outcomes).toEqual(['imaging']);
+  });
+
+  it('scans read only new items, by source and time', async () => {
+    const { results } = await env.DB.prepare(
+      `EXPLAIN QUERY PLAN SELECT i.id FROM item i JOIN workspace_source ws ON ws.source_id = i.source_id AND ws.workspace_id = ?1 AND ws.enabled = 1
+       LEFT JOIN item_state st ON st.workspace_id = ?1 AND st.item_id = i.id WHERE i.fetched_at > ?2 AND (st.state IS NULL OR st.state = 'saved')
+       ORDER BY i.fetched_at, i.id LIMIT 200`,
+    ).bind('ws_x', 0).all<{ detail: string }>();
+    expect(results.map((r) => r.detail).join(' | ')).toContain('item_source_fetched_idx (source_id=? AND fetched_at>?)');
   });
 });
 
@@ -614,15 +650,16 @@ describe('telegram bot', () => {
     await ingestItems(u.sourceId, [story('Robots ship it')]);
     stubNet();
     await runAutomation(env);
-    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    const runById = async (id: string) => ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs.find((r: any) => r.id === id);
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs.find((r: any) => r.draftId);
     const net = stubNet();
     await webhook({ callback_query: { id: 'cq1', data: `ok:${run.id}`, message: { message_id: 3, chat: { id: 1234 }, text: 'x' } } });
     expect(botCalls(net, 'answerCallbackQuery').at(-1)!.body.text).toMatch(/Not linked/);
-    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0].status).toBe('awaiting');
+    expect((await runById(run.id)).status).toBe('awaiting');
     await webhook({ callback_query: { id: 'cq2', data: `ok:${run.id}`, message: { message_id: 3, chat: { id: chat }, text: 'Draft text' } } });
     expect(botCalls(net, 'answerCallbackQuery').at(-1)!.body.text).toMatch(/Approved/);
     expect(botCalls(net, 'editMessageText').at(-1)!.body.text).toContain('— Approved');
-    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0].status).toBe('queued');
+    expect((await runById(run.id)).status).toBe('queued');
   });
 
   it('alerts the linked chat when a post fails for good, with a Retry button', async () => {
@@ -695,10 +732,10 @@ describe('review fixes', () => {
     await ingestItems(u.sourceId, [story('Robots vanish')]);
     stubNet();
     await runAutomation(env);
-    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0];
+    const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs.find((r: any) => r.draftId);
     await call(`/api/drafts/${run.draftId}`, { method: 'DELETE', cookie: u.cookie });
     expect((await post(u.cookie, `/api/automations/runs/${run.id}/approve`)).status).toBe(400);
-    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs[0].status).toBe('skipped');
+    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs.find((r: any) => r.id === run.id).status).toBe('skipped');
   });
 
   it('puts a run back in Needs you when a rewrite fails', async () => {

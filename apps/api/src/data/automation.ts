@@ -13,9 +13,13 @@ import { isFreeLimit } from './platform-ai';
 import { channelPlatform, isInbox, queueDraft, refreshDraftStatus, type ChannelRow } from './queue';
 import { appUrl, closeMessage, ensureWebhook, linkedChat, notify } from './telegram';
 
-// Free plan: 50 subrequests per invocation, D1 queries included. One tick scans up to 3 rules (~3 each) and drafts
-// one item (~12 D1 + up to 6 AI calls + 3 for Telegram), which stays under ~35.
-const RULES_PER_TICK = 3;
+// Free plan: 50 outside subrequests per invocation; D1 is a Cloudflare service with its own 1,000 (docs, and a live test
+// of 200 queries in one request on 2026-12-22). Scanning is D1 only, so a tick scans many rules. Writing is counted in
+// outside calls: a draft is at most ~14 (own-key AI chain + Unslop + Telegram), an image step ~7, so 3 per tick stay
+// under 50 even if Workers AI counted as outside. Holds and skips make no outside call (one Telegram note a day at most).
+const RULES_PER_TICK = 15;
+/** Per-tick limits (tests set heavy and steps to 1 to step through one run at a time). */
+export const TICK = { heavy: 3, steps: 10 };
 // Rows read per rule per scan. A full window moves the cursor only to its last row, so the rest is read next time.
 const SCAN_WINDOW = 200;
 const SCAN_EVERY_MS = 4 * 60_000;
@@ -68,7 +72,8 @@ const setRun = (env: Env, id: string, fields: Partial<Pick<RunRow, 'status' | 'r
 
 interface Hit { id: string; title: string; summary: string; inc: string; exc: string; wsid: string; fetched_at: number }
 
-/** Turns new items into pending runs for a few rules that are due a scan. */
+/** Turns new items into runs for the rules due a scan. Matches past the rule's daily limit are held right here, so they
+ * never take a tick: the newest that fit become pending, the rest wait (claimWaiting picks them up when there's room). */
 export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<number> {
   const t = now();
   const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE enabled = 1 AND last_scan_at < ? ORDER BY last_scan_at LIMIT ?')
@@ -91,12 +96,21 @@ export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<numbe
     const hits = results
       .filter((h) => !only.size || only.has(h.wsid))
       .filter((h) => matchesKeywords(h, { include: JSON.parse(h.inc), exclude: JSON.parse(h.exc) }) && matchesKeywords(h, filter));
+    // Drafted in the last 24 h, plus matches still waiting to be written.
+    const used = hits.length
+      ? (await env.DB.prepare("SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND (drafted_at > ? OR (drafted_at IS NULL AND status IN ('pending', 'drafting')))")
+        .bind(rule.id, t - DAY_MS).first<{ n: number }>())?.n ?? 0
+      : 0;
+    const room = Math.max(0, rule.daily_cap - used);
+    const held = hits.length - Math.min(room, hits.length); // hits run oldest first: the newest get the room
+    const capReason = `${WAITING} Daily limit of ${rule.daily_cap} reached.`;
     await env.DB.batch([
-      ...hits.map((h) => env.DB.prepare(
-        `INSERT OR IGNORE INTO automation_run (id, workspace_id, rule_id, item_id, item_title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
-      ).bind(newId('ar'), rule.workspace_id, rule.id, h.id, h.title.slice(0, 200), t, t)),
+      ...hits.map((h, i) => env.DB.prepare(
+        `INSERT OR IGNORE INTO automation_run (id, workspace_id, rule_id, item_id, item_title, status, reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(newId('ar'), rule.workspace_id, rule.id, h.id, h.title.slice(0, 200), i < held ? 'capped' : 'pending', i < held ? capReason : null, t, t)),
       env.DB.prepare('UPDATE rule SET last_scan_at = ? WHERE id = ?').bind(cursor, rule.id),
     ]);
+    if (held) await noteLimit(env, rule, t);
     created += hits.length;
   }
   return created;
@@ -187,7 +201,13 @@ async function sendApproval(env: Env, run: RunRow, rule: RuleRow, d: { title: st
 /** Over the daily limit: the story waits (runAutomation picks the newest when there's room), and Telegram hears once a day. */
 async function holdForLimit(env: Env, run: RunRow, rule: RuleRow, t: number) {
   await setRun(env, run.id, { status: 'capped', reason: `${WAITING} Daily limit of ${rule.daily_cap} reached.` }).run();
+  await noteLimit(env, rule, t);
+}
+
+/** Tells Telegram, at most once a day per rule, that its daily limit held stories back. */
+async function noteLimit(env: Env, rule: RuleRow, t: number) {
   if (rule.cap_noted_at && rule.cap_noted_at > t - DAY_MS) return;
+  rule.cap_noted_at = t;
   await env.DB.prepare('UPDATE rule SET cap_noted_at = ? WHERE id = ?').bind(t, rule.id).run();
   const raise = appButton('Raise the limit', appUrl(env), '/automations');
   await notify(env, rule.workspace_id,
@@ -576,16 +596,27 @@ export async function closeRunMessage(env: Env, ws: string, run: Pick<RunRow, 't
 /** Must match the second entry of triggers.crons in wrangler.jsonc. (The Worker entry may only export handlers.) */
 export const AUTOMATION_CRON = '2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
 
-/** Nothing new to write: the newest story held by a daily limit that has room again. */
-function claimWaiting(env: Env, t: number) {
+const notSeen = (seen: string[], col: string) => (seen.length ? `AND ${col} NOT IN (${seen.map(() => '?').join(',')})` : '');
+
+/** The oldest pending run not already handled this tick. */
+function claimPending(env: Env, t: number, seen: string[]) {
   return env.DB.prepare(
-    `UPDATE automation_run SET status = 'drafting', updated_at = ?1 WHERE id = (
+    `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
+       SELECT id FROM automation_run WHERE status = 'pending' ${notSeen(seen, 'id')} ORDER BY created_at LIMIT 1
+     ) RETURNING *`,
+  ).bind(t, ...seen).first<RunRow>();
+}
+
+/** Nothing new to write: the newest story held by a daily limit that has room again. */
+function claimWaiting(env: Env, t: number, seen: string[]) {
+  return env.DB.prepare(
+    `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
        SELECT r.id FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
-       WHERE r.status = 'capped' AND r.created_at > ?2 AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%'
-         AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?3) < ru.daily_cap
+       WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
+         AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
        ORDER BY r.created_at DESC LIMIT 1
      ) RETURNING *`,
-  ).bind(t, t - WAIT_MS, t - DAY_MS).first<RunRow>();
+  ).bind(t, t - WAIT_MS, ...seen, t - DAY_MS).first<RunRow>();
 }
 
 /** Automation cron, every 5 minutes (offset from the publisher). */
@@ -607,11 +638,18 @@ export async function runAutomation(env: Env) {
     if (rule) await sendApproval(env, r, rule, { title: r.item_title, text: 'This draft was interrupted. Open it in the app to check it.', slop: r.slop ?? 0, platforms: [], url: null }).catch(() => undefined);
   }
   const scanned = await scanRules(env);
-  const claimed = await env.DB.prepare(
-    `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
-       SELECT id FROM automation_run WHERE status = 'pending' ORDER BY created_at LIMIT 1
-     ) RETURNING *`,
-  ).bind(t).first<RunRow>() ?? await claimWaiting(env, t);
-  const outcome = claimed ? await draftRun(env, claimed) : null;
-  return { scanned, outcome };
+  // Several runs per tick. A run touched once this tick isn't taken again (its image step waits for the next tick), and
+  // only steps that may call outside services count toward TICK.heavy.
+  const outcomes: Awaited<ReturnType<typeof draftRun>>[] = [];
+  const seen: string[] = [];
+  let heavy = 0;
+  for (let step = 0; step < TICK.steps && heavy < TICK.heavy; step++) {
+    const claimed = await claimPending(env, t, seen) ?? await claimWaiting(env, t, seen);
+    if (!claimed) break;
+    seen.push(claimed.id);
+    const outcome = await draftRun(env, claimed);
+    outcomes.push(outcome);
+    if (outcome !== 'capped' && outcome !== 'skipped') heavy++;
+  }
+  return { scanned, outcome: outcomes[0] ?? null, outcomes };
 }
