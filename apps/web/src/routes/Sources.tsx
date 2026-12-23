@@ -380,11 +380,12 @@ function AddX({ mine, onDone }: { mine: MySource[]; onDone: (msg: string) => voi
   const saved = mine.find((s) => s.api === provider && s.masked)?.masked;
   const [newKey, setNewKey] = useState(!saved);
   const { error, busy, onSubmit } = useSubmit(async (f) => {
-    const r = await api<{ added: MySource[]; notFound: string[]; already: string[] }>('/api/sources/x', {
+    const r = await api<{ added: MySource[]; notFound: string[]; already: string[]; notDone: string[]; error?: string }>('/api/sources/x', {
       method: 'POST',
       json: { provider, handles: f.handles, ...(newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
     });
     const skipped = [...r.notFound.map((h) => `@${h} not found`), ...r.already.map((h) => `@${h} already added`)];
+    if (r.notDone.length) skipped.push(`${r.error ?? 'X stopped'} Not added yet: ${r.notDone.map((h) => `@${h}`).join(', ')}`);
     onDone(`${r.added.length} added.${skipped.length ? ` ${skipped.join(', ')}.` : ''}`);
   });
   return (

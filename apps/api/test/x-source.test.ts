@@ -13,7 +13,8 @@ function stubX(opts: { timeline?: (u: URL) => Response } = {}) {
     const url = new URL(String(input instanceof Request ? input.url : input));
     seen.push({ url, auth: new Headers(init?.headers).get('authorization') });
     const m = url.pathname.match(/^\/2\/users\/by\/username\/(\w+)$/);
-    if (m) return m[1] === 'ghost' ? json({ errors: [{ title: 'Not Found Error' }] }) : json({ data: { id: m[1] === 'alice' || m[1] === 'alice2' ? '111' : '222', username: m[1], name: m[1] } });
+    if (m && m[1] === 'limited') return json({ title: 'Too Many Requests' }, 429);
+    if (m) return m[1] === 'ghost' ? json({ errors: [{ title: 'Not Found Error' }] }) : json({ data: { id: /^alice2?$/i.test(m[1]!) ? '111' : '222', username: m[1], name: m[1] } });
     if (/^\/2\/users\/\d+\/tweets$/.test(url.pathname)) return opts.timeline?.(url) ?? json({ meta: { result_count: 0 } });
     return new Response('nope', { status: 404 });
   }));
@@ -133,5 +134,42 @@ describe('X account sources', () => {
     for (let i = 0; i < 20 && !(await fetched(live)); i++) await runScheduled(env);
     expect(await fetched(live)).toBeTruthy();
     expect(await fetched(paused)).toBeNull();
+  });
+
+  it('keeps accounts found before X stops, and saves a new token even when nothing is new', async () => {
+    const { cookie } = await signUp();
+    stubX();
+    const r: any = await (await addX(cookie, { handles: 'alice limited bob', apiKey: 'tok-one-1' })).json();
+    expect(r.added.map((s: any) => s.label)).toEqual(['X: @alice']);
+    expect(r.notDone).toEqual(['limited', 'bob']);
+    expect(r.error).toMatch(/rate limit/);
+    const res = await addX(cookie, { handles: 'alice', apiKey: 'tok-two-22' });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as any).error).toMatch(/token is saved/);
+    const list: any = await (await call('/api/sources', { cookie })).json();
+    expect(list.sources[0].masked).not.toBe(r.added[0].masked);
+  });
+
+  it('asks for the token again when the saved one cannot be read', async () => {
+    const { cookie } = await signUp();
+    stubX();
+    await addX(cookie, { handles: 'alice', apiKey: 'tok' });
+    await env.DB.prepare("UPDATE source SET secret_ciphertext = 'v9.broken' WHERE api = 'x' AND title = '@alice' AND owner_workspace_id IN (SELECT workspace_id FROM workspace_source WHERE label = 'X: @alice')").run();
+    const res = await addX(cookie, { handles: 'bob' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toMatch(/Use another/);
+  });
+
+  it('a since_id refusal keeps pictures on the retry', async () => {
+    const { cookie } = await signUp();
+    const id = '1866000000000000000';
+    stubX({ timeline: () => json({ data: [{ id, text: 'First' }], meta: { newest_id: id } }) });
+    const wsId = ((await (await addX(cookie, { handles: 'alice', apiKey: 'tok' })).json()) as any).added[0].id;
+    await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' });
+    const seen = stubX({ timeline: (u) => (u.searchParams.has('since_id') ? json({ title: 'Invalid' }, 400) : json({ meta: { result_count: 0 } })) });
+    await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' });
+    const tl = seen.filter((x) => x.url.pathname.endsWith('/tweets'));
+    expect(tl).toHaveLength(3);
+    expect(tl[2]!.url.searchParams.has('expansions')).toBe(true);
   });
 });

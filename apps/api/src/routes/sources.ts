@@ -208,24 +208,28 @@ sources.post('/sources/x', async (c) => {
   if (!handles.length) return c.json({ error: 'Add at least one @handle.' }, 400);
   if (handles.length > X_MAX_HANDLES) return c.json({ error: `Up to ${X_MAX_HANDLES} accounts at a time.` }, 400);
 
-  const { results: mine } = await c.env.DB.prepare('SELECT title, url FROM source WHERE owner_workspace_id = ? AND api = ?').bind(ws, provider).all<{ title: string; url: string }>();
-  const have = new Set(mine.map((r) => r.title.replace(/^@/, '').toLowerCase()));
-  // Titles can go stale when an account is renamed; the timeline URL holds its id, which doesn't change.
-  const haveUrls = new Set(mine.map((r) => r.url));
-  const already = handles.filter((h) => have.has(h.toLowerCase()));
-  const wanted = handles.filter((h) => !have.has(h.toLowerCase()));
-  if (!wanted.length) return c.json({ error: 'Already added.' }, 409);
-  if ((await count(c.env, ws)) + wanted.length > MAX_SOURCES) return c.json({ error: `Limit is ${MAX_SOURCES} sources.` }, 400);
-
   const typed = str(body?.apiKey);
   if (typed.length > 256) return c.json({ error: 'Token is too long.' }, 400);
   const saved = typed ? null : await savedXKey(c.env, ws, provider);
   if (!typed && !saved) return c.json({ error: 'Paste your X Bearer token.' }, 400);
-  const key = typed || (await unseal(c.env, saved!.secret_ciphertext));
+  let key = typed;
+  if (!key) {
+    try {
+      key = await unseal(c.env, saved!.secret_ciphertext);
+    } catch {
+      return c.json({ error: 'Your saved X token can no longer be read. Tap "Use another" and paste it again.' }, 400);
+    }
+  }
 
+  // Duplicates are decided by account id (in the timeline URL), never by the stored @name, which goes stale on renames.
+  const { results: mine } = await c.env.DB.prepare('SELECT url FROM source WHERE owner_workspace_id = ? AND api = ?').bind(ws, provider).all<{ url: string }>();
+  const haveUrls = new Set(mine.map((r) => r.url));
   const found: { id: string; username: string }[] = [];
   const notFound: string[] = [];
-  for (const h of wanted) {
+  const already: string[] = [];
+  let stopped: string | null = null; // X refused partway: keep what was found (those lookups are already billed)
+  let notDone: string[] = [];
+  for (const [i, h] of handles.entries()) {
     const req = xUserLookupRequest(provider, h, key);
     try {
       const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false, redirects: false });
@@ -236,38 +240,50 @@ sources.post('/sources/x', async (c) => {
     } catch (e) {
       if (e instanceof FetchError && e.status === 404) { notFound.push(h); continue; }
       const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status) : e instanceof FetchError ? e.message : 'X sent something unexpected.';
-      return c.json({ error: redact(msg, [key]) }, 400);
+      stopped = redact(msg, [key]);
+      notDone = handles.slice(i);
+      break;
     }
   }
-  if (!found.length && !notFound.length) return c.json({ error: 'Already added.' }, 409);
-  if (!found.length) return c.json({ error: `No X account found: ${notFound.map((h) => `@${h}`).join(', ')}` }, 400);
-
-  const t = now();
-  const ciphertext = typed ? await seal(c.env, typed) : saved!.secret_ciphertext;
-  const masked = typed ? maskSecret(typed) : saved!.secret_masked;
-  const include = JSON.stringify(parseKeywords(body?.include));
-  const exclude = JSON.stringify(parseKeywords(body?.exclude));
+  // The token works if any lookup got an answer from X; then a newly typed one is saved even when nothing new is added.
+  const tokenWorks = found.length + notFound.length + already.length > 0;
+  const ciphertext = typed && tokenWorks ? await seal(c.env, typed) : saved?.secret_ciphertext ?? null;
+  const masked = typed && tokenWorks ? maskSecret(typed) : saved?.secret_masked ?? null;
   const stmts = [];
-  const wsIds: string[] = [];
-  if (typed) {
+  if (typed && tokenWorks) {
     stmts.push(c.env.DB.prepare('UPDATE source SET secret_ciphertext = ?, secret_masked = ?, fail_count = 0 WHERE owner_workspace_id = ? AND api = ?').bind(ciphertext, masked, ws, provider));
   }
+  if (!found.length) {
+    if (stmts.length) await c.env.DB.batch(stmts);
+    const saveNote = typed && tokenWorks ? ' Your new token is saved.' : '';
+    if (stopped) return c.json({ error: stopped + saveNote }, 400);
+    if (!notFound.length) return c.json({ error: `Already added.${saveNote}` }, 409);
+    return c.json({ error: `No X account found: ${notFound.map((h) => `@${h}`).join(', ')}.${saveNote}` }, 400);
+  }
+  if ((await count(c.env, ws)) + found.length > MAX_SOURCES) return c.json({ error: `Limit is ${MAX_SOURCES} sources.` }, 400);
+
+  const t = now();
+  const include = JSON.stringify(parseKeywords(body?.include));
+  const exclude = JSON.stringify(parseKeywords(body?.exclude));
+  const wsIds: string[] = [];
   for (const u of found) {
     const sourceId = newId('src');
     const wsId = newId('ws');
     wsIds.push(wsId);
+    // OR IGNORE + the unique index on (workspace, url): a second request racing this one can't make a duplicate.
     stmts.push(c.env.DB.prepare(
-      `INSERT INTO source (id, url, kind, api, catalog_id, title, owner_workspace_id, secret_ciphertext, secret_masked, created_at)
+      `INSERT OR IGNORE INTO source (id, url, kind, api, catalog_id, title, owner_workspace_id, secret_ciphertext, secret_masked, created_at)
        VALUES (?, ?, 'api', ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(sourceId, xTimelineBase(provider, u.id), provider, X_CATALOG_ID, `@${u.username}`, ws, ciphertext, masked, t));
     stmts.push(c.env.DB.prepare(
-      'INSERT INTO workspace_source (id, workspace_id, source_id, label, include_json, exclude_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).bind(wsId, ws, sourceId, `X: @${u.username}`.slice(0, 80), include, exclude, t));
+      `INSERT INTO workspace_source (id, workspace_id, source_id, label, include_json, exclude_json, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM source WHERE id = ?)`,
+    ).bind(wsId, ws, sourceId, `X: @${u.username}`.slice(0, 80), include, exclude, t, sourceId));
   }
   stmts.push(audit(c.env, ws, c.var.userId, 'source.x', found.map((u) => u.username).join(',').slice(0, 200)));
   await c.env.DB.batch(stmts);
-  const added = await Promise.all(wsIds.map((id) => getWsSource(c.env, ws, id)));
-  return c.json({ added: added.filter(Boolean).map((r) => toPublic(r!)), notFound, already }, 201);
+  const added = (await Promise.all(wsIds.map((id) => getWsSource(c.env, ws, id)))).filter((r): r is WsSourceRow => !!r);
+  return c.json({ added: added.map(toPublic), notFound, already, notDone, error: stopped ?? undefined }, 201);
 });
 
 sources.post('/sources/discover', async (c) => {

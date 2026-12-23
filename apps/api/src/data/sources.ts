@@ -143,12 +143,13 @@ const xHandle = (s: SourceRow) => s.title.replace(/^@/, '');
 
 /**
  * One X account check. The newest post id is kept in `etag` (recordResult writes it only on success), so the next
- * check asks for newer posts only. On a 400 it tries without the picture fields (in case X renamed them), then
- * without since_id too (in case X refuses an old one); items are deduped, so a check without since_id adds no repeats.
+ * check asks for newer posts only. On a 400 it tries without the extra fields (in case X renamed them); if that
+ * fails too, since_id is the likely cause, so it tries without it, extra fields first. Items are deduped, so a check
+ * without since_id adds no repeats. Failed calls return no posts, so X doesn't bill them.
  */
 async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise<FetchResult> {
   const tries: [string | null, boolean][] = [[s.etag, true], [s.etag, false]];
-  if (s.etag) tries.push([null, false]);
+  if (s.etag) tries.push([null, true], [null, false]);
   let res;
   for (let i = 0; ; i++) {
     const req = xTimelineRequest(provider, s.url, key, tries[i]![0], tries[i]![1]);

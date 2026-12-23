@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeXHandle, parseXHandles, parseXTimeline, parseXUser, xIdTime, xTimelineRequest, xErrorMessage } from '../src/index';
+import { xPostText, normalizeXHandle, parseXHandles, parseXTimeline, parseXUser, xIdTime, xTimelineRequest, xErrorMessage } from '../src/index';
 
 describe('X handles', () => {
   it('accepts @name, links and plain names; refuses the rest', () => {
@@ -52,5 +52,20 @@ describe('X timeline', () => {
     expect(parseXUser('x', { errors: [{ title: 'Not Found Error' }] })).toBeNull();
     expect(xErrorMessage(401)).toMatch(/token/);
     expect(xErrorMessage(402)).toMatch(/credits/);
+  });
+});
+
+describe('X post text', () => {
+  it('uses the full long post and resolves links, dropping picture links', () => {
+    const long = 'L'.repeat(500);
+    expect(xPostText({ text: 'short…', note_post: { text: long } })).toBe(long);
+    expect(xPostText({
+      text: 'Our report: https://t.co/aaa https://t.co/bbb',
+      entities: { urls: [
+        { url: 'https://t.co/aaa', expanded_url: 'https://example.com/report' },
+        { url: 'https://t.co/bbb', expanded_url: 'https://x.com/acct/status/1/photo/1', media_key: '3_1' },
+      ] },
+    })).toBe('Our report: https://example.com/report');
+    expect(xPostText({ text: 'Plain https://t.co/zzz' })).toBe('Plain');
   });
 });

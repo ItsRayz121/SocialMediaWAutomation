@@ -101,8 +101,9 @@ export function xTimelineBase(provider: XProviderId, userId: string): string {
 
 /**
  * One check of an account. `sinceId` (kept in the source's etag column) makes X return only newer posts, and X bills
- * per post returned, so a check with nothing new costs nothing. `rich` asks for pictures; the field names come from
- * docs.x.com (Dec 2026) and weren't tried live, so a 400 retries once with `rich` off.
+ * per post returned, so a check with nothing new costs nothing. `rich` asks for pictures, full long posts and real
+ * links; the field names come from docs.x.com (Dec 2026: `post.fields`, `note_post`) and weren't tried live, so the
+ * caller retries a 400 with `rich` off.
  */
 export function xTimelineRequest(provider: XProviderId, base: string, key: string, sinceId: string | null, rich = true): XRequest {
   switch (provider) {
@@ -114,6 +115,7 @@ export function xTimelineRequest(provider: XProviderId, base: string, key: strin
       if (rich) {
         u.searchParams.set('expansions', 'attachments.media_keys');
         u.searchParams.set('media.fields', 'url,preview_image_url,type');
+        u.searchParams.set('post.fields', 'note_post,entities');
       }
       return { url: u.toString(), headers: auth(key) };
     }
@@ -136,6 +138,25 @@ function newer(a: string, b: string | null): boolean {
 
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
+/**
+ * A post's words with its short links resolved: t.co links to pictures or videos are dropped, the others become the
+ * link they stand for. Without entities (plain request) only a trailing t.co (usually the picture) is dropped.
+ */
+export function xPostText(p: any): string {
+  const note = p?.note_post ?? p?.note_tweet;
+  const useNote = typeof note?.text === 'string' && note.text.length > 0;
+  let text: string = useNote ? note.text : typeof p?.text === 'string' ? p.text : '';
+  const urls = list(useNote ? note.entities?.urls ?? p?.entities?.urls : p?.entities?.urls);
+  if (!urls.length) return toPlainText(text).replace(/\s*https:\/\/t\.co\/\w+\s*$/u, '').trim();
+  for (const u of urls) {
+    if (typeof u?.url !== 'string' || !/^https:\/\/t\.co\/\w+$/.test(u.url)) continue;
+    const isMedia = typeof u.media_key === 'string' || /\/(photo|video)\/\d+$/.test(String(u.expanded_url ?? ''));
+    const real = !isMedia && safeHttpUrl(typeof u.expanded_url === 'string' ? u.expanded_url : undefined);
+    text = text.split(u.url).join(real || '');
+  }
+  return toPlainText(text).replace(/[ \t]{2,}/g, ' ').trim();
+}
+
 /** Posts become inbox items: the text is the title (and the summary when it runs longer), the post's link is the URL. */
 export function parseXTimeline(provider: XProviderId, j: any, username: string): { items: FeedItem[]; newestId: string | null; error?: string } {
   switch (provider) {
@@ -157,7 +178,7 @@ export function parseXTimeline(provider: XProviderId, j: any, username: string):
       for (const p of list(j?.data)) {
         if (typeof p?.id !== 'string' || !/^\d{1,19}$/.test(p.id) || typeof p.text !== 'string') continue;
         if (newer(p.id, newestId)) newestId = p.id;
-        const text = toPlainText(p.text).replace(/\s*https:\/\/t\.co\/\w+\s*$/u, '').trim();
+        const text = xPostText(p);
         if (!text) continue;
         const title = clip(text, MAX_TITLE);
         const keys = list(p.attachments?.media_keys).filter((k): k is string => typeof k === 'string');

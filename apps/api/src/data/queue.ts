@@ -231,6 +231,9 @@ async function refreshKeyedSources(env: Env, limit: number) {
      AND EXISTS (SELECT 1 FROM workspace_source w WHERE w.source_id = source.id AND w.enabled = 1)
      ORDER BY last_fetched_at LIMIT ?`,
   ).bind(now() - 3_600_000, now() - 6 * 3_600_000, limit).all<SourceRow>();
+  if (!results.length) return 0;
+  // Claim them first: if Cloudflare cuts this run after X has answered, the next tick mustn't read (and bill) them again.
+  await env.DB.prepare(`UPDATE source SET last_fetched_at = ? WHERE id IN (${results.map(() => '?').join(',')})`).bind(now(), ...results.map((s) => s.id)).run();
   for (const s of results) await recordResult(env, s.id, await fetchSource(env, s));
   return results.length;
 }
