@@ -1,0 +1,87 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { env } from 'cloudflare:test';
+import { call, signUp } from './helpers';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+const addX = (cookie: string, body: Record<string, unknown>) => call('/api/sources/x', { method: 'POST', cookie, body: JSON.stringify(body) });
+
+function stubX(opts: { timeline?: (u: URL) => Response } = {}) {
+  const seen: { url: URL; auth: string | null }[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    seen.push({ url, auth: new Headers(init?.headers).get('authorization') });
+    const m = url.pathname.match(/^\/2\/users\/by\/username\/(\w+)$/);
+    if (m) return m[1] === 'ghost' ? json({ errors: [{ title: 'Not Found Error' }] }) : json({ data: { id: m[1] === 'alice' ? '111' : '222', username: m[1], name: m[1] } });
+    if (/^\/2\/users\/\d+\/tweets$/.test(url.pathname)) return opts.timeline?.(url) ?? json({ meta: { result_count: 0 } });
+    return new Response('nope', { status: 404 });
+  }));
+  return seen;
+}
+
+describe('X account sources', () => {
+  it('adds handles with one token, reuses it, skips duplicates and unknown accounts', async () => {
+    const { cookie } = await signUp();
+    const seen = stubX();
+    expect((await addX(cookie, { handles: '@alice' })).status).toBe(400); // no token yet
+    expect((await addX(cookie, { handles: 'bad-name', apiKey: 't' })).status).toBe(400);
+    const res = await addX(cookie, { handles: '@alice, x.com/ghost', apiKey: 'secret-token-1', include: ['ai'] });
+    expect(res.status).toBe(201);
+    const body: any = await res.json();
+    expect(body.added).toHaveLength(1);
+    expect(body.added[0]).toMatchObject({ label: 'X: @alice', api: 'x', include: ['ai'] });
+    expect(body.added[0].url).toBeUndefined();
+    expect(body.notFound).toEqual(['ghost']);
+    expect(seen[0]!.auth).toBe('Bearer secret-token-1');
+    expect(JSON.stringify(body)).not.toContain('secret-token-1');
+
+    expect((await addX(cookie, { handles: 'ALICE' })).status).toBe(409);
+    const again: any = await (await addX(cookie, { handles: 'bob alice' })).json(); // saved token
+    expect(again.added.map((s: any) => s.label)).toEqual(['X: @bob']);
+    expect(again.already).toEqual(['alice']);
+    expect(seen.at(-1)!.auth).toBe('Bearer secret-token-1');
+    const rows: any = await env.DB.prepare("SELECT url, catalog_id, title FROM source WHERE api = 'x' ORDER BY title").all();
+    expect(rows.results.map((r: any) => r.url)).toContain('https://api.x.com/2/users/111/tweets');
+  });
+
+  it('reads new posts on refresh and asks only for newer ones next time', async () => {
+    const { cookie } = await signUp();
+    const id = '1866000000000000000';
+    const seen = stubX({ timeline: (u) => (u.searchParams.get('since_id') ? json({ meta: { result_count: 0 } }) : json({ data: [{ id, text: 'Hello from X' }], meta: { newest_id: id, result_count: 1 } })) });
+    const added: any = await (await addX(cookie, { handles: 'alice', apiKey: 'tok' })).json();
+    const wsId = added.added[0].id;
+    const r1: any = await (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+    expect(r1).toMatchObject({ ok: true, added: 1 });
+    const inbox: any = await (await call('/api/inbox', { cookie })).json();
+    expect(inbox.items[0]).toMatchObject({ title: 'Hello from X', url: `https://x.com/alice/status/${id}`, author: '@alice' });
+    await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' });
+    expect(seen.at(-1)!.url.searchParams.get('since_id')).toBe(id);
+  });
+
+  it('retries without picture fields on 400, and explains X errors without the token', async () => {
+    const { cookie } = await signUp();
+    let calls = 0;
+    stubX({ timeline: (u) => { calls++; return u.searchParams.has('expansions') ? json({ title: 'Invalid Request' }, 400) : json({ meta: { result_count: 0 } }); } });
+    const wsId = ((await (await addX(cookie, { handles: 'alice', apiKey: 'tok' })).json()) as any).added[0].id;
+    const r: any = await (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+    expect(r.ok).toBe(true);
+    expect(calls).toBe(2);
+
+    stubX({ timeline: () => json({ title: 'Unauthorized' }, 401) });
+    const bad: any = await (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/refused the token/);
+  });
+
+  it('replacing the token on one X source updates all of them', async () => {
+    const { cookie } = await signUp();
+    stubX();
+    const a: any = await (await addX(cookie, { handles: 'alice bob', apiKey: 'old-token-1' })).json();
+    await call(`/api/sources/${a.added[0].id}`, { method: 'PATCH', cookie, body: JSON.stringify({ apiKey: 'new-token-22' }) });
+    const list: any = await (await call('/api/sources', { cookie })).json();
+    const masks = new Set(list.sources.map((s: any) => s.masked));
+    expect(masks.size).toBe(1);
+    expect([...masks][0]).not.toBe(a.added[0].masked);
+  });
+});

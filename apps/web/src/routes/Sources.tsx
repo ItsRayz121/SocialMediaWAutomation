@@ -1,5 +1,5 @@
-import { SKIP_WORDS, topTerms } from '@autopilot/core';
-import { Check, Globe, Newspaper, Pencil, Plus, RotateCw, Search, Trash2 } from 'lucide-react';
+import { isXProvider, SKIP_WORDS, topTerms, X_MAX_HANDLES, X_PROVIDERS, type XProviderId } from '@autopilot/core';
+import { AtSign, Check, Globe, Newspaper, Pencil, Plus, RotateCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CostChip } from '../components/CostChip';
 import { Field } from '../components/Field';
@@ -27,6 +27,7 @@ export function Sources() {
   const [mine, setMine] = useState<MySource[] | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
   const [adding, setAdding] = useState(false);
+  const [addingX, setAddingX] = useState(false);
   const [connecting, setConnecting] = useState<CatalogSource | null>(null);
   const [editing, setEditing] = useState<MySource | null>(null);
   const [deleting, setDeleting] = useState<MySource | null>(null);
@@ -61,6 +62,7 @@ export function Sources() {
 
   const done = async (msg: string) => {
     setAdding(false);
+    setAddingX(false);
     setConnecting(null);
     setEditing(null);
     toast(msg);
@@ -72,9 +74,12 @@ export function Sources() {
       <div className="page-head">
         <h1>
           Sources
-          <HelpTip label="About sources">News sites, blogs, feeds and search alerts. New items land in your Inbox. Public sources are checked every hour.</HelpTip>
+          <HelpTip label="About sources">News sites, blogs, feeds, search alerts and X accounts. New items land in your Inbox. Sources are checked every hour.</HelpTip>
         </h1>
-        <button className="btn btn-quiet" onClick={() => setAdding(true)}><Plus aria-hidden />Add URL</button>
+        <div className="row">
+          <button className="btn btn-quiet" onClick={() => setAddingX(true)}><AtSign aria-hidden />X accounts</button>
+          <button className="btn btn-quiet" onClick={() => setAdding(true)}><Plus aria-hidden />Add URL</button>
+        </div>
       </div>
 
       <div className="seg" role="tablist" aria-label="Sources view">
@@ -114,6 +119,9 @@ export function Sources() {
 
       <Sheet open={adding} onClose={() => setAdding(false)} title="Add a URL">
         <AddUrl onDone={() => done('Source added.')} />
+      </Sheet>
+      <Sheet open={addingX} onClose={() => setAddingX(false)} title="Add X accounts">
+        <AddX mine={mine ?? []} onDone={(msg) => done(msg)} />
       </Sheet>
       <Sheet open={!!connecting} onClose={() => setConnecting(null)} title={connecting?.name ?? 'Connect'}>
         {connecting && <Connect src={connecting} onDone={() => done('Source connected.')} />}
@@ -352,7 +360,7 @@ function Edit({ s, onDone }: { s: MySource; onDone: () => void }) {
       <Field label="Name"><input className="input" name="label" defaultValue={s.label} maxLength={80} required /></Field>
       <KeywordFields include={s.include} exclude={s.exclude} query={`id=${encodeURIComponent(s.id)}`} />
       {s.masked && (
-        <Field label="Replace API key" hint="Optional.">
+        <Field label={isXProvider(s.api) ? 'Replace X token' : 'Replace API key'} hint={isXProvider(s.api) ? 'Optional. Used by all your X accounts.' : 'Optional.'}>
           <input className="input" name="apiKey" type="password" placeholder={s.masked} autoComplete="off" spellCheck={false} />
         </Field>
       )}
@@ -362,6 +370,54 @@ function Edit({ s, onDone }: { s: MySource; onDone: () => void }) {
       </label>
       {error && <p className="field-error" role="alert">{error}</p>}
       <button className="btn btn-primary btn-block" disabled={busy}>Save</button>
+    </form>
+  );
+}
+
+function AddX({ mine, onDone }: { mine: MySource[]; onDone: (msg: string) => void }) {
+  const [provider, setProvider] = useState<XProviderId>(X_PROVIDERS[0]!.id);
+  const p = X_PROVIDERS.find((x) => x.id === provider)!;
+  const saved = mine.find((s) => s.api === provider && s.masked)?.masked;
+  const [newKey, setNewKey] = useState(!saved);
+  const { error, busy, onSubmit } = useSubmit(async (f) => {
+    const r = await api<{ added: MySource[]; notFound: string[]; already: string[] }>('/api/sources/x', {
+      method: 'POST',
+      json: { provider, handles: f.handles, ...(newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
+    });
+    const skipped = [...r.notFound.map((h) => `@${h} not found`), ...r.already.map((h) => `@${h} already added`)];
+    onDone(`${r.added.length} added.${skipped.length ? ` ${skipped.join(', ')}.` : ''}`);
+  });
+  return (
+    <form className="stack" onSubmit={onSubmit}>
+      {X_PROVIDERS.length > 1 && (
+        <Field label="Read with">
+          <select className="select" value={provider} onChange={(e) => setProvider(e.target.value as XProviderId)}>
+            {X_PROVIDERS.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </select>
+        </Field>
+      )}
+      <div className="row">
+        <CostChip cost="paid" />
+        <span className="muted">{p.name}</span>
+        <HelpTip label="Cost">{p.note} Posts become Inbox stories. Rules rewrite them in your words; add your own take rather than copying.</HelpTip>
+      </div>
+      <Field label="Accounts" hint={`Up to ${X_MAX_HANDLES}. Separate with spaces or commas.`}>
+        <textarea className="textarea" name="handles" required placeholder="@name, x.com/other" autoCapitalize="off" autoComplete="off" spellCheck={false} />
+      </Field>
+      {saved && !newKey ? (
+        <div className="row">
+          <span className="muted">Token {saved}</span>
+          <span className="spacer" />
+          <button type="button" className="btn btn-ghost" onClick={() => setNewKey(true)}>Use another</button>
+        </div>
+      ) : (
+        <Field label={p.keyLabel} help={<>From your app at <a href={p.keyUrl} target="_blank" rel="noopener noreferrer">{new URL(p.keyUrl).hostname}</a>. Encrypted, never shown again, shared by all your X accounts.</>}>
+          <input className="input" name="apiKey" type="password" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
+        </Field>
+      )}
+      <KeywordFields />
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Looking up…' : 'Add accounts'}</button>
     </form>
   );
 }

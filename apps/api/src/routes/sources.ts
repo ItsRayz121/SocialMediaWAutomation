@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import {
-  assertPublicUrl, discoverSource, fillTemplate, maskSecret, matchesKeywords, parseKeywords, searchCatalog, seedsFor, topTerms,
-  UnsafeUrlError, type CatalogSource,
+  assertPublicUrl, discoverSource, fillTemplate, isXProvider, maskSecret, matchesKeywords, parseKeywords, parseXHandles, parseXUser,
+  redact, searchCatalog, seedsFor, topTerms, UnsafeUrlError, X_CATALOG_ID, X_MAX_HANDLES, xErrorMessage, xTimelineBase,
+  xUserLookupRequest, type CatalogSource, type XProviderId,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
 import { CATALOG, CATALOG_BY_ID, TOPICS } from '../catalog';
@@ -9,7 +10,7 @@ import { audit } from '../data/audit';
 import { FetchError, safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { fetchSource, recordResult, type SourceRow } from '../data/sources';
-import { seal } from '../data/vault';
+import { seal, unseal } from '../data/vault';
 import { newId, now } from '../ids';
 
 export const sources = new Hono<AppEnv>();
@@ -36,6 +37,7 @@ function toPublic(r: WsSourceRow) {
     title: r.title,
     url: r.kind === 'api' ? undefined : r.url,
     kind: r.kind,
+    api: r.api ?? undefined,
     catalogId: r.catalog_id,
     include: JSON.parse(r.include_json) as string[],
     exclude: JSON.parse(r.exclude_json) as string[],
@@ -184,6 +186,86 @@ sources.post('/sources/custom', async (c) => {
   return c.json(toPublic((await getWsSource(c.env, c.var.workspaceId, id))!), 201);
 });
 
+/** The workspace's saved token for an X provider (every X source of a workspace shares one). */
+async function savedXKey(env: Env, workspaceId: string, provider: XProviderId) {
+  return env.DB.prepare(
+    'SELECT secret_ciphertext, secret_masked FROM source WHERE owner_workspace_id = ? AND api = ? AND secret_ciphertext IS NOT NULL ORDER BY created_at DESC LIMIT 1',
+  ).bind(workspaceId, provider).first<{ secret_ciphertext: string; secret_masked: string }>();
+}
+
+/**
+ * Adds X accounts as private sources. Each handle is looked up once (X bills about $0.01 a lookup, Dec 2026) to get
+ * its id, which the timeline needs and which survives renames. A new token replaces the saved one on every X source.
+ */
+sources.post('/sources/x', async (c) => {
+  const ws = c.var.workspaceId;
+  if (!(await allow(c.env, `xadd:${ws}`, 10, 10 * 60_000))) return c.json({ error: 'Too many tries. Wait a few minutes.' }, 429);
+  const body: any = await c.req.json().catch(() => null);
+  const provider = body?.provider ?? 'x';
+  if (!isXProvider(provider)) return c.json({ error: 'Unknown provider.' }, 400);
+  const { handles, bad } = parseXHandles(Array.isArray(body?.handles) ? body.handles.slice(0, 50) : str(body?.handles).slice(0, 2000));
+  if (bad.length) return c.json({ error: `Not an X handle: ${bad.slice(0, 3).join(', ')}` }, 400);
+  if (!handles.length) return c.json({ error: 'Add at least one @handle.' }, 400);
+  if (handles.length > X_MAX_HANDLES) return c.json({ error: `Up to ${X_MAX_HANDLES} accounts at a time.` }, 400);
+
+  const { results: mine } = await c.env.DB.prepare('SELECT title FROM source WHERE owner_workspace_id = ? AND api = ?').bind(ws, provider).all<{ title: string }>();
+  const have = new Set(mine.map((r) => r.title.replace(/^@/, '').toLowerCase()));
+  const already = handles.filter((h) => have.has(h.toLowerCase()));
+  const wanted = handles.filter((h) => !have.has(h.toLowerCase()));
+  if (!wanted.length) return c.json({ error: 'Already added.' }, 409);
+  if ((await count(c.env, ws)) + wanted.length > MAX_SOURCES) return c.json({ error: `Limit is ${MAX_SOURCES} sources.` }, 400);
+
+  const typed = str(body?.apiKey);
+  if (typed.length > 256) return c.json({ error: 'Token is too long.' }, 400);
+  const saved = typed ? null : await savedXKey(c.env, ws, provider);
+  if (!typed && !saved) return c.json({ error: 'Paste your X Bearer token.' }, 400);
+  const key = typed || (await unseal(c.env, saved!.secret_ciphertext));
+
+  const found: { id: string; username: string }[] = [];
+  const notFound: string[] = [];
+  for (const h of wanted) {
+    const req = xUserLookupRequest(provider, h, key);
+    try {
+      const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false });
+      const user = parseXUser(provider, JSON.parse(res.body));
+      if (user && !have.has(user.username.toLowerCase())) found.push(user);
+      else if (!user) notFound.push(h);
+    } catch (e) {
+      if (e instanceof FetchError && e.status === 404) { notFound.push(h); continue; }
+      const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status) : e instanceof FetchError ? e.message : 'X sent something unexpected.';
+      return c.json({ error: redact(msg, [key]) }, 400);
+    }
+  }
+  if (!found.length) return c.json({ error: `No X account found: ${notFound.map((h) => `@${h}`).join(', ')}` }, 400);
+
+  const t = now();
+  const ciphertext = typed ? await seal(c.env, typed) : saved!.secret_ciphertext;
+  const masked = typed ? maskSecret(typed) : saved!.secret_masked;
+  const include = JSON.stringify(parseKeywords(body?.include));
+  const exclude = JSON.stringify(parseKeywords(body?.exclude));
+  const stmts = [];
+  const wsIds: string[] = [];
+  if (typed) {
+    stmts.push(c.env.DB.prepare('UPDATE source SET secret_ciphertext = ?, secret_masked = ?, fail_count = 0 WHERE owner_workspace_id = ? AND api = ?').bind(ciphertext, masked, ws, provider));
+  }
+  for (const u of found) {
+    const sourceId = newId('src');
+    const wsId = newId('ws');
+    wsIds.push(wsId);
+    stmts.push(c.env.DB.prepare(
+      `INSERT INTO source (id, url, kind, api, catalog_id, title, owner_workspace_id, secret_ciphertext, secret_masked, created_at)
+       VALUES (?, ?, 'api', ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(sourceId, xTimelineBase(provider, u.id), provider, X_CATALOG_ID, `@${u.username}`, ws, ciphertext, masked, t));
+    stmts.push(c.env.DB.prepare(
+      'INSERT INTO workspace_source (id, workspace_id, source_id, label, include_json, exclude_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).bind(wsId, ws, sourceId, `X: @${u.username}`.slice(0, 80), include, exclude, t));
+  }
+  stmts.push(audit(c.env, ws, c.var.userId, 'source.x', found.map((u) => u.username).join(',').slice(0, 200)));
+  await c.env.DB.batch(stmts);
+  const added = await Promise.all(wsIds.map((id) => getWsSource(c.env, ws, id)));
+  return c.json({ added: added.filter(Boolean).map((r) => toPublic(r!)), notFound, already }, 201);
+});
+
 sources.post('/sources/discover', async (c) => {
   if (!(await allow(c.env, `discover:${c.var.workspaceId}`, 10, 60_000))) return c.json({ error: 'Too many checks. Wait a minute.' }, 429);
   const body: any = await c.req.json().catch(() => null);
@@ -214,7 +296,10 @@ sources.patch('/sources/:id', async (c) => {
   const apiKey = str(body.apiKey);
   if (apiKey && row.owner_workspace_id === c.var.workspaceId) {
     if (apiKey.length > 256) return c.json({ error: 'API key is too long.' }, 400);
-    stmts.push(c.env.DB.prepare('UPDATE source SET secret_ciphertext = ?, secret_masked = ?, fail_count = 0 WHERE id = ?').bind(await seal(c.env, apiKey), maskSecret(apiKey), row.id));
+    const sealed = await seal(c.env, apiKey);
+    stmts.push(isXProvider(row.api)
+      ? c.env.DB.prepare('UPDATE source SET secret_ciphertext = ?, secret_masked = ?, fail_count = 0 WHERE owner_workspace_id = ? AND api = ?').bind(sealed, maskSecret(apiKey), c.var.workspaceId, row.api)
+      : c.env.DB.prepare('UPDATE source SET secret_ciphertext = ?, secret_masked = ?, fail_count = 0 WHERE id = ?').bind(sealed, maskSecret(apiKey), row.id));
     stmts.push(audit(c.env, c.var.workspaceId, c.var.userId, 'source.rotate', row.ws_id));
   }
   await c.env.DB.batch(stmts);

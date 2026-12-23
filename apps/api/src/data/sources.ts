@@ -1,6 +1,7 @@
 import {
   buildApiRequest, clip, FeedParseError, itemHash, MAX_ITEMS, MAX_SUMMARY, MAX_TITLE, parseApiResponse, parseFeed,
-  parseSitemap, redact, safeHttpUrl, toPlainText, type FeedItem, type NewsApi,
+  isXProvider, parseSitemap, parseXTimeline, redact, safeHttpUrl, toPlainText, xErrorMessage, xTimelineRequest, type FeedItem,
+  type NewsApi, type XProviderId,
 } from '@autopilot/core';
 import type { Env } from '../env';
 import { newId, now } from '../ids';
@@ -11,7 +12,7 @@ export interface SourceRow {
   id: string;
   url: string;
   kind: 'rss' | 'sitemap' | 'api';
-  api: NewsApi | null;
+  api: NewsApi | XProviderId | null;
   catalog_id: string | null;
   title: string;
   owner_workspace_id: string | null;
@@ -106,9 +107,14 @@ export async function fillFeedGap(env: Env): Promise<number> {
 export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Promise<FetchResult> {
   let secret: string | undefined;
   try {
+    if (s.kind === 'api' && isXProvider(s.api)) {
+      secret = s.secret_ciphertext ? await unseal(env, s.secret_ciphertext) : undefined;
+      if (!secret) return { ok: false, error: 'Add your X token in Edit.', items: [] };
+      return await fetchX(s, s.api, secret);
+    }
     if (s.kind === 'api') {
       secret = s.secret_ciphertext ? await unseal(env, s.secret_ciphertext) : undefined;
-      const req = buildApiRequest(s.api!, s.url, secret);
+      const req = buildApiRequest(s.api as NewsApi, s.url, secret);
       const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false });
       let json: unknown;
       try {
@@ -116,7 +122,7 @@ export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Pr
       } catch {
         return { ok: false, error: 'The API sent something unexpected.', items: [] };
       }
-      return { ok: true, items: parseApiResponse(s.api!, json) };
+      return { ok: true, items: parseApiResponse(s.api as NewsApi, json) };
     }
     const cond: Record<string, string> = {};
     if (s.etag) cond['if-none-match'] = s.etag;
@@ -126,7 +132,40 @@ export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Pr
     const items = s.kind === 'sitemap' ? parseSitemap(res.body) : parseFeed(res.body).items;
     return { ok: true, items, etag: res.etag, lastModified: res.lastModified };
   } catch (e) {
-    const msg = e instanceof FetchError ? e.message : e instanceof FeedParseError ? 'This address no longer returns a feed.' : 'Fetch failed.';
+    const xMsg = s.kind === 'api' && isXProvider(s.api) ? xFetchError(e) : null;
+    const msg = xMsg ? xMsg : e instanceof FetchError ? e.message : e instanceof FeedParseError ? 'This address no longer returns a feed.' : 'Fetch failed.';
     return { ok: false, error: secret ? redact(msg, [secret]) : msg, items: [] };
   }
+}
+
+/** The handle shown in post links: the source title is "@name". */
+const xHandle = (s: SourceRow) => s.title.replace(/^@/, '');
+
+/**
+ * One X account check. The newest post id is kept in `etag` (recordResult writes it only on success), so the next
+ * check asks for newer posts only. A 400 retries once without the picture fields, in case X renamed them.
+ */
+async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise<FetchResult> {
+  let res;
+  try {
+    const req = xTimelineRequest(provider, s.url, key, s.etag);
+    res = await safeFetch(req.url, { headers: req.headers, allowHttp: false });
+  } catch (e) {
+    if (!(e instanceof FetchError) || e.status !== 400) throw e;
+    const req = xTimelineRequest(provider, s.url, key, s.etag, false);
+    res = await safeFetch(req.url, { headers: req.headers, allowHttp: false });
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(res.body);
+  } catch {
+    return { ok: false, error: 'X sent something unexpected.', items: [] };
+  }
+  const { items, newestId } = parseXTimeline(provider, json, xHandle(s));
+  return { ok: true, items, etag: newestId ?? undefined };
+}
+
+/** FetchError text for X sources: plain words instead of "The site answered 401." */
+export function xFetchError(e: unknown): string | null {
+  return e instanceof FetchError && e.status ? xErrorMessage(e.status) : null;
 }

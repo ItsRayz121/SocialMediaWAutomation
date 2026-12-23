@@ -9,7 +9,7 @@ export const activity = new Hono<AppEnv>();
 
 const LABEL: Record<string, string> = {
   'key.create': 'Added an AI key', 'key.delete': 'Removed an AI key', 'key.rotate': 'Replaced an AI key',
-  'source.connect': 'Added a source', 'source.custom': 'Added a source by link', 'source.delete': 'Removed a source', 'source.rotate': 'Replaced a source key',
+  'source.connect': 'Added a source', 'source.custom': 'Added a source by link', 'source.x': 'Added X accounts', 'source.delete': 'Removed a source', 'source.rotate': 'Replaced a source key',
   'oauth_app.save': 'Saved a developer app', 'oauth_app.delete': 'Removed a developer app',
   'channel.create': 'Added a channel', 'channel.reconnect': 'Reconnected a channel', 'channel.delete': 'Removed a channel',
   'admin.app.save': 'Admin: saved a sign-in app', 'admin.app.delete': 'Admin: removed a sign-in app', 'admin.user.delete': 'Admin: deleted an account', 'admin.user.plan': 'Admin: changed a plan', 'account.email': 'Added an email', 'telegram.link': 'Linked Telegram', 'telegram.unlink': 'Unlinked Telegram', 'telegram.signin': 'Signed in from Telegram',

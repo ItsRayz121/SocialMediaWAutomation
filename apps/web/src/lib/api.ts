@@ -39,7 +39,7 @@ export interface CatalogSource {
 }
 export interface MySource {
   id: string; label: string; title: string; url?: string; kind: 'rss' | 'sitemap' | 'api'; catalogId: string | null;
-  include: string[]; exclude: string[]; enabled: boolean; masked?: string;
+  api?: string; include: string[]; exclude: string[]; enabled: boolean; masked?: string;
   health: { lastFetchedAt: number | null; ok: boolean | null; error: string | null };
 }
 export interface PreviewItem { title: string; url: string; summary: string; publishedAt?: number }
