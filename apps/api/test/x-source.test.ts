@@ -1,8 +1,20 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { env } from 'cloudflare:test';
 import { call, signUp } from './helpers';
+import { seal } from '../src/data/vault';
+import { setSharedXRead } from '../src/data/xread';
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** Sets the admin's shared X read token straight in the DB (no admin auth needed for the test). */
+async function setShared(token: string, opts: { enabled?: boolean; wsDailyCap?: number; dailyCap?: number } = {}) {
+  await setSharedXRead(env, {
+    ciphertext: await seal(env, token), masked: `${token.slice(0, 3)}\u2022\u2022\u2022\u2022`,
+    enabled: opts.enabled ?? true, wsDailyCap: opts.wsDailyCap ?? 1000, dailyCap: opts.dailyCap ?? 10000,
+  });
+}
+const sourceSecret = (wsId: string) =>
+  env.DB.prepare('SELECT s.secret_ciphertext AS c FROM source s JOIN workspace_source w ON w.source_id = s.id WHERE w.id = ?').bind(wsId).first<{ c: string | null }>();
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 const addX = (cookie: string, body: Record<string, unknown>) => call('/api/sources/x', { method: 'POST', cookie, body: JSON.stringify(body) });
@@ -158,6 +170,62 @@ describe('X account sources', () => {
     const res = await addX(cookie, { handles: 'bob' });
     expect(res.status).toBe(400);
     expect(((await res.json()) as any).error).toMatch(/Use another/);
+  });
+
+  it('reads through the admin shared token when the user adds no token of their own', async () => {
+    const { cookie } = await signUp();
+    await setShared('shared-tok-1');
+    const seen = stubX();
+    const r: any = await (await addX(cookie, { handles: 'alice bob', useShared: true })).json();
+    expect(r.added.map((s: any) => s.label)).toEqual(['X: @alice', 'X: @bob']);
+    // Shared sources store no token of their own; they read through the shared one.
+    expect(await sourceSecret(r.added[0].id)).toMatchObject({ c: null });
+    const list: any = await (await call('/api/sources', { cookie })).json();
+    expect(list.xShared).toBe(true);
+    expect(list.sources.every((s: any) => s.masked === undefined)).toBe(true);
+    // A check uses the admin's token, not one the user gave.
+    const refreshed: any = await (await call(`/api/sources/${r.added[0].id}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+    expect(refreshed.ok).toBe(true);
+    expect(seen.at(-1)!.auth).toBe('Bearer shared-tok-1');
+  });
+
+  it('stops shared reads when the per-user daily cap is reached', async () => {
+    const { cookie } = await signUp(); // a fresh workspace, so its xread:<ws> bucket starts empty
+    await setShared('shared-tok-2', { wsDailyCap: 1 });
+    stubX();
+    const r: any = await (await addX(cookie, { handles: 'alice bob', useShared: true })).json();
+    expect(r.added.map((s: any) => s.label)).toEqual(['X: @alice']); // only the first lookup fit under the cap
+    expect(r.notDone).toEqual(['bob']);
+    expect(r.error).toMatch(/00:00/);
+  });
+
+  it('refuses the shared token when the admin has it off', async () => {
+    const { cookie } = await signUp();
+    await setShared('shared-tok-3', { enabled: false });
+    stubX();
+    const res = await addX(cookie, { handles: 'alice', useShared: true });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toMatch(/off/i);
+    const list: any = await (await call('/api/sources', { cookie })).json();
+    expect(list.xShared).toBe(false);
+  });
+
+  it('switches a shared X source to an own token and back', async () => {
+    const { cookie } = await signUp();
+    await setShared('shared-tok-4');
+    const seen = stubX();
+    const wsId = ((await (await addX(cookie, { handles: 'alice', useShared: true })).json()) as any).added[0].id;
+    expect(await sourceSecret(wsId)).toMatchObject({ c: null });
+    // Paste an own token: the source now carries it and reads bill the user's own app.
+    await call(`/api/sources/${wsId}`, { method: 'PATCH', cookie, body: JSON.stringify({ apiKey: 'my-own-token-1' }) });
+    expect((await sourceSecret(wsId))!.c).not.toBeNull();
+    await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' });
+    expect(seen.at(-1)!.auth).toBe('Bearer my-own-token-1');
+    // Switch back to the shared token.
+    await call(`/api/sources/${wsId}`, { method: 'PATCH', cookie, body: JSON.stringify({ useShared: true }) });
+    expect(await sourceSecret(wsId)).toMatchObject({ c: null });
+    await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' });
+    expect(seen.at(-1)!.auth).toBe('Bearer shared-tok-4');
   });
 
   it('a since_id refusal keeps pictures on the retry', async () => {

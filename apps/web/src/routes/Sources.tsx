@@ -25,6 +25,7 @@ const EXCLUDE_HELP = 'Items with any of these words are hidden.';
 export function Sources() {
   const toast = useToast();
   const [mine, setMine] = useState<MySource[] | null>(null);
+  const [xShared, setXShared] = useState(false);
   const [tab, setTab] = useState<Tab | null>(null);
   const [adding, setAdding] = useState(false);
   const [addingX, setAddingX] = useState(false);
@@ -34,8 +35,9 @@ export function Sources() {
   const [refreshing, setRefreshing] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const r = await api<{ sources: MySource[] }>('/api/sources');
+    const r = await api<{ sources: MySource[]; xShared?: boolean }>('/api/sources');
     setMine(r.sources);
+    setXShared(!!r.xShared);
     setTab((t) => t ?? (r.sources.length ? 'mine' : 'catalogue'));
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -121,13 +123,13 @@ export function Sources() {
         <AddUrl onDone={() => done('Source added.')} />
       </Sheet>
       <Sheet open={addingX} onClose={() => setAddingX(false)} title="Add X accounts">
-        <AddX mine={mine ?? []} onDone={(msg) => done(msg)} />
+        <AddX mine={mine ?? []} xShared={xShared} onDone={(msg) => done(msg)} />
       </Sheet>
       <Sheet open={!!connecting} onClose={() => setConnecting(null)} title={connecting?.name ?? 'Connect'}>
         {connecting && <Connect src={connecting} onDone={() => done('Source connected.')} />}
       </Sheet>
       <Sheet open={!!editing} onClose={() => setEditing(null)} title="Edit source">
-        {editing && <Edit s={editing} onDone={() => done('Saved.')} />}
+        {editing && <Edit s={editing} xShared={xShared} onDone={() => done('Saved.')} />}
       </Sheet>
       <Sheet open={!!deleting} onClose={() => setDeleting(null)} title="Remove source?">
         {deleting && (
@@ -349,21 +351,36 @@ function AddUrl({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Edit({ s, onDone }: { s: MySource; onDone: () => void }) {
+function Edit({ s, xShared, onDone }: { s: MySource; xShared: boolean; onDone: () => void }) {
   const [enabled, setEnabled] = useState(s.enabled);
+  const isX = isXProvider(s.api);
   const { error, busy, onSubmit } = useSubmit(async (f) => {
     await api(`/api/sources/${s.id}`, { method: 'PATCH', json: { label: f.label, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), enabled, ...(f.apiKey ? { apiKey: f.apiKey } : {}) } });
     onDone();
   });
+  async function useShared() {
+    await api(`/api/sources/${s.id}`, { method: 'PATCH', json: { useShared: true } });
+    onDone();
+  }
   return (
     <form className="stack" onSubmit={onSubmit}>
       <Field label="Name"><input className="input" name="label" defaultValue={s.label} maxLength={80} required /></Field>
       <KeywordFields include={s.include} exclude={s.exclude} query={`id=${encodeURIComponent(s.id)}`} />
-      {s.masked && (
-        <Field label={isXProvider(s.api) ? 'Replace X token' : 'Replace API key'} hint={isXProvider(s.api) ? 'Optional. Used by all your X accounts.' : 'Optional.'}>
+      {isX ? (
+        <>
+          <p className="muted small">{s.masked ? `Reading with your own token ${s.masked}` : 'Reading with Quilark\u2019s shared X access'}</p>
+          <Field label="Replace X token" hint="Optional. Used by all your X accounts.">
+            <input className="input" name="apiKey" type="password" placeholder={s.masked ?? 'Bearer token'} autoComplete="off" spellCheck={false} />
+          </Field>
+          {s.masked && xShared && (
+            <button type="button" className="btn btn-ghost" onClick={useShared}>Use Quilark&rsquo;s shared access</button>
+          )}
+        </>
+      ) : s.masked ? (
+        <Field label="Replace API key" hint="Optional.">
           <input className="input" name="apiKey" type="password" placeholder={s.masked} autoComplete="off" spellCheck={false} />
         </Field>
-      )}
+      ) : null}
       <label className="toggle">
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         <span>Send items to Inbox</span>
@@ -374,15 +391,17 @@ function Edit({ s, onDone }: { s: MySource; onDone: () => void }) {
   );
 }
 
-function AddX({ mine, onDone }: { mine: MySource[]; onDone: (msg: string) => void }) {
+function AddX({ mine, xShared, onDone }: { mine: MySource[]; xShared: boolean; onDone: (msg: string) => void }) {
   const [provider, setProvider] = useState<XProviderId>(X_PROVIDERS[0]!.id);
   const p = X_PROVIDERS.find((x) => x.id === provider)!;
   const saved = mine.find((s) => s.api === provider && s.masked)?.masked;
+  // 'shared' uses Quilark's token (admin-provided, no token needed); otherwise the user's saved or typed own token.
+  const [useShared, setUseShared] = useState(xShared && !saved);
   const [newKey, setNewKey] = useState(!saved);
   const { error, busy, onSubmit } = useSubmit(async (f) => {
     const r = await api<{ added: MySource[]; notFound: string[]; already: string[]; notDone: string[]; error?: string }>('/api/sources/x', {
       method: 'POST',
-      json: { provider, handles: f.handles, ...(newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
+      json: { provider, handles: f.handles, ...(useShared ? { useShared: true } : newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
     });
     const skipped = [...r.notFound.map((h) => `@${h} not found`), ...r.already.map((h) => `@${h} already added`)];
     if (r.notDone.length) skipped.push(`${r.error ?? 'X stopped'} Not added yet: ${r.notDone.map((h) => `@${h}`).join(', ')}`);
@@ -398,27 +417,39 @@ function AddX({ mine, onDone }: { mine: MySource[]; onDone: (msg: string) => voi
         </Field>
       )}
       <div className="row">
-        <CostChip cost="paid" />
+        {!useShared && <CostChip cost="paid" />}
         <span className="muted">{p.name}</span>
-        <HelpTip label="Cost">{p.note} Posts become Inbox stories. Rules rewrite them in your words; add your own take rather than copying.</HelpTip>
+        <HelpTip label="Reading X">{useShared
+          ? 'Quilark provides the X reading, within a daily limit \u2014 no token needed. Posts become Inbox stories; rules rewrite them in your words, so add your own take rather than copying.'
+          : `${p.note} Posts become Inbox stories. Rules rewrite them in your words; add your own take rather than copying.`}</HelpTip>
       </div>
       <Field label="Accounts" hint={`Up to ${X_MAX_HANDLES}. Separate with spaces or commas.`}>
         <textarea className="textarea" name="handles" required placeholder="@name, x.com/other" autoCapitalize="off" autoComplete="off" spellCheck={false} />
       </Field>
-      {saved && !newKey ? (
+      {useShared ? (
         <div className="row">
+          <span className="muted">Using Quilark&rsquo;s shared X access.</span>
+          <span className="spacer" />
+          <button type="button" className="btn btn-ghost" onClick={() => { setUseShared(false); setNewKey(!saved); }}>Use my own token</button>
+        </div>
+      ) : saved && !newKey ? (
+        <div className="row row-wrap">
           <span className="muted">Token {saved}</span>
           <span className="spacer" />
           <button type="button" className="btn btn-ghost" onClick={() => setNewKey(true)}>Use another</button>
+          {xShared && <button type="button" className="btn btn-ghost" onClick={() => setUseShared(true)}>Use Quilark&rsquo;s</button>}
         </div>
       ) : (
-        <Field label={p.keyLabel} help={<>From your app at <a href={p.keyUrl} target="_blank" rel="noopener noreferrer">{new URL(p.keyUrl).hostname}</a>. Encrypted, never shown again, shared by all your X accounts.</>}>
-          <input className="input" name="apiKey" type="password" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
-        </Field>
+        <>
+          <Field label={p.keyLabel} help={<>From your app at <a href={p.keyUrl} target="_blank" rel="noopener noreferrer">{new URL(p.keyUrl).hostname}</a>. Encrypted, never shown again, shared by all your X accounts.</>}>
+            <input className="input" name="apiKey" type="password" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
+          </Field>
+          {xShared && <button type="button" className="btn btn-ghost" onClick={() => setUseShared(true)}>Use Quilark&rsquo;s shared access instead</button>}
+        </>
       )}
       <KeywordFields />
       {error && <p className="field-error" role="alert">{error}</p>}
-      <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Looking up…' : 'Add accounts'}</button>
+      <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Looking up\u2026' : 'Add accounts'}</button>
     </form>
   );
 }

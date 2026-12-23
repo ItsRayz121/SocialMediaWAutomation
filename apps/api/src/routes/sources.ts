@@ -11,6 +11,7 @@ import { FetchError, safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { fetchSource, recordResult, type SourceRow } from '../data/sources';
 import { seal, unseal } from '../data/vault';
+import { sharedXReadRow, takeReadQuota } from '../data/xread';
 import { newId, now } from '../ids';
 
 export const sources = new Hono<AppEnv>();
@@ -95,7 +96,9 @@ sources.get('/catalog', async (c) => {
 
 sources.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(`${SELECT_WS} WHERE ws.workspace_id = ? ORDER BY ws.created_at DESC`).bind(c.var.workspaceId).all<WsSourceRow>();
-  return c.json({ sources: results.map(toPublic) });
+  // Whether the admin's shared X token is on, so "Add X accounts" can default to it instead of asking for a token.
+  const xShared = !!(await sharedXReadRow(c.env))?.enabled;
+  return c.json({ sources: results.map(toPublic), xShared });
 });
 
 /**
@@ -211,14 +214,28 @@ sources.post('/sources/x', async (c) => {
   const typed = str(body?.apiKey);
   if (typed.length > 256) return c.json({ error: 'Token is too long.' }, 400);
   const saved = typed ? null : await savedXKey(c.env, ws, provider);
-  if (!typed && !saved) return c.json({ error: 'Paste your X Bearer token.' }, 400);
-  let key = typed;
-  if (!key) {
-    try {
-      key = await unseal(c.env, saved!.secret_ciphertext);
-    } catch {
-      return c.json({ error: 'Your saved X token can no longer be read. Tap "Use another" and paste it again.' }, 400);
-    }
+  const sharedRow = await sharedXReadRow(c.env);
+  const sharedOn = !!sharedRow?.enabled;
+
+  // Which token reads X. 'own-typed' / 'own-saved' bill the user's own X app; 'shared' uses Quilark's token (set by
+  // the admin), which the user never sees and whose reads bill Quilark, inside two daily caps.
+  type Mode = 'own-typed' | 'own-saved' | 'shared';
+  let mode: Mode;
+  if (typed) mode = 'own-typed';
+  else if (body?.useShared === true) {
+    if (!sharedOn) return c.json({ error: 'Quilark\u2019s X reading is off. Paste your own X Bearer token.' }, 400);
+    mode = 'shared';
+  } else if (saved) mode = 'own-saved';
+  else if (sharedOn) mode = 'shared';
+  else return c.json({ error: 'Paste your X Bearer token.' }, 400);
+
+  let key: string;
+  try {
+    key = mode === 'own-typed' ? typed : await unseal(c.env, mode === 'own-saved' ? saved!.secret_ciphertext : sharedRow!.ciphertext);
+  } catch {
+    return c.json({ error: mode === 'shared'
+      ? 'Quilark\u2019s X token can\u2019t be read right now. Try again later, or paste your own.'
+      : 'Your saved X token can no longer be read. Tap "Use another" and paste it again.' }, 400);
   }
 
   // Duplicates are decided by account id (in the timeline URL), never by the stored @name, which goes stale on renames.
@@ -230,6 +247,13 @@ sources.post('/sources/x', async (c) => {
   let stopped: string | null = null; // X refused partway: keep what was found (those lookups are already billed)
   let notDone: string[] = [];
   for (const [i, h] of handles.entries()) {
+    // Shared-token lookups also draw on the daily caps; a thrown call hands the slot back below.
+    let rel: (() => Promise<void>) | null = null;
+    if (mode === 'shared') {
+      const q = await takeReadQuota(c.env, ws, sharedRow!);
+      if (!q.ok) { stopped = q.error; notDone = handles.slice(i); break; }
+      rel = q.refund;
+    }
     const req = xUserLookupRequest(provider, h, key);
     try {
       const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false, redirects: false });
@@ -238,6 +262,7 @@ sources.post('/sources/x', async (c) => {
       else if (haveUrls.has(xTimelineBase(provider, user.id)) || found.some((f) => f.id === user.id)) already.push(h);
       else found.push(user);
     } catch (e) {
+      if (rel) await rel();
       if (e instanceof FetchError && e.status === 404) { notFound.push(h); continue; }
       const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status) : e instanceof FetchError ? e.message : 'X sent something unexpected.';
       stopped = redact(msg, [key]);
@@ -247,15 +272,17 @@ sources.post('/sources/x', async (c) => {
   }
   // The token works if any lookup got an answer from X; then a newly typed one is saved even when nothing new is added.
   const tokenWorks = found.length + notFound.length + already.length > 0;
-  const ciphertext = typed && tokenWorks ? await seal(c.env, typed) : saved?.secret_ciphertext ?? null;
-  const masked = typed && tokenWorks ? maskSecret(typed) : saved?.secret_masked ?? null;
+  // Shared sources store no token (null): they read through Quilark's shared token at check time. Own sources keep theirs.
+  const ciphertext = mode === 'own-typed' ? (tokenWorks ? await seal(c.env, typed) : null) : mode === 'own-saved' ? saved!.secret_ciphertext : null;
+  const masked = mode === 'own-typed' ? (tokenWorks ? maskSecret(typed) : null) : mode === 'own-saved' ? saved!.secret_masked : null;
   const stmts = [];
-  if (typed && tokenWorks) {
+  // A newly pasted token replaces the token on every X source of the workspace (shared ones become own too).
+  if (mode === 'own-typed' && tokenWorks) {
     stmts.push(c.env.DB.prepare('UPDATE source SET secret_ciphertext = ?, secret_masked = ?, fail_count = 0 WHERE owner_workspace_id = ? AND api = ?').bind(ciphertext, masked, ws, provider));
   }
   if (!found.length) {
     if (stmts.length) await c.env.DB.batch(stmts);
-    const saveNote = typed && tokenWorks ? ' Your new token is saved.' : '';
+    const saveNote = mode === 'own-typed' && tokenWorks ? ' Your new token is saved.' : '';
     if (stopped) return c.json({ error: stopped + saveNote }, 400);
     if (!notFound.length) return c.json({ error: `Already added.${saveNote}` }, 409);
     return c.json({ error: `No X account found: ${notFound.map((h) => `@${h}`).join(', ')}.${saveNote}` }, 400);
@@ -313,6 +340,12 @@ sources.patch('/sources/:id', async (c) => {
   const exclude = 'exclude' in body ? JSON.stringify(parseKeywords(body.exclude)) : row.exclude_json;
   const enabled = 'enabled' in body ? (body.enabled ? 1 : 0) : row.enabled;
   const stmts = [c.env.DB.prepare('UPDATE workspace_source SET label = ?, include_json = ?, exclude_json = ?, enabled = ? WHERE id = ?').bind(label, include, exclude, enabled, row.ws_id)];
+  // Switch every X source of the workspace back to Quilark's shared token (clears their own token).
+  if (body.useShared === true && isXProvider(row.api) && row.owner_workspace_id === c.var.workspaceId) {
+    if (!(await sharedXReadRow(c.env))?.enabled) return c.json({ error: 'Quilark\u2019s X reading is off.' }, 400);
+    stmts.push(c.env.DB.prepare('UPDATE source SET secret_ciphertext = NULL, secret_masked = NULL, fail_count = 0 WHERE owner_workspace_id = ? AND api = ?').bind(c.var.workspaceId, row.api));
+    stmts.push(audit(c.env, c.var.workspaceId, c.var.userId, 'source.rotate', row.ws_id));
+  }
   const apiKey = str(body.apiKey);
   if (apiKey && row.owner_workspace_id === c.var.workspaceId) {
     if (apiKey.length > 256) return c.json({ error: 'API key is too long.' }, 400);

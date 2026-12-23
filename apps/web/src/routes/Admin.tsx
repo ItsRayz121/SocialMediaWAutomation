@@ -37,6 +37,7 @@ export function Admin() {
       <OverviewPanel />
       <HealthPanel />
       <AppsPanel />
+      <XReadPanel />
       <UsersPanel />
     </>
   );
@@ -260,6 +261,112 @@ function AppForm({ a, onDone }: { a: SharedApp; onDone: () => void }) {
       <div className="row">
         {a.app && (confirmDelete
           ? <button type="button" className="btn btn-danger" onClick={remove} disabled={busy}>Remove for {a.channels} {a.channels === 1 ? 'channel' : 'channels'}?</button>
+          : <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Remove</button>)}
+        <span className="spacer" />
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  );
+}
+
+interface XRead {
+  keyUrl: string;
+  token: { masked: string; enabled: boolean; wsDailyCap: number; dailyCap: number } | null;
+  usedToday: number;
+}
+
+/** The one X API token every user's X account sources read through, unless a user pastes their own. */
+function XReadPanel() {
+  const [x, setX] = useState<XRead | null>(null);
+  const [editing, setEditing] = useState(false);
+  const load = useCallback(() => api<XRead>('/api/admin/xread').then(setX), []);
+  useEffect(() => { void load(); }, [load]);
+
+  return (
+    <section className="panel admin-card" aria-labelledby="h-xread">
+      <h2 id="h-xread" className="row">
+        X reading
+        <HelpTip label="X reading">One X API Bearer token, shared so users add X accounts by just pasting their links. Reads bill this token&rsquo;s X developer app (about $0.005 a post read, docs.x.com Dec 2026), so two daily caps hold the cost. A user who pastes their own token bills their own app instead. Each account is checked about hourly; an empty check costs nothing.</HelpTip>
+      </h2>
+      {!x ? <p className="muted" aria-busy="true">Loading…</p> : (
+        <div className="list-sub">
+          {!x.token ? <span>Not set</span> : (
+            <>
+              <span className="row"><span className={`dot ${x.token.enabled ? 'dot-ok' : ''}`} aria-hidden />{x.token.enabled ? 'On' : 'Off'}</span>
+              <span className="num">{x.token.masked}</span>
+              <span className="num">{x.usedToday}/{x.token.dailyCap} reads today</span>
+            </>
+          )}
+          <span className="spacer" />
+          <button className="btn btn-ghost btn-icon" onClick={() => setEditing(true)} aria-label="Edit X reading token"><Pencil aria-hidden /></button>
+        </div>
+      )}
+      <Sheet open={editing} onClose={() => setEditing(false)} title="X reading token">
+        {x && <XReadForm x={x} onDone={async () => { setEditing(false); await load(); }} />}
+      </Sheet>
+    </section>
+  );
+}
+
+function XReadForm({ x, onDone }: { x: XRead; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/admin/xread', {
+        method: 'PUT',
+        json: { token: f.get('token'), enabled: f.get('enabled') === 'on', wsDailyCap: f.get('wsDailyCap'), dailyCap: f.get('dailyCap') },
+      });
+      toast('Saved.');
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      await api('/api/admin/xread', { method: 'DELETE' });
+      toast('Removed.');
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="stack" onSubmit={save}>
+      <a className="notice" href={x.keyUrl} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open the X developer portal</a>
+      <Field label="Bearer token" hint={x.token ? `Saved: ${x.token.masked}. Leave empty to keep it.` : 'App-only Bearer token from your X app.'}>
+        <input className="input" name="token" type="password" required={!x.token} autoComplete="off" spellCheck={false} maxLength={4000} />
+      </Field>
+      <div className="row row-wrap">
+        <Field label="Reads a day per user" help="Per workspace, per UTC day. 0 stops shared reading for a user.">
+          <input className="input" name="wsDailyCap" type="number" min={0} max={100000} required defaultValue={x.token?.wsDailyCap ?? 100} inputMode="numeric" />
+        </Field>
+        <Field label="Reads a day, everyone" help="All users together, per UTC day. Your cost ceiling: each read is up to ~$0.10 (a check of up to 20 posts).">
+          <input className="input" name="dailyCap" type="number" min={0} max={1000000} required defaultValue={x.token?.dailyCap ?? 1000} inputMode="numeric" />
+        </Field>
+      </div>
+      <label className="row switch-row">
+        <input type="checkbox" name="enabled" defaultChecked={x.token?.enabled ?? true} />
+        <span>On for users</span>
+        <HelpTip label="On for users">Off: users add X accounts only with their own token; accounts already on the shared token stop until it&rsquo;s on again.</HelpTip>
+      </label>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row">
+        {x.token && (confirmDelete
+          ? <button type="button" className="btn btn-danger" onClick={remove} disabled={busy}>Remove the shared token?</button>
           : <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Remove</button>)}
         <span className="spacer" />
         <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>

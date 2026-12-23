@@ -7,6 +7,7 @@ import { redirectUri, sharedAppRow } from '../data/oauth';
 import { PLATFORM_LIMITS } from '../data/platform-ai';
 import { isPlan, PLANS } from '../data/plan';
 import { seal } from '../data/vault';
+import { deleteSharedXRead, setSharedXRead, sharedReadsToday, sharedXReadRow } from '../data/xread';
 import { now } from '../ids';
 import { alertsToday, cloudflareUsage, cronTimes, FREE_LIMITS, usageReady } from '../data/health';
 
@@ -123,6 +124,42 @@ admin.delete('/apps/:platform', async (c) => {
     c.env.DB.prepare('DELETE FROM platform_app WHERE platform = ?').bind(p),
     audit(c.env, c.var.workspaceId, c.var.userId, 'admin.app.delete', p),
   ]);
+  return c.json({ ok: true });
+});
+
+/**
+ * The one X read token everyone's X accounts use unless they paste their own. Stored sealed in platform_app under the
+ * 'xread' platform. Reads through it bill Quilark's X app, so two daily caps (per user, everyone) hold the cost.
+ */
+admin.get('/xread', async (c) => {
+  const s = await sharedXReadRow(c.env);
+  return c.json({
+    keyUrl: 'https://developer.x.com/',
+    token: s ? { masked: s.masked, enabled: s.enabled, wsDailyCap: s.wsDailyCap, dailyCap: s.dailyCap } : null,
+    usedToday: await sharedReadsToday(c.env),
+  });
+});
+
+admin.put('/xread', async (c) => {
+  const body: any = (await c.req.json().catch(() => null)) ?? {};
+  const existing = await sharedXReadRow(c.env);
+  const wsDailyCap = cap(body.wsDailyCap, existing?.wsDailyCap ?? 100, 100_000);
+  const dailyCap = cap(body.dailyCap, existing?.dailyCap ?? 1000, 1_000_000);
+  if (wsDailyCap === null || dailyCap === null) return c.json({ error: 'Limits are whole numbers from 0.' }, 400);
+  const enabled = typeof body.enabled === 'boolean' ? body.enabled : existing?.enabled ?? true;
+  const given = typeof body.token === 'string' ? body.token.trim() : '';
+  if (!existing && !given) return c.json({ error: 'Paste your X Bearer token.' }, 400);
+  if (given.length > 4000) return c.json({ error: 'Token is too long.' }, 400);
+  const ciphertext = given ? await seal(c.env, given) : existing!.ciphertext;
+  const masked = given ? maskSecret(given) : existing!.masked;
+  await setSharedXRead(c.env, { ciphertext, masked, enabled, wsDailyCap, dailyCap });
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.save', enabled ? 'on' : 'off').run();
+  return c.json({ ok: true });
+});
+
+admin.delete('/xread', async (c) => {
+  await deleteSharedXRead(c.env);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.delete').run();
   return c.json({ ok: true });
 });
 

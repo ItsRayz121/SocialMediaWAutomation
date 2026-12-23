@@ -7,6 +7,7 @@ import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { FetchError, safeFetch } from './fetch';
 import { unseal } from './vault';
+import { sharedXReadRow, takeReadQuota } from './xread';
 
 export interface SourceRow {
   id: string;
@@ -106,11 +107,26 @@ export async function fillFeedGap(env: Env): Promise<number> {
 /** Worker-side fetch of one source (refresh button, keyed APIs). */
 export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Promise<FetchResult> {
   let secret: string | undefined;
+  // Set when this X read drew on the shared token's daily caps: handed back if the read then returns nothing (X
+  // doesn't bill a read with no posts), so only billable reads keep a slot.
+  let releaseRead: (() => Promise<void>) | null = null;
   try {
     if (s.kind === 'api' && isXProvider(s.api)) {
-      secret = s.secret_ciphertext ? await unseal(env, s.secret_ciphertext) : undefined;
-      if (!secret) return { ok: false, error: 'Add your X token in Edit.', items: [] };
-      return await fetchX(s, s.api, secret);
+      if (s.secret_ciphertext) {
+        // The source has its own token: it bills the user's own X app, no shared caps.
+        secret = await unseal(env, s.secret_ciphertext);
+      } else {
+        // No own token: read through the admin's shared token, inside its daily caps.
+        const shared = await sharedXReadRow(env);
+        if (!shared?.enabled) return { ok: false, error: 'Shared X reading is off. Add your own X token in Edit.', items: [] };
+        const q = await takeReadQuota(env, s.owner_workspace_id!, shared);
+        if (!q.ok) return { ok: false, error: q.error, items: [] };
+        releaseRead = q.refund;
+        secret = await unseal(env, shared.ciphertext);
+      }
+      const r = await fetchX(s, s.api, secret);
+      if (!r.ok && releaseRead) await releaseRead();
+      return r;
     }
     if (s.kind === 'api') {
       secret = s.secret_ciphertext ? await unseal(env, s.secret_ciphertext) : undefined;
@@ -132,6 +148,7 @@ export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Pr
     const items = s.kind === 'sitemap' ? parseSitemap(res.body) : parseFeed(res.body).items;
     return { ok: true, items, etag: res.etag, lastModified: res.lastModified };
   } catch (e) {
+    if (releaseRead) await releaseRead(); // a thrown read didn't bill either
     const xMsg = s.kind === 'api' && isXProvider(s.api) ? xFetchError(e) : null;
     const msg = xMsg ? xMsg : e instanceof FetchError ? e.message : e instanceof FeedParseError ? 'This address no longer returns a feed.' : 'Fetch failed.';
     return { ok: false, error: secret ? redact(msg, [secret]) : msg, items: [] };
