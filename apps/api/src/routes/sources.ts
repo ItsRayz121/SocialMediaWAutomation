@@ -208,8 +208,10 @@ sources.post('/sources/x', async (c) => {
   if (!handles.length) return c.json({ error: 'Add at least one @handle.' }, 400);
   if (handles.length > X_MAX_HANDLES) return c.json({ error: `Up to ${X_MAX_HANDLES} accounts at a time.` }, 400);
 
-  const { results: mine } = await c.env.DB.prepare('SELECT title FROM source WHERE owner_workspace_id = ? AND api = ?').bind(ws, provider).all<{ title: string }>();
+  const { results: mine } = await c.env.DB.prepare('SELECT title, url FROM source WHERE owner_workspace_id = ? AND api = ?').bind(ws, provider).all<{ title: string; url: string }>();
   const have = new Set(mine.map((r) => r.title.replace(/^@/, '').toLowerCase()));
+  // Titles can go stale when an account is renamed; the timeline URL holds its id, which doesn't change.
+  const haveUrls = new Set(mine.map((r) => r.url));
   const already = handles.filter((h) => have.has(h.toLowerCase()));
   const wanted = handles.filter((h) => !have.has(h.toLowerCase()));
   if (!wanted.length) return c.json({ error: 'Already added.' }, 409);
@@ -226,16 +228,18 @@ sources.post('/sources/x', async (c) => {
   for (const h of wanted) {
     const req = xUserLookupRequest(provider, h, key);
     try {
-      const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false });
+      const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false, redirects: false });
       const user = parseXUser(provider, JSON.parse(res.body));
-      if (user && !have.has(user.username.toLowerCase())) found.push(user);
-      else if (!user) notFound.push(h);
+      if (!user) notFound.push(h);
+      else if (haveUrls.has(xTimelineBase(provider, user.id)) || found.some((f) => f.id === user.id)) already.push(h);
+      else found.push(user);
     } catch (e) {
       if (e instanceof FetchError && e.status === 404) { notFound.push(h); continue; }
       const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status) : e instanceof FetchError ? e.message : 'X sent something unexpected.';
       return c.json({ error: redact(msg, [key]) }, 400);
     }
   }
+  if (!found.length && !notFound.length) return c.json({ error: 'Already added.' }, 409);
   if (!found.length) return c.json({ error: `No X account found: ${notFound.map((h) => `@${h}`).join(', ')}` }, 400);
 
   const t = now();

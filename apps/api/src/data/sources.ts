@@ -143,17 +143,21 @@ const xHandle = (s: SourceRow) => s.title.replace(/^@/, '');
 
 /**
  * One X account check. The newest post id is kept in `etag` (recordResult writes it only on success), so the next
- * check asks for newer posts only. A 400 retries once without the picture fields, in case X renamed them.
+ * check asks for newer posts only. On a 400 it tries without the picture fields (in case X renamed them), then
+ * without since_id too (in case X refuses an old one); items are deduped, so a check without since_id adds no repeats.
  */
 async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise<FetchResult> {
+  const tries: [string | null, boolean][] = [[s.etag, true], [s.etag, false]];
+  if (s.etag) tries.push([null, false]);
   let res;
-  try {
-    const req = xTimelineRequest(provider, s.url, key, s.etag);
-    res = await safeFetch(req.url, { headers: req.headers, allowHttp: false });
-  } catch (e) {
-    if (!(e instanceof FetchError) || e.status !== 400) throw e;
-    const req = xTimelineRequest(provider, s.url, key, s.etag, false);
-    res = await safeFetch(req.url, { headers: req.headers, allowHttp: false });
+  for (let i = 0; ; i++) {
+    const req = xTimelineRequest(provider, s.url, key, tries[i]![0], tries[i]![1]);
+    try {
+      res = await safeFetch(req.url, { headers: req.headers, allowHttp: false, redirects: false });
+      break;
+    } catch (e) {
+      if (!(e instanceof FetchError) || e.status !== 400 || i === tries.length - 1) throw e;
+    }
   }
   let json: unknown;
   try {
@@ -161,7 +165,8 @@ async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise
   } catch {
     return { ok: false, error: 'X sent something unexpected.', items: [] };
   }
-  const { items, newestId } = parseXTimeline(provider, json, xHandle(s));
+  const { items, newestId, error } = parseXTimeline(provider, json, xHandle(s));
+  if (error) return { ok: false, error, items: [] };
   return { ok: true, items, etag: newestId ?? undefined };
 }
 

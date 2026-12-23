@@ -137,9 +137,16 @@ function newer(a: string, b: string | null): boolean {
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
 /** Posts become inbox items: the text is the title (and the summary when it runs longer), the post's link is the URL. */
-export function parseXTimeline(provider: XProviderId, j: any, username: string): { items: FeedItem[]; newestId: string | null } {
+export function parseXTimeline(provider: XProviderId, j: any, username: string): { items: FeedItem[]; newestId: string | null; error?: string } {
   switch (provider) {
     case 'x': {
+      // X can answer 200 with only `errors` (a protected or suspended account): that's a failed check, not an empty one.
+      const errs = list(j?.errors);
+      if (!Array.isArray(j?.data) && errs.length) {
+        const e = errs[0];
+        const why = typeof e?.detail === 'string' ? e.detail : typeof e?.title === 'string' ? e.title : 'unknown error';
+        return { items: [], newestId: null, error: clip(`X refused: ${toPlainText(why)}`, 200) };
+      }
       const media = new Map<string, string>();
       for (const m of list(j?.includes?.media)) {
         const url = safeHttpUrl(typeof m?.url === 'string' ? m.url : typeof m?.preview_image_url === 'string' ? m.preview_image_url : undefined);

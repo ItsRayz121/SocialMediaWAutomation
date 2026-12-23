@@ -49,9 +49,10 @@ async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> 
  */
 export async function safeFetch(
   url: string,
-  opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number; allowHttp?: boolean; binary?: boolean } = {},
+  opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number; allowHttp?: boolean; binary?: boolean; redirects?: boolean } = {},
 ): Promise<SafeResponse> {
   let current = url;
+  let headers = opts.headers;
   for (let hop = 0; hop <= 3; hop++) {
     try {
       assertPublicUrl(current, { allowHttp: opts.allowHttp ?? true });
@@ -62,7 +63,7 @@ export async function safeFetch(
     try {
       res = await fetch(current, {
         redirect: 'manual',
-        headers: { 'user-agent': UA, accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, text/html;q=0.8, */*;q=0.5', ...opts.headers },
+        headers: { 'user-agent': UA, accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, text/html;q=0.8, */*;q=0.5', ...headers },
         signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
       });
     } catch {
@@ -71,7 +72,13 @@ export async function safeFetch(
     if (res.status >= 300 && res.status < 400 && res.status !== 304) {
       const loc = res.headers.get('location');
       if (!loc) throw new FetchError('Redirect without a location.', res.status);
-      current = new URL(loc, current).toString();
+      if (opts.redirects === false) throw new FetchError(`The site answered ${res.status}.`, res.status);
+      const next = new URL(loc, current);
+      // Never carry a token to another host.
+      if (next.origin !== new URL(current).origin && headers) {
+        headers = Object.fromEntries(Object.entries(headers).filter(([k]) => !/^(authorization|x-api-key|cookie)$/i.test(k)));
+      }
+      current = next.toString();
       continue;
     }
     if (res.status === 304) return { url: current, status: 304, body: '', contentType: '' };

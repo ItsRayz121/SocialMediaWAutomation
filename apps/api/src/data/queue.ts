@@ -19,6 +19,8 @@ const STUCK_MS = 10 * 60_000;
 // 10 ms, tolerated so far), so 2 per tick (576 posts/day) until Workers Paid.
 const PER_TICK = 2;
 const KEYED_PER_TICK = 1;
+/** Ticks with no posts to send have budget to spare: about 180 keyed checks an hour instead of 60. */
+const KEYED_PER_IDLE_TICK = 3;
 
 export interface ChannelRow {
   id: string; workspace_id: string; kind: ChannelKind; label: string; account: string; config_json: string;
@@ -221,11 +223,13 @@ export async function retryPost(env: Env, ws: string, postId: string) {
   return { post: p, outcome };
 }
 
-/** Refreshes a few private keyed sources whose last fetch is over an hour old. */
+/** Refreshes a few private keyed sources whose last fetch is over an hour old. Paused ones are skipped: X bills per read. */
 async function refreshKeyedSources(env: Env, limit: number) {
   const { results } = await env.DB.prepare(
     `SELECT * FROM source WHERE owner_workspace_id IS NOT NULL AND kind = 'api' AND (last_fetched_at IS NULL OR last_fetched_at < ?)
-     AND (fail_count < 5 OR last_fetched_at < ?) ORDER BY last_fetched_at LIMIT ?`,
+     AND (fail_count < 5 OR last_fetched_at < ?)
+     AND EXISTS (SELECT 1 FROM workspace_source w WHERE w.source_id = source.id AND w.enabled = 1)
+     ORDER BY last_fetched_at LIMIT ?`,
   ).bind(now() - 3_600_000, now() - 6 * 3_600_000, limit).all<SourceRow>();
   for (const s of results) await recordResult(env, s.id, await fetchSource(env, s));
   return results.length;
@@ -246,6 +250,6 @@ export async function runScheduled(env: Env) {
   // Only on idle ticks, so a busy tick keeps its subrequest budget for posts.
   if (!results.length) tally.expiry = await watchExpiry(env);
   for (const d of new Set(results.map((p) => p.draft_id))) await refreshDraftStatus(env, d);
-  tally.sources = await refreshKeyedSources(env, KEYED_PER_TICK);
+  tally.sources = await refreshKeyedSources(env, results.length ? KEYED_PER_TICK : KEYED_PER_IDLE_TICK);
   return tally;
 }

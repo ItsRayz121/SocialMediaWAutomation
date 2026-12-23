@@ -13,7 +13,7 @@ function stubX(opts: { timeline?: (u: URL) => Response } = {}) {
     const url = new URL(String(input instanceof Request ? input.url : input));
     seen.push({ url, auth: new Headers(init?.headers).get('authorization') });
     const m = url.pathname.match(/^\/2\/users\/by\/username\/(\w+)$/);
-    if (m) return m[1] === 'ghost' ? json({ errors: [{ title: 'Not Found Error' }] }) : json({ data: { id: m[1] === 'alice' ? '111' : '222', username: m[1], name: m[1] } });
+    if (m) return m[1] === 'ghost' ? json({ errors: [{ title: 'Not Found Error' }] }) : json({ data: { id: m[1] === 'alice' || m[1] === 'alice2' ? '111' : '222', username: m[1], name: m[1] } });
     if (/^\/2\/users\/\d+\/tweets$/.test(url.pathname)) return opts.timeline?.(url) ?? json({ meta: { result_count: 0 } });
     return new Response('nope', { status: 404 });
   }));
@@ -83,5 +83,55 @@ describe('X account sources', () => {
     const masks = new Set(list.sources.map((s: any) => s.masked));
     expect(masks.size).toBe(1);
     expect([...masks][0]).not.toBe(a.added[0].masked);
+  });
+
+  it('treats a renamed account (same id) as already added', async () => {
+    const { cookie } = await signUp();
+    stubX();
+    await addX(cookie, { handles: 'alice', apiKey: 'tok' });
+    const r = await addX(cookie, { handles: 'alice2' });
+    expect(r.status).toBe(409);
+    const both: any = await (await addX(cookie, { handles: 'alice2 bob' })).json();
+    expect(both.added.map((s: any) => s.label)).toEqual(['X: @bob']);
+    expect(both.already).toEqual(['alice2']);
+  });
+
+  it('drops since_id when X refuses it, and fails a 200 that only carries errors', async () => {
+    const { cookie } = await signUp();
+    const id = '1866000000000000000';
+    stubX({ timeline: () => json({ data: [{ id, text: 'First' }], meta: { newest_id: id } }) });
+    const wsId = ((await (await addX(cookie, { handles: 'alice', apiKey: 'tok' })).json()) as any).added[0].id;
+    await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' });
+    const seen = stubX({ timeline: (u) => (u.searchParams.has('since_id') ? json({ title: 'Invalid' }, 400) : json({ meta: { result_count: 0 } })) });
+    const r: any = await (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+    expect(r.ok).toBe(true);
+    expect(seen.filter((x) => x.url.pathname.endsWith('/tweets'))).toHaveLength(3);
+
+    stubX({ timeline: () => json({ errors: [{ title: 'Authorization Error', detail: 'Sorry, you are not authorized to see the Post.' }] }) });
+    const bad: any = await (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/not authorized/);
+  });
+
+  it('never follows a redirect with the token', async () => {
+    const { cookie } = await signUp();
+    const seen = stubX({ timeline: () => new Response(null, { status: 302, headers: { location: 'https://evil.example/steal' } }) });
+    const wsId = ((await (await addX(cookie, { handles: 'alice', apiKey: 'tok' })).json()) as any).added[0].id;
+    const r: any = await (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+    expect(r.ok).toBe(false);
+    expect(seen.some((x) => x.url.hostname === 'evil.example')).toBe(false);
+  });
+
+  it('the hourly cron skips paused X accounts', async () => {
+    const { cookie } = await signUp();
+    stubX();
+    const added: any = await (await addX(cookie, { handles: 'alice bob', apiKey: 'tok' })).json();
+    const [paused, live] = added.added.map((s: any) => s.id);
+    await call(`/api/sources/${paused}`, { method: 'PATCH', cookie, body: JSON.stringify({ enabled: false }) });
+    const fetched = async (wsId: string) => ((await env.DB.prepare('SELECT s.last_fetched_at AS t FROM source s JOIN workspace_source w ON w.source_id = s.id WHERE w.id = ?').bind(wsId).first()) as any).t;
+    const { runScheduled } = await import('../src/data/queue');
+    for (let i = 0; i < 20 && !(await fetched(live)); i++) await runScheduled(env);
+    expect(await fetched(live)).toBeTruthy();
+    expect(await fetched(paused)).toBeNull();
   });
 });
