@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { validateRule, type RuleInput } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
 import {
-  approveRun, closeRunMessage, regenerateRun, ruleOut, runOut, runStory, skipRun, type Decision, type RuleRow, type RunRow,
+  approveRun, closeRunMessage, nextTimes, regenerateRun, ruleOut, runOut, runStory, skipRun, type Decision, type RuleRow, type RunRow,
 } from '../data/automation';
 import { flowOf } from '../data/flow';
 import { allow } from '../data/rate-limit';
@@ -33,7 +33,8 @@ automations.get('/automations', async (c) => {
     `SELECT r.*, u.name AS rule_name FROM automation_run r JOIN rule u ON u.id = r.rule_id
      WHERE r.workspace_id = ? ORDER BY r.status = 'awaiting' DESC, r.created_at DESC LIMIT 60`,
   ).bind(ws).all<RunRow & { rule_name: string }>();
-  return c.json({ rules: rules.map(ruleOut), runs: runs.map(runOut) });
+  const next = await nextTimes(c.env, ws, rules);
+  return c.json({ rules: rules.map((r) => ({ ...ruleOut(r), nextAt: next.get(r.id) ?? null })), runs: runs.map(runOut) });
 });
 
 automations.post('/automations', async (c) => {

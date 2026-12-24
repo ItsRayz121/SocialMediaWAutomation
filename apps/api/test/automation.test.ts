@@ -865,3 +865,81 @@ describe('webhook self-registration', () => {
     expect(row.value).not.toContain(env.TG_WEBHOOK_SECRET!);
   });
 });
+
+describe('posts spread over the day', () => {
+  beforeEach(() => { TICK.spread = true; });
+  afterEach(() => { TICK.spread = false; });
+  const runs = async (ruleId: string) => (await env.DB.prepare('SELECT id, item_title AS title, status, reason FROM automation_run WHERE rule_id = ? ORDER BY item_title').bind(ruleId).all<{ id: string; title: string; status: string; reason: string | null }>()).results;
+  const ago = (ruleId: string, ms: number) => env.DB.prepare('UPDATE automation_run SET drafted_at = drafted_at - ? WHERE rule_id = ? AND drafted_at IS NOT NULL').bind(ms, ruleId).run();
+  const list = async (cookie: string, id: string) => ((await (await call('/api/automations', { cookie })).json()) as any).rules.find((r: any) => r.id === id);
+
+  it('writes one story, holds the rest, and takes the next only after the gap', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 6, include: 'bilbies' });
+    await ingestItems(u.sourceId, [story('Bilbies 1'), story('Bilbies 2'), story('Bilbies 3')]);
+    stubNet();
+    expect((await list(u.cookie, rule.id)).nextAt).toBeNull();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect((await runAutomation(env)).outcome).toBeNull();
+    const held = (await runs(rule.id)).filter((r) => r.status === 'capped');
+    expect(held).toHaveLength(2);
+    expect(held[0]!.reason).toBe('Waiting. Posts are spread over the day.');
+    const { nextAt } = await list(u.cookie, rule.id);
+    expect(Math.abs(nextAt - Date.now() - 4 * 3_600_000)).toBeLessThan(60_000);
+    // A story that arrives inside the gap waits too.
+    await ingestItems(u.sourceId, [story('Bilbies 4')]);
+    await dueAgain(rule.id);
+    expect((await runAutomation(env)).outcome).toBeNull();
+    await ago(rule.id, 4 * 3_600_000 + 1000);
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect((await runAutomation(env)).outcome).toBeNull();
+  });
+
+  it('a failed story does not make the next one wait', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 2, include: 'quolls' });
+    await ingestItems(u.sourceId, [story('Quolls 1'), story('Quolls 2')]);
+    stubNet({ aiStatus: 401 });
+    expect((await runAutomation(env)).outcome).toBe('failed');
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    expect((await runs(rule.id)).map((r) => r.status).sort()).toEqual(['awaiting', 'failed']);
+  });
+
+  it('the bot menu says why it is quiet', async () => {
+    const u = await setup();
+    const chat = await linkTelegram(u.cookie, 7_100_000 + Math.floor(Math.random() * 1e6));
+    const rule = await makeRule(u, { dailyCap: 6, include: 'potoroos', mode: 'auto' });
+    await ingestItems(u.sourceId, [story('Potoroos 1')]);
+    const net = stubNet();
+    const menu = async () => {
+      await webhook({ message: { chat: { id: chat, type: 'private' }, from: { username: 'me' }, text: 'hi' } });
+      return botCalls(net, 'sendMessage').at(-1)!.body.text as string;
+    };
+    expect(await menu()).not.toMatch(/Next post|is off/);
+    expect((await runAutomation(env)).outcome).toBe('queued');
+    expect(await menu()).toMatch(/Next post around \d\d:\d\d\./);
+    await post(u.cookie, `/api/automations/${rule.id}/enabled`, { enabled: false });
+    expect(await menu()).toContain('Your automation is off');
+  });
+});
+
+describe('automation images make room', () => {
+  it('drops the oldest used image when full, never one still needed', async () => {
+    const u = await setup();
+    const ws = (await env.DB.prepare('SELECT workspace_id AS id FROM workspace_source WHERE id = ?').bind(u.wsSource).first<{ id: string }>())!.id;
+    const tag = crypto.randomUUID().slice(0, 8);
+    for (let i = 0; i < 15; i++) {
+      await env.DB.prepare("INSERT INTO media (id, workspace_id, kind, url, alt, auto, created_at) VALUES (?, ?, 'stock', 'https://p.example/a.png', '', 1, ?)").bind(`md_${tag}_${String(i).padStart(2, '0')}`, ws, Date.now() - 1_000_000 + i).run();
+    }
+    const d: any = await (await post(u.cookie, '/api/drafts', {})).json();
+    await env.DB.prepare("INSERT INTO post (id, workspace_id, draft_id, channel_id, platform, text, media_json, scheduled_at, next_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'telegram', 'x', ?, ?, ?, 'queued', 0, 0)")
+      .bind(`po_${tag}`, ws, d.id, u.channel.id, JSON.stringify([`md_${tag}_00`]), Date.now() + 1e7, Date.now() + 1e7).run();
+    const { roomForAutoImage } = await import('../src/routes/media');
+    expect(await roomForAutoImage(env, ws)).toBeNull();
+    const left = (await env.DB.prepare('SELECT id FROM media WHERE workspace_id = ? ORDER BY id').bind(ws).all<{ id: string }>()).results.map((r) => r.id.slice(-2));
+    expect(left).toHaveLength(14);
+    expect(left).toContain('00');
+    expect(left).not.toContain('01');
+  });
+});

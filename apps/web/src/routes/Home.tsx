@@ -1,9 +1,10 @@
-import { Bell, Check, ChevronRight, Route } from 'lucide-react';
+import { Bell, Check, ChevronRight, Clock, Power, Route } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { HelpTip } from '../components/HelpTip';
 import { InstallButton } from '../components/InstallButton';
-import { api, type AiKey, type AutomationRun, type PlatformAi, type QueuedPost, type TelegramStatus } from '../lib/api';
+import { api, type AiKey, type AutomationRun, type PlatformAi, type QueuedPost, type Rule, type TelegramStatus } from '../lib/api';
+import { clock } from '../lib/time';
 
 const WEEK = 7 * 86_400_000;
 
@@ -14,14 +15,15 @@ export function Home() {
   const [channels, setChannels] = useState(0);
   const [posts, setPosts] = useState<QueuedPost[]>([]);
   const [waiting, setWaiting] = useState(0);
-  const [rules, setRules] = useState(0);
+  const [ruleList, setRuleList] = useState<Rule[]>([]);
+  const rules = ruleList.length;
   const [telegram, setTelegram] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     void Promise.all([
       api<{ channels: unknown[] }>('/api/channels').then((r) => setChannels(r.channels.length)).catch(() => {}),
       api<{ posts: QueuedPost[] }>('/api/posts').then((r) => setPosts(r.posts)).catch(() => {}),
-      api<{ rules: unknown[]; runs: AutomationRun[] }>('/api/automations').then((r) => { setRules(r.rules.length); setWaiting(r.runs.filter((x) => x.status === 'awaiting').length); }).catch(() => {}),
+      api<{ rules: Rule[]; runs: AutomationRun[] }>('/api/automations').then((r) => { setRuleList(r.rules); setWaiting(r.runs.filter((x) => x.status === 'awaiting').length); }).catch(() => {}),
       api<{ keys: AiKey[] }>('/api/keys').then((r) => setKeys(r.keys)).catch(() => setKeys([])),
       api<PlatformAi>('/api/platform-ai').then((r) => setFreeAi(r.available)).catch(() => {}),
       api<{ sources: unknown[] }>('/api/sources').then((r) => setSources(r.sources.length)).catch(() => setSources(0)),
@@ -41,6 +43,9 @@ export function Home() {
   const done = steps.filter((s) => s.done).length;
   const allDone = loaded && done === steps.length;
   const week = Date.now() - WEEK;
+  // Why nothing arrives: every rule is off, or each one that is on has a wait before its next story.
+  const on = ruleList.filter((r) => r.enabled);
+  const next = on.length && on.every((r) => r.nextAt) ? on.reduce((a, b) => (a.nextAt! <= b.nextAt! ? a : b)) : null;
 
   return (
     <>
@@ -52,6 +57,12 @@ export function Home() {
       </div>
       {waiting > 0 && (
         <Link className="notice" to="/automations"><Bell aria-hidden /><span className="num">{waiting} {waiting === 1 ? 'draft needs' : 'drafts need'} you</span></Link>
+      )}
+      {rules > 0 && !on.length && (
+        <Link className="notice" to="/automations"><Power aria-hidden /><span>{ruleList.some((r) => r.pausedReason) ? 'Automation paused. See why' : 'Automation is off. Turn it on'}</span></Link>
+      )}
+      {next && (
+        <Link className="notice" to="/automations"><Clock aria-hidden /><span className="num">Next {next.mode === 'auto' ? 'post' : 'draft'} around {clock(next.nextAt!)}</span></Link>
       )}
       {allDone ? (
         <dl className="stats">

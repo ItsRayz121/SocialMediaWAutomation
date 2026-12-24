@@ -272,7 +272,7 @@ function AutomationFlow() {
         <h2>Timing and limits</h2>
         <ul>
           <li>A story usually reaches you within about an hour of being published: up to an hour to be fetched, then a few minutes to draft, plus about five more with an image.</li>
-          <li>Each rule drafts at most its <b>posts per day</b>: you pick the number, 1 to 50, counted over the last 24 hours. Stories past the limit wait; when there’s room, the newest one from the last 12 hours goes out. Telegram tells you once a day when the limit is hit.</li>
+          <li>Each rule drafts at most its <b>posts per day</b>: you pick the number, 1 to 50, counted over the last 24 hours and spread out (6 a day is one about every 4 hours). Other stories wait; at the next turn, the newest one from the last 12 hours goes out. <b>Post now</b> in the bot doesn’t wait. Telegram tells you once a day when the limit is hit.</li>
           <li>{SITE.name} free has a daily limit per workspace, reset at 00:00 UTC. When it’s used up, runs show “limit reached” and the rule keeps going the next day; it is never paused for that.</li>
           <li>Three drafting failures in a row (a broken key, a deleted prompt) pause the rule, with one message saying why.</li>
         </ul>

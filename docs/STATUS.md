@@ -245,6 +245,11 @@ Phase 8 (so far):
   - Automations: a story the free model couldn't write no longer uses one of the rule's posts per day. Priority share: the favoured group now gets the slot with pending and waiting stories before the other group (`claimNext`, one query instead of up to two).
   - Activity shows words for the two priority actions.
 
+- **Spread posts, pictures, "why is it quiet" (Dec 24).** No migration.
+  - Cause of "the bot sends nothing": one rule was off, the other had used its daily limit within an hour. Now a rule's posts are spread out: one per 24 h / posts per day (`gapOf`, `TICK.spread`, off in tests). The scan lets one story through per turn and holds the rest ("Waiting. Posts are spread over the day."); `claimNext` takes the newest held one when the gap has passed. Failed or dropped stories don't start a gap. Post now and Write it skip the gap, not the daily limit.
+  - Automation images: at 15 files the oldest ones whose posts are done make room (was: new posts went out without a picture for up to 3 days).
+  - `GET /api/automations` gives each rule `nextAt`; Home, Automations and the bot's menu say "off", "paused" or "next post around …".
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

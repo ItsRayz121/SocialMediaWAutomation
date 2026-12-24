@@ -20,11 +20,11 @@ import { appUrl, closeMessage, ensureWebhook, linkedChat, notify } from './teleg
 // under 50 even if Workers AI counted as outside. Holds and skips make no outside call (one Telegram note a day at most).
 const RULES_PER_TICK = 15;
 /**
- * Per-tick limits (tests set heavy and steps to 1 to step through one run at a time). heavy stays at 1 on the free plan:
+ * Per-tick limits (tests set heavy and steps to 1 to step through one run at a time, and turn spread off: see gapOf). heavy stays at 1 on the free plan:
  * a draft or image step measured ~40 ms CPU in production (2026-12-22) against a 10 ms limit that Cloudflare has so far
  * tolerated, and 3 per tick measured ~2.3× one locally. Raise to 3 on Workers Paid (30 s CPU) or after cutting CPU.
  */
-export const TICK = { heavy: 1, steps: 10 };
+export const TICK = { heavy: 1, steps: 10, spread: true };
 // Rows read per rule per scan. A full window moves the cursor only to its last row, so the rest is read next time.
 const SCAN_WINDOW = 200;
 const SCAN_EVERY_MS = 4 * 60_000;
@@ -40,6 +40,12 @@ const AUTO_RETRIES = 2;
 const WAITING = 'Waiting.';
 const WAIT_MS = 12 * 3_600_000;
 const DAY_MS = 86_400_000;
+const TURN = `${WAITING} Posts are spread over the day.`;
+
+/** A rule's posts are spread out: 6 a day means one about every 4 hours, so a busy hour can't use up the whole day. */
+const gapOf = (dailyCap: number) => (TICK.spread ? Math.floor(DAY_MS / dailyCap) : 0);
+/** Runs that count for that gap: a story that failed or was dropped sent nothing, so the next one needn't wait. */
+const SPACED = "status NOT IN ('failed', 'skipped')";
 
 export interface RuleRow {
   id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
@@ -73,6 +79,37 @@ const setRun = (env: Env, id: string, fields: Partial<Pick<RunRow, 'status' | 'r
     .bind(...keys.map((k) => fields[k] ?? null), now(), id);
 };
 
+// ---------- When the next post can come ----------
+
+/** When each of a workspace's rules that is on can write its next story by itself; null means as soon as one matches. */
+export async function nextTimes(env: Env, ws: string, rules: RuleRow[]): Promise<Map<string, number | null>> {
+  const t = now();
+  const { results } = await env.DB.prepare(
+    'SELECT rule_id, status, drafted_at FROM automation_run WHERE rule_id IN (SELECT id FROM rule WHERE workspace_id = ? AND enabled = 1) AND drafted_at > ? ORDER BY drafted_at DESC',
+  ).bind(ws, t - DAY_MS).all<Pick<RunRow, 'rule_id' | 'status'> & { drafted_at: number }>();
+  return new Map(rules.filter((r) => r.enabled).map((r) => {
+    const mine = results.filter((x) => x.rule_id === r.id);
+    const last = mine.find((x) => x.status !== 'failed' && x.status !== 'skipped')?.drafted_at;
+    let at = Math.max(t, last ? last + gapOf(r.daily_cap) : 0, mine.length >= r.daily_cap ? mine[r.daily_cap - 1]!.drafted_at + DAY_MS : 0);
+    if (r.mode === 'auto') at = nextAllowed(at, quietOf(r), r.tz);
+    return [r.id, at - t > 60_000 ? at : null];
+  }));
+}
+
+/** Why nothing arrives right now, in one line for the bot's menu. Empty when a post can come at any moment. */
+export async function quietReason(env: Env, ws: string): Promise<string> {
+  const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE workspace_id = ? ORDER BY updated_at DESC').bind(ws).all<RuleRow>();
+  if (!rules.length) return '';
+  const on = rules.filter((r) => r.enabled);
+  if (!on.length) {
+    const why = rules.find((r) => r.paused_reason)?.paused_reason;
+    return why ? `Your automation is paused: ${why}` : 'Your automation is off, so no posts arrive. Tap Open › Automations to turn it on.';
+  }
+  const times = await nextTimes(env, ws, on);
+  const next = on.map((r) => ({ r, at: times.get(r.id) ?? 0 })).sort((a, b) => a.at - b.at)[0]!;
+  return next.at ? `Next ${next.r.mode === 'auto' ? 'post' : 'draft'} around ${hhmm(localMinutes(next.at, next.r.tz))}. Tap Post now to get one sooner.` : '';
+}
+
 // ---------- Scan ----------
 
 interface Hit { id: string; title: string; summary: string; inc: string; exc: string; wsid: string; fetched_at: number }
@@ -102,20 +139,26 @@ export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<numbe
       .filter((h) => !only.size || only.has(h.wsid))
       .filter((h) => matchesKeywords(h, { include: JSON.parse(h.inc), exclude: JSON.parse(h.exc) }) && matchesKeywords(h, filter));
     // Drafted in the last 24 h, plus matches still waiting to be written.
-    const used = hits.length
-      ? (await env.DB.prepare("SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND (drafted_at > ? OR (drafted_at IS NULL AND status IN ('pending', 'drafting')))")
-        .bind(rule.id, t - DAY_MS).first<{ n: number }>())?.n ?? 0
-      : 0;
-    const room = Math.max(0, rule.daily_cap - used);
+    const now24 = hits.length
+      ? await env.DB.prepare(
+        `SELECT COUNT(*) AS n, SUM(drafted_at IS NULL) AS waiting, MAX(CASE WHEN ${SPACED} THEN drafted_at END) AS last
+         FROM automation_run WHERE rule_id = ? AND (drafted_at > ? OR (drafted_at IS NULL AND status IN ('pending', 'drafting')))`,
+      ).bind(rule.id, t - DAY_MS).first<{ n: number; waiting: number | null; last: number | null }>()
+      : null;
+    const used = now24?.n ?? 0;
+    // Spread out: one at a time, and only once the gap since the last one has passed.
+    const turn = !now24?.waiting && (now24?.last ?? 0) <= t - gapOf(rule.daily_cap) ? 1 : 0;
+    const room = Math.min(Math.max(0, rule.daily_cap - used), TICK.spread ? turn : Infinity);
     const held = hits.length - Math.min(room, hits.length); // hits run oldest first: the newest get the room
-    const capReason = `${WAITING} Daily limit of ${rule.daily_cap} reached.`;
+    const full = !TICK.spread || used >= rule.daily_cap;
+    const capReason = full ? `${WAITING} Daily limit of ${rule.daily_cap} reached.` : TURN;
     await env.DB.batch([
       ...hits.map((h, i) => env.DB.prepare(
         `INSERT OR IGNORE INTO automation_run (id, workspace_id, rule_id, item_id, item_title, status, reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(newId('ar'), rule.workspace_id, rule.id, h.id, h.title.slice(0, 200), i < held ? 'capped' : 'pending', i < held ? capReason : null, t, t)),
       env.DB.prepare('UPDATE rule SET last_scan_at = ? WHERE id = ?').bind(cursor, rule.id),
     ]);
-    if (held) await noteLimit(env, rule, t);
+    if (held && full) await noteLimit(env, rule, t);
     created += hits.length;
   }
   return created;
@@ -631,10 +674,11 @@ function claimNext(env: Env, t: number, seen: string[], first: boolean) {
            SELECT r.id, 1 AS held, ${priorityOf('r.workspace_id')} AS prio FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
            WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
              AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
+             ${TICK.spread ? `AND NOT EXISTS (SELECT 1 FROM automation_run g WHERE g.rule_id = r.rule_id AND g.${SPACED} AND g.drafted_at > ? - ${DAY_MS} / ru.daily_cap)` : ''}
            ORDER BY prio ${dir}, r.created_at DESC LIMIT 1)
        ) ORDER BY prio ${dir}, held LIMIT 1
      ) RETURNING *`,
-  ).bind(t, ...seen, t - WAIT_MS, ...seen, t - DAY_MS).first<RunRow>();
+  ).bind(t, ...seen, t - WAIT_MS, ...seen, t - DAY_MS, ...(TICK.spread ? [t] : [])).first<RunRow>();
 }
 
 /** Automation cron, every minute (its own trigger, so its own budget beside the publisher). */

@@ -9,7 +9,7 @@ import { SlopChip } from '../components/SlopMeter';
 import { TagInput } from '../components/TagInput';
 import { useToast } from '../components/Toast';
 import { api, type AutomationRun, type Channel, type MySource, type Prompt, type Rule, type TelegramStatus, type Voice } from '../lib/api';
-import { ago, keywords } from '../lib/time';
+import { ago, clock, keywords } from '../lib/time';
 
 const STATUS: Record<AutomationRun['status'], { label: string; tone: 'ok' | 'bad' | 'mid' }> = {
   pending: { label: 'Waiting', tone: 'mid' },
@@ -17,7 +17,7 @@ const STATUS: Record<AutomationRun['status'], { label: string; tone: 'ok' | 'bad
   awaiting: { label: 'Needs you', tone: 'mid' },
   queued: { label: 'Queued', tone: 'ok' },
   skipped: { label: 'Skipped', tone: 'mid' },
-  capped: { label: 'Daily limit', tone: 'mid' },
+  capped: { label: 'Held', tone: 'mid' },
   failed: { label: 'Failed', tone: 'bad' },
 };
 
@@ -137,6 +137,8 @@ export function Automations() {
                     <span className="num">{r.dailyCap}/day</span>
                     <span>{r.include.length ? r.include.slice(0, 3).join(', ') : 'Any item'}</span>
                   </div>
+                  {r.enabled && !!r.nextAt && <p className="small muted num">Next {r.mode === 'auto' ? 'post' : 'draft'} around {clock(r.nextAt)}</p>}
+                  {!r.enabled && !r.pausedReason && <p className="small muted">Off: nothing is written</p>}
                   {r.pausedReason && <p className="field-error">Paused: {r.pausedReason}</p>}
                 </button>
                 <label className="switch">
@@ -302,7 +304,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       </div>
 
       <div className="grid-2">
-        <Field label="Posts per day" hint="You choose: 1 to 50" help="The most this rule writes in 24 hours. Stories past it wait, and the newest goes out when there’s room. Each post uses your AI quota: Quilark free covers 25 a day for all your rules together, and Unslop uses one more each. Add your own key for more.">
+        <Field label="Posts per day" hint="You choose: 1 to 50" help="The most this rule writes in 24 hours, spread out: 6 a day is one about every 4 hours. Other stories wait, and the newest goes out next. Each post uses your AI quota: Quilark free covers 25 a day for all your rules together, and Unslop uses one more each. Add your own key for more.">
           <input className="input num" name="dailyCap" type="number" min={1} max={50} defaultValue={rule?.dailyCap} placeholder="e.g. 10" inputMode="numeric" required />
         </Field>
         {mode === 'auto' && (

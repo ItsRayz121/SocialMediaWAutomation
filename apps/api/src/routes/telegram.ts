@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { chatText, menuKeyboard, MENU_ACTIONS, parseCallback, POST_ACTIONS, parseStart, tgCall, verifyInitData } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
-import { approveRun, postNow, regenerateRun, runText, skipRun, unslopRun, type Decision } from '../data/automation';
+import { approveRun, postNow, quietReason, regenerateRun, runText, skipRun, unslopRun, type Decision } from '../data/automation';
 import { rewritePost } from '../data/inbox-post';
 import { resendLatest, retryPost } from '../data/queue';
 import { allow } from '../data/rate-limit';
@@ -107,7 +107,9 @@ async function sendMenu(env: Env, chatId: string, lead = HELP) {
   ).bind(chatId).first<{ links: number; waiting: number }>();
   const n = row?.waiting ?? 0;
   const state = !row?.links ? ((await findTelegramUser(env, chatId)).userId ? 'Messages are off. Send /start to turn them back on.' : NOT_LINKED) : n ? `${n} ${n === 1 ? 'draft needs' : 'drafts need'} you.` : 'Nothing needs you right now.';
-  return reply(env, chatId, `${lead}\n\n${state}`, true);
+  const { results: spaces } = await env.DB.prepare('SELECT workspace_id FROM tg_link WHERE chat_id = ? LIMIT 2').bind(chatId).all<{ workspace_id: string }>();
+  const quiet = spaces.length === 1 ? await quietReason(env, spaces[0]!.workspace_id) : '';
+  return reply(env, chatId, [`${lead}\n\n${state}`, quiet].filter(Boolean).join('\n'), true);
 }
 
 /** "sam@example.com" → "sa•••@example.com": enough to notice a link to someone else's account. */

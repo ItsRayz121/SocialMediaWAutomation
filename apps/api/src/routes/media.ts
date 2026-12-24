@@ -175,11 +175,20 @@ export async function makeHeadlineCard(env: Env, ws: string, title: string, page
 const MAX_AUTO_FILES = 15;
 const AUTO_KEEP_MS = 3 * 86_400_000;
 
+/** Full: the oldest automation images whose posts are done make room, so a new post doesn't go out without its picture. */
+export async function roomForAutoImage(env: Env, ws: string): Promise<string | null> {
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM media WHERE workspace_id = ? AND auto = 1').bind(ws).first<{ n: number }>();
+  const over = (n?.n ?? 0) - MAX_AUTO_FILES + 1;
+  if (over <= 0) return null;
+  const { results } = await env.DB.prepare(
+    `DELETE FROM media WHERE id IN (SELECT id FROM media WHERE workspace_id = ? AND auto = 1 AND id NOT IN (${AUTO_IN_USE}) ORDER BY created_at LIMIT ?) RETURNING id`,
+  ).bind(ws, over).all();
+  return results.length < over ? `${MAX_AUTO_FILES} automation images are still waiting to be posted.` : null;
+}
+
 async function checkQuota(env: Env, ws: string, adding: number, auto = false): Promise<string | null> {
-  if (auto) {
-    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM media WHERE workspace_id = ? AND auto = 1').bind(ws).first<{ n: number }>();
-    if ((n?.n ?? 0) >= MAX_AUTO_FILES) return `Automations have ${MAX_AUTO_FILES} images waiting. Older ones go after 3 days.`;
-  }
+  const full = auto ? await roomForAutoImage(env, ws) : null;
+  if (full) return full;
   // Studio's library: automation images don't count toward its file limit.
   const mine = await env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM media WHERE workspace_id = ? AND auto = 0').bind(ws).first<{ n: number; b: number }>();
   if (!auto && (mine?.n ?? 0) >= MAX_FILES) return `Limit is ${MAX_FILES} images. Delete old ones.`;
@@ -328,21 +337,20 @@ media.delete('/media/:id', async (c) => {
   return res.meta.changes ? c.body(null, 204) : c.json({ error: 'Not found' }, 404);
 });
 
-/** Files older than 30 days go, unless a scheduled post still needs them. */
-/** Automation images go after 3 days unless a queued post or a draft waiting for approval still uses them. */
-export async function pruneAutoMedia(env: Env) {
-  await env.DB.prepare(
-    `DELETE FROM media WHERE auto = 1 AND created_at < ? AND id NOT IN (
-       SELECT m.id FROM media m JOIN post p ON p.workspace_id = m.workspace_id AND p.status IN ('queued', 'sending') AND instr(p.media_json, m.id) > 0
+/** Automation images still needed: a queued post, or a draft being made or waiting for approval, uses them. */
+const AUTO_IN_USE = `SELECT m.id FROM media m JOIN post p ON p.workspace_id = m.workspace_id AND p.status IN ('queued', 'sending') AND instr(p.media_json, m.id) > 0
        WHERE m.auto = 1
        UNION
        SELECT m.id FROM media m JOIN automation_run r ON r.workspace_id = m.workspace_id AND r.status IN ('pending', 'drafting', 'awaiting')
          JOIN draft d ON d.id = r.draft_id AND instr(d.media_json, m.id) > 0
-       WHERE m.auto = 1
-     )`,
-  ).bind(now() - AUTO_KEEP_MS).run();
+       WHERE m.auto = 1`;
+
+/** Automation images go after 3 days unless something still needs them. */
+export async function pruneAutoMedia(env: Env) {
+  await env.DB.prepare(`DELETE FROM media WHERE auto = 1 AND created_at < ? AND id NOT IN (${AUTO_IN_USE})`).bind(now() - AUTO_KEEP_MS).run();
 }
 
+/** Files older than 30 days go, unless a scheduled post still needs them. */
 export async function pruneOldMedia(env: Env) {
   const cutoff = now() - 30 * 86_400_000;
   await env.DB.prepare(

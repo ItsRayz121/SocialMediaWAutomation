@@ -12,4 +12,11 @@ export function ago(ms: number | null | undefined, now = Date.now()): string {
   return new Date(ms).toLocaleDateString();
 }
 
+/** "3:22 PM", with the day in front when it isn't today. */
+export function clock(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
+}
+
 export const keywords = (s: string) => s.split(',').map((w) => w.trim()).filter(Boolean);

@@ -42,7 +42,7 @@ activity.get('/activity', async (c) => {
       const rule = r.rule ?? 'A removed rule';
       const title = r.item_title?.slice(0, 120);
       if (r.status === 'failed') return { id: r.id, at: r.at, kind: 'run', tone: 'bad', text: `${rule}: drafting failed`, detail: r.reason?.slice(0, 200) ?? title };
-      if (r.status === 'capped') return { id: r.id, at: r.at, kind: 'run', tone: 'info', text: `${rule}: limit reached`, detail: r.reason?.slice(0, 200) };
+      if (r.status === 'capped') return { id: r.id, at: r.at, kind: 'run', tone: 'info', text: `${rule}: ${r.reason?.startsWith('Waiting. Posts') ? 'story waits its turn' : 'limit reached'}`, detail: r.reason?.slice(0, 200) };
       return { id: r.id, at: r.at, kind: 'run', tone: 'ok', text: `${rule}: ${r.status === 'awaiting' ? 'draft waiting for you' : 'queued to post'}`, ...(title && { detail: title }) };
     }),
   ].sort((a, b) => b.at - a.at).slice(0, LIMIT);
