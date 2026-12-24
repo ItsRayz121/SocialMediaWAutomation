@@ -54,5 +54,8 @@ export async function setPriorityShare(env: Env, share: number) {
  */
 export const priorityFirst = (share: number, t: number) => (Math.floor(t / 60_000) * 37) % 100 < share;
 
+/** SQL for a row's workspace priority (1 or 0). */
+export const priorityOf = (wsCol: string) => `(SELECT priority FROM workspace WHERE workspace.id = ${wsCol})`;
+
 /** ORDER BY term: priority workspaces first, or last. */
-export const priorityOrder = (wsCol: string, first: boolean) => `(SELECT priority FROM workspace WHERE workspace.id = ${wsCol}) ${first ? 'DESC' : 'ASC'}`;
+export const priorityOrder = (wsCol: string, first: boolean) => `${priorityOf(wsCol)} ${first ? 'DESC' : 'ASC'}`;

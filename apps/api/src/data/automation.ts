@@ -7,7 +7,7 @@ import { newId, now } from '../ids';
 import { getStyle, resolvePrompt } from '../routes/studio';
 import { getVoice } from '../routes/voices';
 import { AUTO_IMAGE_STYLE, makeAiImage, makeHeadlineCard, makeSiteImage } from '../routes/media';
-import { getPriorityShare, priorityFirst, priorityOrder } from './admin';
+import { getPriorityShare, priorityFirst, priorityOf } from './admin';
 import { loadChain, loadChains } from './chains';
 import { recordUsage } from './usage';
 import { isFreeLimit } from './platform-ai';
@@ -78,7 +78,7 @@ const setRun = (env: Env, id: string, fields: Partial<Pick<RunRow, 'status' | 'r
 interface Hit { id: string; title: string; summary: string; inc: string; exc: string; wsid: string; fetched_at: number }
 
 /** Turns new items into runs for the rules due a scan. Matches past the rule's daily limit are held right here, so they
- * never take a tick: the newest that fit become pending, the rest wait (claimWaiting picks them up when there's room). */
+ * never take a tick: the newest that fit become pending, the rest wait (claimNext picks them up when there's room). */
 export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<number> {
   const t = now();
   const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE enabled = 1 AND last_scan_at < ? ORDER BY (SELECT priority FROM workspace WHERE workspace.id = rule.workspace_id) DESC, last_scan_at LIMIT ?')
@@ -255,7 +255,8 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<Decided | 'ca
     const fails = e instanceof ProviderError && e.failures?.length ? e.failures.map((f) => f.error) : [reason];
     if (fails.every(isFreeLimit)) {
       const why = fails.find((f) => !f.includes('They reset')) ? 'Quilark free is busy or paused right now. It tries again with the next item, or add your own key.' : 'Quilark free’s daily drafts are used. Resets at 00:00 UTC, or add your own key.';
-      await setRun(env, claimed.id, { status: 'capped', reason: why }).run();
+      // Nothing was written, so it doesn't use up one of the rule's posts for the day.
+      await setRun(env, claimed.id, { status: 'capped', reason: why, drafted_at: null }).run();
       return 'capped';
     }
     await setRun(env, claimed.id, { status: 'failed', reason }).run();
@@ -612,25 +613,28 @@ export const AUTOMATION_CRON = '0-59 * * * *';
 
 const notSeen = (seen: string[], col: string) => (seen.length ? `AND ${col} NOT IN (${seen.map(() => '?').join(',')})` : '');
 
-/** The oldest pending run not already handled this tick; priority workspaces first or last (see priorityFirst). */
-function claimPending(env: Env, t: number, seen: string[], first: boolean) {
+/**
+ * The next run to work on, not already handled this tick. The group whose minute it is (see priorityFirst) goes first
+ * with all its work: its oldest pending run, else its newest story held by a daily limit that has room again. Only when
+ * it has neither does the other group get the slot.
+ */
+function claimNext(env: Env, t: number, seen: string[], first: boolean) {
+  const dir = first ? 'DESC' : 'ASC';
   return env.DB.prepare(
     `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
-       SELECT id FROM automation_run WHERE status = 'pending' ${notSeen(seen, 'id')} ORDER BY ${priorityOrder('automation_run.workspace_id', first)}, created_at LIMIT 1
+       SELECT id FROM (
+         SELECT * FROM (
+           SELECT p.id, 0 AS held, ${priorityOf('p.workspace_id')} AS prio FROM automation_run p
+           WHERE p.status = 'pending' ${notSeen(seen, 'p.id')} ORDER BY prio ${dir}, p.created_at LIMIT 1)
+         UNION ALL
+         SELECT * FROM (
+           SELECT r.id, 1 AS held, ${priorityOf('r.workspace_id')} AS prio FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
+           WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
+             AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
+           ORDER BY prio ${dir}, r.created_at DESC LIMIT 1)
+       ) ORDER BY prio ${dir}, held LIMIT 1
      ) RETURNING *`,
-  ).bind(t, ...seen).first<RunRow>();
-}
-
-/** Nothing new to write: the newest story held by a daily limit that has room again; priority order as claimPending. */
-function claimWaiting(env: Env, t: number, seen: string[], first: boolean) {
-  return env.DB.prepare(
-    `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
-       SELECT r.id FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
-       WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
-         AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
-       ORDER BY ${priorityOrder('r.workspace_id', first)}, r.created_at DESC LIMIT 1
-     ) RETURNING *`,
-  ).bind(t, t - WAIT_MS, ...seen, t - DAY_MS).first<RunRow>();
+  ).bind(t, ...seen, t - WAIT_MS, ...seen, t - DAY_MS).first<RunRow>();
 }
 
 /** Automation cron, every minute (its own trigger, so its own budget beside the publisher). */
@@ -659,7 +663,7 @@ export async function runAutomation(env: Env) {
   let heavy = 0;
   const first = priorityFirst(await getPriorityShare(env), t);
   for (let step = 0; step < TICK.steps && heavy < TICK.heavy; step++) {
-    const claimed = await claimPending(env, t, seen, first) ?? await claimWaiting(env, t, seen, first);
+    const claimed = await claimNext(env, t, seen, first);
     if (!claimed) break;
     seen.push(claimed.id);
     const outcome = await draftRun(env, claimed);

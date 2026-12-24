@@ -1,6 +1,6 @@
 import type { Env } from '../env';
 import { now } from '../ids';
-import { allow, refund } from './rate-limit';
+import { refund, takeSlot } from './rate-limit';
 
 /**
  * One X read token the admin sets, shared by everyone who reads X accounts (so a user just adds handles, no token of
@@ -38,6 +38,12 @@ export async function setSharedXRead(
   ).bind(XREAD_PLATFORM, v.ciphertext, v.masked, v.enabled ? 1 : 0, v.wsDailyCap, v.dailyCap, now()).run();
 }
 
+/** A new or switched-on token: accounts that failed on the old one are checked within the hour, not after the 6-hour wait. */
+export async function wakeSharedXSources(env: Env): Promise<void> {
+  await env.DB.prepare('UPDATE source SET fail_count = 0 WHERE owner_workspace_id IS NOT NULL AND api = ? AND secret_ciphertext IS NULL AND fail_count > 0')
+    .bind('x').run();
+}
+
 export async function deleteSharedXRead(env: Env): Promise<void> {
   await env.DB.prepare('DELETE FROM platform_app WHERE platform = ?').bind(XREAD_PLATFORM).run();
 }
@@ -51,7 +57,8 @@ export async function sharedReadsToday(env: Env): Promise<number> {
 
 /**
  * Takes one read from both daily caps before a billable X call through the shared token. Returns a function that hands
- * both back when the call then fails (X doesn't bill a read that returned nothing), or a reason when a cap is reached.
+ * both back when X answered with nothing it bills (an error, or no posts), or a reason when a cap is reached. When no
+ * answer arrived X may have billed it, so the slot stays used.
  */
 export async function takeReadQuota(
   env: Env,
@@ -60,10 +67,10 @@ export async function takeReadQuota(
 ): Promise<{ ok: true; refund: () => Promise<void> } | { ok: false; error: string }> {
   const wsBucket = `xread:${ws}`;
   const allBucket = 'xread:all';
-  if (!(await allow(env, wsBucket, shared.wsDailyCap, DAY))) {
+  if (!(await takeSlot(env, wsBucket, shared.wsDailyCap, DAY))) {
     return { ok: false, error: `You've used today's ${shared.wsDailyCap} X reads through Quilark. More X posts arrive after 00:00 UTC, or add your own X token in Edit.` };
   }
-  if (!(await allow(env, allBucket, shared.dailyCap, DAY))) {
+  if (!(await takeSlot(env, allBucket, shared.dailyCap, DAY))) {
     await refund(env, wsBucket, DAY);
     return { ok: false, error: 'Quilark has reached today\u2019s shared X reading limit. More X posts arrive after 00:00 UTC, or add your own X token in Edit.' };
   }

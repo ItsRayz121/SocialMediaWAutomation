@@ -33,6 +33,10 @@ export interface FetchResult {
   etag?: string;
   lastModified?: string;
   notModified?: boolean;
+  /** Nothing was asked (shared X reading is off or used up): shown on the source, but not one of its failures. */
+  skipped?: boolean;
+  /** X answered without anything it bills for. */
+  unbilled?: boolean;
   items: FeedItem[];
 }
 
@@ -62,8 +66,8 @@ export async function recordResult(env: Env, sourceId: string, r: FetchResult): 
   const health = r.ok
     ? env.DB.prepare('UPDATE source SET last_fetched_at = ?, last_ok = 1, last_error = NULL, fail_count = 0, etag = COALESCE(?, etag), last_modified = COALESCE(?, last_modified) WHERE id = ?')
         .bind(t, r.etag ?? null, r.lastModified ?? null, sourceId)
-    : env.DB.prepare('UPDATE source SET last_fetched_at = ?, last_ok = 0, last_error = ?, fail_count = fail_count + 1 WHERE id = ?')
-        .bind(t, clip(r.error ?? 'Fetch failed', 200), sourceId);
+    : env.DB.prepare('UPDATE source SET last_fetched_at = ?, last_ok = 0, last_error = ?, fail_count = fail_count + ? WHERE id = ?')
+        .bind(t, clip(r.error ?? 'Fetch failed', 200), r.skipped ? 0 : 1, sourceId);
   const items = r.ok ? r.items.map(cleanItem).filter((i): i is FeedItem => !!i).slice(0, MAX_ITEMS) : [];
   const inserts = await Promise.all(items.map(async (i) => {
     const published = i.publishedAt;
@@ -107,8 +111,7 @@ export async function fillFeedGap(env: Env): Promise<number> {
 /** Worker-side fetch of one source (refresh button, keyed APIs). */
 export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Promise<FetchResult> {
   let secret: string | undefined;
-  // Set when this X read drew on the shared token's daily caps: handed back if the read then returns nothing (X
-  // doesn't bill a read with no posts), so only billable reads keep a slot.
+  // Set when this X read drew on the shared token's daily caps: handed back when X answered with nothing it bills.
   let releaseRead: (() => Promise<void>) | null = null;
   try {
     if (s.kind === 'api' && isXProvider(s.api)) {
@@ -118,14 +121,14 @@ export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Pr
       } else {
         // No own token: read through the admin's shared token, inside its daily caps.
         const shared = await sharedXReadRow(env);
-        if (!shared?.enabled) return { ok: false, error: 'Shared X reading is off. Add your own X token in Edit.', items: [] };
-        const q = await takeReadQuota(env, s.owner_workspace_id!, shared);
-        if (!q.ok) return { ok: false, error: q.error, items: [] };
-        releaseRead = q.refund;
+        if (!shared?.enabled) return { ok: false, skipped: true, error: 'Shared X reading is off. Add your own X token in Edit.', items: [] };
         secret = await unseal(env, shared.ciphertext);
+        const q = await takeReadQuota(env, s.owner_workspace_id!, shared);
+        if (!q.ok) return { ok: false, skipped: true, error: q.error, items: [] };
+        releaseRead = q.refund;
       }
       const r = await fetchX(s, s.api, secret);
-      if (!r.ok && releaseRead) await releaseRead();
+      if (r.unbilled && releaseRead) await releaseRead();
       return r;
     }
     if (s.kind === 'api') {
@@ -148,8 +151,9 @@ export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Pr
     const items = s.kind === 'sitemap' ? parseSitemap(res.body) : parseFeed(res.body).items;
     return { ok: true, items, etag: res.etag, lastModified: res.lastModified };
   } catch (e) {
-    if (releaseRead) await releaseRead(); // a thrown read didn't bill either
-    const xMsg = s.kind === 'api' && isXProvider(s.api) ? xFetchError(e) : null;
+    // An error status from X isn't billed. A timeout or a cut-off answer may be, so it keeps its slot.
+    if (releaseRead && e instanceof FetchError && e.status) await releaseRead();
+    const xMsg = s.kind === 'api' && isXProvider(s.api) ? xFetchError(e, !s.secret_ciphertext) : null;
     const msg = xMsg ? xMsg : e instanceof FetchError ? e.message : e instanceof FeedParseError ? 'This address no longer returns a feed.' : 'Fetch failed.';
     return { ok: false, error: secret ? redact(msg, [secret]) : msg, items: [] };
   }
@@ -177,18 +181,19 @@ async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise
       if (!(e instanceof FetchError) || e.status !== 400 || i === tries.length - 1) throw e;
     }
   }
-  let json: unknown;
+  let json: any;
   try {
     json = JSON.parse(res.body);
   } catch {
     return { ok: false, error: 'X sent something unexpected.', items: [] };
   }
   const { items, newestId, error } = parseXTimeline(provider, json, xHandle(s));
-  if (error) return { ok: false, error, items: [] };
-  return { ok: true, items, etag: newestId ?? undefined };
+  const unbilled = !(Array.isArray(json?.data) && json.data.length);
+  if (error) return { ok: false, error, unbilled, items: [] };
+  return { ok: true, items, unbilled, etag: newestId ?? undefined };
 }
 
 /** FetchError text for X sources: plain words instead of "The site answered 401." */
-export function xFetchError(e: unknown): string | null {
-  return e instanceof FetchError && e.status ? xErrorMessage(e.status) : null;
+function xFetchError(e: unknown, shared: boolean): string | null {
+  return e instanceof FetchError && e.status ? xErrorMessage(e.status, shared) : null;
 }

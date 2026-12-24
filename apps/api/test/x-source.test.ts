@@ -241,3 +241,93 @@ describe('X account sources', () => {
     expect(tl[2]!.url.searchParams.has('expansions')).toBe(true);
   });
 });
+
+describe('shared X reading: caps, failures and limits', () => {
+  const id = '1866000000000000000';
+  const refresh = async (cookie: string, wsId: string): Promise<any> => (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+  const row = (wsId: string) => env.DB.prepare('SELECT s.fail_count, s.owner_workspace_id AS ws, s.last_error FROM source s JOIN workspace_source w ON w.source_id = s.id WHERE w.id = ?').bind(wsId).first<{ fail_count: number; ws: string; last_error: string | null }>();
+  const used = async (bucket: string) => (await env.DB.prepare('SELECT count FROM rate_limit WHERE bucket = ?').bind(`xread:${bucket}`).first<{ count: number }>())?.count ?? 0;
+  async function sharedAlice(token: string) {
+    const { cookie } = await signUp();
+    await setShared(token);
+    stubX();
+    const wsId = ((await (await addX(cookie, { handles: 'alice', useShared: true })).json()) as any).added[0].id as string;
+    return { cookie, wsId, ws: (await row(wsId))!.ws };
+  }
+
+  it('only answers X bills use a read', async () => {
+    const { cookie, wsId, ws } = await sharedAlice('shared-tok-10');
+    expect(await used(ws)).toBe(1); // the lookup
+    await addX(cookie, { handles: 'ghost', useShared: true });
+    await refresh(cookie, wsId); // no new posts
+    stubX({ timeline: () => json({ title: 'Unavailable' }, 503) });
+    await refresh(cookie, wsId);
+    expect(await used(ws)).toBe(1);
+    stubX({ timeline: () => json({ data: [{ id, text: 'Hi' }], meta: { newest_id: id } }) });
+    await refresh(cookie, wsId);
+    expect(await used(ws)).toBe(2);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('timeout'); })); // X may have billed this one
+    await refresh(cookie, wsId);
+    expect(await used(ws)).toBe(3);
+  });
+
+  it('a used-up cap or switched-off reading is no failure, and refused reads are not counted', async () => {
+    const { cookie, wsId, ws } = await sharedAlice('shared-tok-11');
+    await setShared('shared-tok-11', { wsDailyCap: 1 });
+    for (let i = 0; i < 2; i++) expect((await refresh(cookie, wsId)).error).toMatch(/00:00/);
+    expect(await used(ws)).toBe(1);
+    await setShared('shared-tok-11', { dailyCap: 0 });
+    const all = await used('all');
+    expect((await refresh(cookie, wsId)).error).toMatch(/shared X reading limit/);
+    expect(await used('all')).toBe(all);
+    expect(await used(ws)).toBe(1);
+    await setShared('shared-tok-11', { enabled: false });
+    expect((await refresh(cookie, wsId)).error).toMatch(/off/);
+    expect(await row(wsId)).toMatchObject({ fail_count: 0, last_error: expect.stringMatching(/off/) });
+  });
+
+  it('never tells a shared user to fix a token or credits they do not have', async () => {
+    const { cookie, wsId } = await sharedAlice('shared-tok-12');
+    for (const status of [401, 402, 403]) {
+      stubX({ timeline: () => json({ title: 'No' }, status) });
+      expect((await refresh(cookie, wsId)).error).toMatch(/Quilark.s X reading isn.t working/);
+    }
+    expect((await row(wsId))!.fail_count).toBe(3);
+    const { wakeSharedXSources } = await import('../src/data/xread');
+    await wakeSharedXSources(env);
+    expect((await row(wsId))!.fail_count).toBe(0);
+  });
+
+  it('looks nobody up when the workspace is full, and adds only as many as fit', async () => {
+    const { cookie, wsId, ws } = await sharedAlice('shared-tok-13');
+    const fill = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        const sid = `src_fill_${crypto.randomUUID()}`;
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO source (id, url, kind, title, owner_workspace_id, created_at) VALUES (?, ?, 'rss', 'x', ?, 0)").bind(sid, `https://f.example/${sid}`, ws),
+          env.DB.prepare("INSERT INTO workspace_source (id, workspace_id, source_id, label, include_json, exclude_json, created_at) VALUES (?, ?, ?, 'x', '[]', '[]', 0)").bind(`ws_${sid}`, ws, sid),
+        ]);
+      }
+    };
+    expect(wsId).toBeTruthy();
+    await fill(48); // 49 of 50
+    let seen = stubX();
+    const r: any = await (await addX(cookie, { handles: 'bob carol', useShared: true })).json();
+    expect(r.added).toHaveLength(1);
+    expect(r.notDone).toEqual(['carol']);
+    expect(seen).toHaveLength(1);
+    seen = stubX();
+    const full = await addX(cookie, { handles: 'dave', useShared: true });
+    expect(full.status).toBe(400);
+    expect(((await full.json()) as any).error).toMatch(/Limit is 50/);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('does not claim a token was saved when there is no X account to save it on', async () => {
+    const { cookie } = await signUp();
+    stubX();
+    const error = ((await (await addX(cookie, { handles: 'ghost', apiKey: 'tok' })).json()) as any).error;
+    expect(error).toMatch(/No X account found/);
+    expect(error).not.toMatch(/saved/);
+  });
+});

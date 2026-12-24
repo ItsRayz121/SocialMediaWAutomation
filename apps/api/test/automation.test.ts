@@ -565,6 +565,31 @@ describe('priority', () => {
   });
 });
 
+describe('priority share across waiting stories', () => {
+  it.each([[0, 'A'], [100, 'B']] as const)('at %i%%, group %s gets the slot with all its work', async (share, winner) => {
+    const tag = `numbats${share}`;
+    const a = await setup();
+    const b = await setup();
+    const rules = { A: await makeRule(a, { include: tag }), B: await makeRule(b, { include: tag }) };
+    await ingestItems(a.sourceId, [story(`${tag} one`)]);
+    await scanRules(env);
+    const setPriority = (n: number) => env.DB.prepare('UPDATE workspace SET priority = ? WHERE owner_id = (SELECT id FROM "user" WHERE email = ?)').bind(n, b.email).run();
+    await setPriority(1);
+    await setPriorityShare(env, share);
+    // The favoured user's only story was held by a daily limit that has room again; the other user's is pending.
+    await env.DB.prepare("UPDATE automation_run SET status = 'capped', reason = 'Waiting. Daily limit of 5 reached.' WHERE rule_id = ?").bind(rules[winner].id).run();
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    const status = async (id: string) => (await env.DB.prepare('SELECT status FROM automation_run WHERE rule_id = ?').bind(id).first<{ status: string }>())!.status;
+    expect(await status(rules[winner].id)).toBe('awaiting');
+    expect(await status(rules[winner === 'A' ? 'B' : 'A'].id)).toBe('pending');
+    // Nothing left for the favoured group: the slot goes to the other one.
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    await setPriority(0);
+    await setPriorityShare(env, 80);
+  });
+});
+
 describe('several runs per tick', () => {
   afterEach(() => { Object.assign(TICK, { heavy: 1, steps: 1 }); });
 
@@ -612,6 +637,18 @@ describe('free model limit in automations', () => {
     const r: any = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).rules.find((x: any) => x.id === rule.id);
     expect(r.enabled).toBe(true);
   });
+  it('a story the free model could not write does not use up the daily limit', async () => {
+    const u = await setup();
+    await makeRule(u, { dailyCap: 1 });
+    await ingestItems(u.sourceId, [story('Robots x')]);
+    stubNet({ aiStatus: 503, aiMsg: 'The free model is busy or has used today’s allowance. Try again later, or add your own key in AI keys.' });
+    expect((await runAutomation(env)).outcome).toBe('capped');
+    await ingestItems(u.sourceId, [story('Robots y')]);
+    await env.DB.prepare('UPDATE rule SET last_scan_at = last_scan_at - 600000').run();
+    stubNet();
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+  });
+
   it('treats the shared allowance being used or the admin pause the same way', async () => {
     const u = await setup();
     const rule = await makeRule(u, { dailyCap: 10 });
@@ -788,7 +825,8 @@ describe('review fixes', () => {
     const run = ((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs.find((r: any) => r.draftId);
     await call(`/api/drafts/${run.draftId}`, { method: 'DELETE', cookie: u.cookie });
     expect((await post(u.cookie, `/api/automations/runs/${run.id}/approve`)).status).toBe(400);
-    expect(((await (await call('/api/automations', { cookie: u.cookie })).json()) as any).runs.find((r: any) => r.id === run.id).status).toBe('skipped');
+    // Read directly: the list shows 60 runs, and earlier tests' stories share this feed.
+    expect((await env.DB.prepare('SELECT status FROM automation_run WHERE id = ?').bind(run.id).first<{ status: string }>())!.status).toBe('skipped');
   });
 
   it('puts a run back in Needs you when a rewrite fails', async () => {

@@ -7,7 +7,7 @@ import { redirectUri, sharedAppRow } from '../data/oauth';
 import { PLATFORM_LIMITS } from '../data/platform-ai';
 import { isPlan, PLANS } from '../data/plan';
 import { seal } from '../data/vault';
-import { deleteSharedXRead, setSharedXRead, sharedReadsToday, sharedXReadRow } from '../data/xread';
+import { deleteSharedXRead, setSharedXRead, sharedReadsToday, sharedXReadRow, wakeSharedXSources } from '../data/xread';
 import { now } from '../ids';
 import { alertsToday, cloudflareUsage, cronTimes, FREE_LIMITS, usageReady } from '../data/health';
 
@@ -153,6 +153,7 @@ admin.put('/xread', async (c) => {
   const ciphertext = given ? await seal(c.env, given) : existing!.ciphertext;
   const masked = given ? maskSecret(given) : existing!.masked;
   await setSharedXRead(c.env, { ciphertext, masked, enabled, wsDailyCap, dailyCap });
+  if (enabled && (given || !existing?.enabled)) await wakeSharedXSources(c.env);
   await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.save', enabled ? 'on' : 'off').run();
   return c.json({ ok: true });
 });

@@ -14,6 +14,16 @@ export async function allow(env: Env, bucket: string, limit: number, windowMs: n
   return (row?.count ?? 1) <= limit;
 }
 
+/**
+ * `allow` for a daily cap someone can see and raise: a refused call isn't counted, so the counter shows real use and a
+ * raised cap has room at once.
+ */
+export async function takeSlot(env: Env, bucket: string, limit: number, windowMs: number): Promise<boolean> {
+  if (await allow(env, bucket, limit, windowMs)) return true;
+  await refund(env, bucket, windowMs);
+  return false;
+}
+
 /** Hands back one call taken by `allow` in the same window, e.g. when the work it guarded failed before costing anything. */
 export async function refund(env: Env, bucket: string, windowMs: number): Promise<void> {
   const t = Date.now();

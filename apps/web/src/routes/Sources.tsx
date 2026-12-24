@@ -255,19 +255,23 @@ function KeywordFields({ include = [], exclude = [], query, titles }: { include?
 function useSubmit(fn: (f: Record<string, string>) => Promise<void>) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  /** `extra` adds what a button other than Save means, on top of the form's fields. */
+  const run = async (form: HTMLFormElement, extra: Record<string, string> = {}) => {
     setBusy(true);
     setError('');
     try {
-      await fn(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>);
+      await fn({ ...(Object.fromEntries(new FormData(form)) as Record<string, string>), ...extra });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save.');
     } finally {
       setBusy(false);
     }
   };
-  return { error, busy, onSubmit };
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return run(e.currentTarget);
+  };
+  return { error, busy, onSubmit, run };
 }
 
 function Connect({ src, onDone }: { src: CatalogSource; onDone: () => void }) {
@@ -354,14 +358,10 @@ function AddUrl({ onDone }: { onDone: () => void }) {
 function Edit({ s, xShared, onDone }: { s: MySource; xShared: boolean; onDone: () => void }) {
   const [enabled, setEnabled] = useState(s.enabled);
   const isX = isXProvider(s.api);
-  const { error, busy, onSubmit } = useSubmit(async (f) => {
-    await api(`/api/sources/${s.id}`, { method: 'PATCH', json: { label: f.label, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), enabled, ...(f.apiKey ? { apiKey: f.apiKey } : {}) } });
+  const { error, busy, onSubmit, run } = useSubmit(async (f) => {
+    await api(`/api/sources/${s.id}`, { method: 'PATCH', json: { label: f.label, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), enabled, ...(f.useShared ? { useShared: true } : f.apiKey ? { apiKey: f.apiKey } : {}) } });
     onDone();
   });
-  async function useShared() {
-    await api(`/api/sources/${s.id}`, { method: 'PATCH', json: { useShared: true } });
-    onDone();
-  }
   return (
     <form className="stack" onSubmit={onSubmit}>
       <Field label="Name"><input className="input" name="label" defaultValue={s.label} maxLength={80} required /></Field>
@@ -373,7 +373,7 @@ function Edit({ s, xShared, onDone }: { s: MySource; xShared: boolean; onDone: (
             <input className="input" name="apiKey" type="password" placeholder={s.masked ?? 'Bearer token'} autoComplete="off" spellCheck={false} />
           </Field>
           {s.masked && xShared && (
-            <button type="button" className="btn btn-ghost" onClick={useShared}>Use Quilark&rsquo;s shared access</button>
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={(e) => run(e.currentTarget.form!, { useShared: '1' })}>Use Quilark&rsquo;s shared access</button>
           )}
         </>
       ) : s.masked ? (

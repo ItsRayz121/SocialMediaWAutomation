@@ -197,8 +197,9 @@ export function parseXTimeline(provider: XProviderId, j: any, username: string):
   }
 }
 
-/** Plain words for X's error codes (docs.x.com, Dec 2026). */
-export function xErrorMessage(status: number): string {
+/** Plain words for X's error codes (docs.x.com, Dec 2026). `shared`: read with Quilark's token, which the user can't fix. */
+export function xErrorMessage(status: number, shared = false): string {
+  if (shared && [401, 402, 403].includes(status)) return 'Quilark\u2019s X reading isn\u2019t working right now. Try later, or use your own X token.';
   if (status === 401) return 'X refused the token. Replace it in Edit.';
   if (status === 402) return 'Your X developer account has no credits left. Add some in the X console.';
   if (status === 403) return 'X refused access. Check your app and credits in the X console.';

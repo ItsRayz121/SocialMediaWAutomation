@@ -246,8 +246,11 @@ sources.post('/sources/x', async (c) => {
   const already: string[] = [];
   let stopped: string | null = null; // X refused partway: keep what was found (those lookups are already billed)
   let notDone: string[] = [];
+  const room = MAX_SOURCES - (await count(c.env, ws));
   for (const [i, h] of handles.entries()) {
-    // Shared-token lookups also draw on the daily caps; a thrown call hands the slot back below.
+    // Checked before each lookup, so X never bills one that can't be added.
+    if (found.length >= room) { stopped = `Limit is ${MAX_SOURCES} sources.`; notDone = handles.slice(i); break; }
+    // Shared-token lookups also draw on the daily caps; an answer X doesn't bill hands the slot back below.
     let rel: (() => Promise<void>) | null = null;
     if (mode === 'shared') {
       const q = await takeReadQuota(c.env, ws, sharedRow!);
@@ -257,14 +260,18 @@ sources.post('/sources/x', async (c) => {
     const req = xUserLookupRequest(provider, h, key);
     try {
       const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false, redirects: false });
-      const user = parseXUser(provider, JSON.parse(res.body));
-      if (!user) notFound.push(h);
+      const answer = JSON.parse(res.body);
+      const user = parseXUser(provider, answer);
+      if (!user) {
+        notFound.push(h);
+        if (rel && !answer?.data) await rel();
+      }
       else if (haveUrls.has(xTimelineBase(provider, user.id)) || found.some((f) => f.id === user.id)) already.push(h);
       else found.push(user);
     } catch (e) {
-      if (rel) await rel();
+      if (rel && e instanceof FetchError && e.status) await rel();
       if (e instanceof FetchError && e.status === 404) { notFound.push(h); continue; }
-      const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status) : e instanceof FetchError ? e.message : 'X sent something unexpected.';
+      const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status, mode === 'shared') : e instanceof FetchError ? e.message : 'X sent something unexpected.';
       stopped = redact(msg, [key]);
       notDone = handles.slice(i);
       break;
@@ -282,12 +289,12 @@ sources.post('/sources/x', async (c) => {
   }
   if (!found.length) {
     if (stmts.length) await c.env.DB.batch(stmts);
-    const saveNote = mode === 'own-typed' && tokenWorks ? ' Your new token is saved.' : '';
+    // Tokens live on the X sources, so with none yet there was nowhere to save it.
+    const saveNote = stmts.length && mine.length ? ' Your new token is saved.' : '';
     if (stopped) return c.json({ error: stopped + saveNote }, 400);
     if (!notFound.length) return c.json({ error: `Already added.${saveNote}` }, 409);
     return c.json({ error: `No X account found: ${notFound.map((h) => `@${h}`).join(', ')}.${saveNote}` }, 400);
   }
-  if ((await count(c.env, ws)) + found.length > MAX_SOURCES) return c.json({ error: `Limit is ${MAX_SOURCES} sources.` }, 400);
 
   const t = now();
   const include = JSON.stringify(parseKeywords(body?.include));
