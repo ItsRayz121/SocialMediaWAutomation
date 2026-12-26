@@ -164,3 +164,26 @@ describe('unofficial readers', () => {
     });
   }
 });
+
+describe('unofficial readers: found in the cross-check', () => {
+  const a = '1866000000000000001', b = '1866000000000000002', c = '1866000000000000003';
+  it('never moves the newest id back when a reader answers with an old page', () => {
+    expect(parseXTimeline('getxapi', { tweets: [{ id: a, text: 'old' }] }, 'acct', c)).toEqual({ items: [], newestId: c });
+    expect(parseXTimeline('getxapi', { tweets: [] }, 'acct', c).newestId).toBe(c);
+  });
+  it('drops an out-of-order first post only on the first read; later on it is a new post', () => {
+    const page = { tweets: [{ id: b, text: 'B' }, { id: c, text: 'C' }] };
+    expect(parseXTimeline('getxapi', page, 'acct').items.map((i) => i.title)).toEqual(['C']);
+    expect(parseXTimeline('getxapi', page, 'acct', a).items.map((i) => i.title)).toEqual(['B', 'C']);
+  });
+  it('takes the full TweetAPI photo, not its thumbnail', () => {
+    const { items } = parseXTimeline('tweetapi', { data: [{ id: a, text: 'P', media: [{ type: 'photo', url: 'https://pbs.twimg.com/full.jpg', thumbnailUrl: 'https://pbs.twimg.com/thumb.jpg' }] }, { id: '1865000000000000001', text: 'V', media: [{ type: 'video', url: 'https://video.twimg.com/v.mp4', thumbnailUrl: 'https://pbs.twimg.com/poster.jpg' }] }] }, 'acct');
+    expect(items.map((i) => i.imageUrl)).toEqual(['https://pbs.twimg.com/full.jpg', 'https://pbs.twimg.com/poster.jpg']);
+  });
+  it('refuses posts of a stranger who took over a renamed handle', () => {
+    const page = { tweets: [{ id_str: a, full_text: 'Buy my coin', user: { id_str: '999' } }] };
+    expect(parseXTimeline('socialdata', page, 'acct', null, '12')).toMatchObject({ items: [], error: expect.stringMatching(/another account/) });
+    expect(parseXTimeline('socialdata', { tweets: [{ id_str: a, full_text: 'Mine', user: { id_str: '12' } }] }, 'acct', null, '12').items).toHaveLength(1);
+    expect(parseXTimeline('twexapi', { data: [{ tweet_id: a, text: 'Buy my coin', user: { id: '999' } }] }, 'acct', null, '12').error).toMatch(/another account/);
+  });
+});

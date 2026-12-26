@@ -76,7 +76,7 @@ export function Sources() {
       <div className="page-head">
         <h1>
           Sources
-          <HelpTip label="About sources">News sites, blogs, feeds, search alerts and X accounts. New items land in your Inbox. Sources are checked every hour.</HelpTip>
+          <HelpTip label="About sources">News sites, blogs, feeds, search alerts and X accounts. New items land in your Inbox. Most sources are checked every hour.</HelpTip>
         </h1>
         <div className="row">
           <button className="btn btn-quiet" onClick={() => setAddingX(true)}><AtSign aria-hidden />X accounts</button>

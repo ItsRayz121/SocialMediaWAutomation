@@ -1,5 +1,5 @@
 import {
-  CHANNEL_KINDS, appButton, approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, countFor, hhmm, lintText, localMinutes, variantFor, matchesKeywords, nextAllowed, PLATFORMS,
+  CHANNEL_KINDS, appButton, approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, countFor, hhmm, lintText, localMinutes, variantFor, X_CATALOG_ID, matchesKeywords, nextAllowed, PLATFORMS,
   ProviderError, runWithFallback, voiceUsesEmoji, type PlatformId, type Quiet, type RuleMode, type Voice,
 } from '@autopilot/core';
 import type { Env } from '../env';
@@ -114,6 +114,9 @@ export async function quietReason(env: Env, ws: string): Promise<string> {
 
 interface Hit { id: string; title: string; summary: string; inc: string; exc: string; wsid: string; fetched_at: number }
 
+/** A newly added X account brings its last ~20 posts, weeks old for a quiet one. Older than this they stay in the Inbox. */
+const X_BACKLOG_MS = 3 * 86_400_000;
+
 /** Turns new items into runs for the rules due a scan. Matches past the rule's daily limit are held right here, so they
  * never take a tick: the newest that fit become pending, the rest wait (claimNext picks them up when there's room). */
 export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<number> {
@@ -126,8 +129,10 @@ export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<numbe
       `SELECT i.id, i.title, i.summary, i.fetched_at, ws.include_json AS inc, ws.exclude_json AS exc, ws.id AS wsid
        FROM item i JOIN workspace_source ws ON ws.source_id = i.source_id AND ws.workspace_id = ?1 AND ws.enabled = 1
        LEFT JOIN item_state st ON st.workspace_id = ?1 AND st.item_id = i.id
+       JOIN source s ON s.id = i.source_id
        WHERE i.fetched_at > ?2 AND (st.state IS NULL OR st.state = 'saved')
-       ORDER BY i.fetched_at, i.id LIMIT ${SCAN_WINDOW}`,
+         AND (s.catalog_id IS NOT '${X_CATALOG_ID}' OR i.sort_at > i.fetched_at - ${X_BACKLOG_MS})
+       ORDER BY i.fetched_at, i.sort_at, i.id LIMIT ${SCAN_WINDOW}`,
     ).bind(rule.workspace_id, rule.last_scan_at).all<Hit>();
     // Items of one ingest batch share fetched_at. On a full window, stop just before the last timestamp so its
     // remaining rows are read next time (runs are unique per rule and item, so re-reading is harmless).
@@ -627,7 +632,7 @@ export async function postNow(env: Env, ws: string): Promise<Decision & { work?:
     `SELECT r.item_id, r.status FROM automation_run r JOIN item i ON i.id = r.item_id
      WHERE r.rule_id = ? AND r.draft_id IS NULL AND r.status IN ('pending', 'capped', 'skipped', 'failed')
        AND NOT EXISTS (SELECT 1 FROM draft d WHERE d.workspace_id = r.workspace_id AND d.item_id = r.item_id)
-     ORDER BY (r.status = 'pending') DESC, i.fetched_at DESC LIMIT 1`,
+     ORDER BY (r.status = 'pending') DESC, i.fetched_at DESC, i.sort_at DESC LIMIT 1`,
   ).bind(rule.id).first<{ item_id: string; status: string }>();
   if (!pick) return { ok: false, error: 'No new story yet. New ones arrive every few minutes.' };
   // A waiting one is already counted; writing it checks the daily limit again (draftRun).
@@ -675,7 +680,7 @@ function claimNext(env: Env, t: number, seen: string[], first: boolean) {
            WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
              AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
              ${TICK.spread ? `AND NOT EXISTS (SELECT 1 FROM automation_run g WHERE g.rule_id = r.rule_id AND g.${SPACED} AND g.drafted_at > ? - ${DAY_MS} / ru.daily_cap)` : ''}
-           ORDER BY prio ${dir}, r.created_at DESC LIMIT 1)
+           ORDER BY prio ${dir}, r.created_at DESC, (SELECT i.sort_at FROM item i WHERE i.id = r.item_id) DESC LIMIT 1)
        ) ORDER BY prio ${dir}, held LIMIT 1
      ) RETURNING *`,
   ).bind(t, ...seen, t - WAIT_MS, ...seen, t - DAY_MS, ...(TICK.spread ? [t] : [])).first<RunRow>();

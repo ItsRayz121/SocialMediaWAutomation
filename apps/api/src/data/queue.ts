@@ -224,17 +224,19 @@ export async function retryPost(env: Env, ws: string, postId: string) {
   return { post: p, outcome };
 }
 
-/** Refreshes a few private keyed sources whose last fetch is over an hour old (longer for the unofficial X readers, which bill every check). Paused ones are skipped. */
+/**
+ * Refreshes a few private keyed sources whose last fetch is over an hour old (longer for the unofficial X readers, which bill every check). A failed
+ * one is tried again hourly, up to four times, so one bad answer doesn't cost half a day. Paused ones are skipped. */
 async function refreshKeyedSources(env: Env, limit: number) {
   const gaps = await readerGaps(env);
   const t = now();
   const { results } = await env.DB.prepare(
     `SELECT * FROM source WHERE owner_workspace_id IS NOT NULL AND kind = 'api'
-     AND (last_fetched_at IS NULL OR last_fetched_at < CASE api ${gaps.map(() => 'WHEN ? THEN CASE WHEN secret_ciphertext IS NULL THEN ? ELSE ? END').join(' ')} ELSE ? END)
+     AND (last_fetched_at IS NULL OR last_fetched_at < CASE WHEN fail_count BETWEEN 1 AND 4 THEN ? ELSE CASE api ${gaps.map(() => 'WHEN ? THEN CASE WHEN secret_ciphertext IS NULL THEN ? ELSE ? END').join(' ')} ELSE ? END END)
      AND (fail_count < 5 OR last_fetched_at < ?)
      AND EXISTS (SELECT 1 FROM workspace_source w WHERE w.source_id = source.id AND w.enabled = 1)
      ORDER BY last_fetched_at LIMIT ?`,
-  ).bind(...gaps.flatMap((g) => [g.id, t - g.shared, t - g.own]), t - 3_600_000, t - 6 * 3_600_000, limit).all<SourceRow>();
+  ).bind(t - 3_600_000, ...gaps.flatMap((g) => [g.id, t - g.shared, t - g.own]), t - 3_600_000, t - 6 * 3_600_000, limit).all<SourceRow>();
   if (!results.length) return 0;
   // Claim them first: if Cloudflare cuts this run after X has answered, the next tick mustn't read (and bill) them again.
   await env.DB.prepare(`UPDATE source SET last_fetched_at = ? WHERE id IN (${results.map(() => '?').join(',')})`).bind(now(), ...results.map((s) => s.id)).run();

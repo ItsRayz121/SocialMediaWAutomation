@@ -257,6 +257,14 @@ Phase 8 (so far):
   - `readerGaps` spreads each cap over the day (5 accounts on 40 reads: every 3 hours, never under 1 hour). With a user's own key: every 3 hours.
   - An account read through one reader can't be added through another (its stories would post twice). To switch, remove it and add it again.
 
+- **Cross-check of the X readers (Dec 26).** No migration.
+  - Automations: stories that arrive in one fetch are written newest first (the order was random, for feeds too). Posts older than 3 days when first read from an X account stay in the Inbox and aren't auto-posted.
+  - SocialData and TwexAPI search by @name: posts from another account id are refused, so a stranger who takes over a renamed handle can't get posted. An all-digits handle that a reader takes for an account id isn't added.
+  - A failed check is tried again hourly, up to four times, instead of after the full gap (12 h or more on a small cap). Saving or switching on a shared key checks the failed accounts at once.
+  - The newest seen id never moves back; an out-of-order new post is no longer taken for a pinned one; TweetAPI photos come in full size.
+  - `/api/sources` reads the shared keys in one query instead of six, and `readerGaps` uses the X index.
+  - Known limit: a check reads the latest ~20 posts, so an account posting more than that (reposts and replies included) between checks loses the oldest. Raise the cap for busy accounts.
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

@@ -19,6 +19,8 @@ export interface RawPost {
   skip: boolean;
   links: { url?: unknown; expanded_url?: unknown; media_key?: string }[];
   images: unknown[];
+  /** The poster's account id, for readers that search by @name (see parseXTimeline). */
+  author?: unknown;
 }
 
 export interface XReader {
@@ -79,7 +81,7 @@ export const X_READERS: Record<XReaderId, XReader> = {
       // The docs show no post with a picture; these are the places X itself uses.
       const media = list(p.extended_entities?.media ?? p.entities?.media);
       return {
-        id: p.id_str, text: p.full_text ?? p.text, skip: !!(p.retweeted_status || p.in_reply_to_status_id_str),
+        id: p.id_str, author: p.user?.id_str, text: p.full_text ?? p.text, skip: !!(p.retweeted_status || p.in_reply_to_status_id_str),
         links: [...media.map((m) => ({ url: m?.url, media_key: 'media' })), ...list(p.entities?.urls)], images: media.map((m) => m?.media_url_https),
       };
     },
@@ -93,7 +95,7 @@ export const X_READERS: Record<XReaderId, XReader> = {
     // `text` is the full post with its links already expanded.
     post: (p) => ({
       id: p.id, text: p.text, skip: !!(p.isRetweet || p.retweetedTweet || p.isReply || p.replyTo || p.type === 'retweet' || p.type === 'reply'),
-      links: [], images: list(p.media).map((m) => m?.thumbnailUrl ?? (m?.type === 'photo' ? m.url : undefined)),
+      links: [], images: list(p.media).map((m) => (m?.type === 'photo' ? m.url : m?.thumbnailUrl)),
     }),
   },
   getxapi: {
@@ -119,7 +121,7 @@ export const X_READERS: Record<XReaderId, XReader> = {
     timeline: (a) => post(`${TWEXAPI}/advanced_search/page`, a.key, { searchTerms: [`from:${a.username}`], sortBy: 'Latest' }),
     posts: (j) => arrayOr(j?.data),
     post: (p) => ({
-      id: p.tweet_id ?? p.id, text: p.full_text ?? p.text, skip: !!(p.retweeted_tweet || p.in_reply_to || p.in_reply_to_screen_name),
+      id: p.tweet_id ?? p.id, author: p.user?.id, text: p.full_text ?? p.text, skip: !!(p.retweeted_tweet || p.in_reply_to || p.in_reply_to_screen_name),
       links: list(p.media).map((m) => ({ url: m?.url, media_key: 'media' })), images: list(p.media).map((m) => m?.media_url),
     }),
   },

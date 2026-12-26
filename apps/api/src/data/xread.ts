@@ -43,9 +43,16 @@ export async function setSharedXRead(
   ).bind(slot(provider), v.ciphertext, v.masked, v.enabled ? 1 : 0, v.wsDailyCap, v.dailyCap, now()).run();
 }
 
-/** A new or switched-on token: accounts that failed on the old one are checked within the hour, not after the 6-hour wait. */
+/** Providers whose shared token is on, in the order they're listed. */
+export async function sharedXProviders(env: Env): Promise<XProviderId[]> {
+  const { results } = await env.DB.prepare("SELECT platform FROM platform_app WHERE (platform = 'xread' OR platform LIKE 'xread:%') AND enabled = 1").all<{ platform: string }>();
+  const on = new Set(results.map((r) => r.platform));
+  return X_PROVIDERS.map((p) => p.id).filter((id) => on.has(slot(id)));
+}
+
+/** A new or switched-on token: accounts whose last check failed or was refused are checked on the next ticks. */
 export async function wakeSharedXSources(env: Env, provider: XProviderId): Promise<void> {
-  await env.DB.prepare('UPDATE source SET fail_count = 0 WHERE owner_workspace_id IS NOT NULL AND api = ? AND secret_ciphertext IS NULL AND fail_count > 0')
+  await env.DB.prepare('UPDATE source SET fail_count = 0, last_fetched_at = NULL WHERE owner_workspace_id IS NOT NULL AND api = ? AND secret_ciphertext IS NULL AND last_ok = 0')
     .bind(provider).run();
 }
 
@@ -98,10 +105,10 @@ export async function readerGaps(env: Env): Promise<{ id: XProviderId; own: numb
     env.DB.prepare("SELECT platform, ws_daily_cap, daily_cap FROM platform_app WHERE platform LIKE 'xread:%' AND enabled = 1"),
     env.DB.prepare(
       `SELECT api, SUM(n) AS total, MAX(n) AS most FROM (
-         SELECT s.api, COUNT(*) AS n FROM source s WHERE s.catalog_id = ? AND s.owner_workspace_id IS NOT NULL AND s.secret_ciphertext IS NULL
+         SELECT s.api, COUNT(*) AS n FROM source s WHERE s.catalog_id = '${X_CATALOG_ID}' AND s.owner_workspace_id IS NOT NULL AND s.secret_ciphertext IS NULL
            AND EXISTS (SELECT 1 FROM workspace_source w WHERE w.source_id = s.id AND w.enabled = 1) GROUP BY s.api, s.owner_workspace_id)
-       GROUP BY api`,
-    ).bind(X_CATALOG_ID),
+       GROUP BY api`, // the literal lets SQLite use the index of migration 0021 instead of reading every source
+    ),
   ]);
   const own = X_OWN_HOURS * HOUR;
   const spread = (n: number, cap: number) => (cap > 0 ? (DAY * n) / cap : DAY);

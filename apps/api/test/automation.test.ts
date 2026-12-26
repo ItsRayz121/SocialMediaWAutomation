@@ -873,6 +873,38 @@ describe('posts spread over the day', () => {
   const ago = (ruleId: string, ms: number) => env.DB.prepare('UPDATE automation_run SET drafted_at = drafted_at - ? WHERE rule_id = ? AND drafted_at IS NOT NULL').bind(ms, ruleId).run();
   const list = async (cookie: string, id: string) => ((await (await call('/api/automations', { cookie })).json()) as any).rules.find((r: any) => r.id === id);
 
+  it('of stories that arrive together, writes the most recently published first', async () => {
+    const u = await setup();
+    const rule = await makeRule(u, { dailyCap: 6, include: 'zorillas' });
+    const h = 3_600_000;
+    await ingestItems(u.sourceId, [5, 1, 6, 3, 2, 4].map((n) => ({ ...story(`Zorillas ${n}`), publishedAt: Date.now() - n * h })));
+    stubNet();
+    const written = async () => (await env.DB.prepare('SELECT item_title AS t FROM automation_run WHERE rule_id = ? AND drafted_at IS NOT NULL ORDER BY item_title').bind(rule.id).all<{ t: string }>()).results.map((r) => r.t);
+    await runAutomation(env);
+    expect(await written()).toEqual(['Zorillas 1']);
+    await ago(rule.id, 5 * h);
+    await runAutomation(env);
+    expect(await written()).toEqual(['Zorillas 1', 'Zorillas 2']);
+  });
+
+  it('leaves the old posts of a newly added X account in the Inbox', async () => {
+    const u = await setup();
+    const ws = (await env.DB.prepare('SELECT workspace_id AS w FROM workspace_source WHERE id = ?').bind(u.wsSource).first<{ w: string }>())!.w;
+    const sid = `src_${crypto.randomUUID()}`;
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO source (id, url, kind, api, catalog_id, title, owner_workspace_id, created_at) VALUES (?, ?, 'api', 'getxapi', 'x-account', '@a', ?, 0)").bind(sid, `https://x.example/${sid}`, ws),
+      env.DB.prepare("INSERT INTO workspace_source (id, workspace_id, source_id, label, include_json, exclude_json, created_at) VALUES (?, ?, ?, 'X: @a', '[]', '[]', 0)").bind(`ws_${sid}`, ws, sid),
+    ]);
+    const rule = await makeRule(u, { dailyCap: 6, include: 'fossas' });
+    const day = 86_400_000;
+    const { recordResult } = await import('../src/data/sources');
+    await recordResult(env, sid, { ok: true, items: [['old', 30], ['new', 0.1]].map(([t, d]) => ({ guid: `x:${t}`, title: `Fossas ${t}`, url: `https://x.com/a/status/${t}`, summary: '', publishedAt: Date.now() - Number(d) * day })) });
+    await scanRules(env, 50);
+    expect((await runs(rule.id)).map((r) => r.title)).toEqual(['Fossas new']);
+    const kept = await env.DB.prepare('SELECT title FROM item WHERE source_id = ? ORDER BY title').bind(sid).all<{ title: string }>();
+    expect(kept.results.map((r) => r.title)).toEqual(['Fossas new', 'Fossas old']); // both are stored for the Inbox
+  });
+
   it('writes one story, holds the rest, and takes the next only after the gap', async () => {
     const u = await setup();
     const rule = await makeRule(u, { dailyCap: 6, include: 'bilbies' });

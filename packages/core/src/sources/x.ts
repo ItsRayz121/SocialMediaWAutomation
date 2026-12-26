@@ -189,9 +189,10 @@ function toItem(id: string, text: string, username: string, imageUrl: string | u
 
 /**
  * Posts become inbox items: the text is the title (and the summary when it runs longer), the post's link is the URL.
- * `sinceId` matters only for the unofficial readers, which send seen posts again.
+ * `sinceId` and `accountId` matter only for the unofficial readers: they send seen posts again, and some search by
+ * @name, which a stranger can take over after a rename.
  */
-export function parseXTimeline(provider: XProviderId, j: any, username: string, sinceId: string | null = null): { items: FeedItem[]; newestId: string | null; error?: string } {
+export function parseXTimeline(provider: XProviderId, j: any, username: string, sinceId: string | null = null, accountId: string | null = null): { items: FeedItem[]; newestId: string | null; error?: string } {
   switch (provider) {
     case 'x': {
       // X can answer 200 with only `errors` (a protected or suspended account): that's a failed check, not an empty one.
@@ -222,11 +223,14 @@ export function parseXTimeline(provider: XProviderId, j: any, username: string, 
       const reader = X_READERS[provider];
       const raw = reader.posts(j);
       if (!raw) return { items: [], newestId: null, error: `${xProviderName(provider)} sent something unexpected.` };
-      const posts = raw.filter((p) => p && typeof p === 'object').map(reader.post)
+      const all = raw.filter((p) => p && typeof p === 'object').map(reader.post)
         .filter((p): p is typeof p & { id: string; text: string } => typeof p.id === 'string' && /^\d{1,19}$/.test(p.id) && typeof p.text === 'string');
-      // A pinned post can lead the page however old it is: only the first can be older than the one after it.
-      if (posts.length > 1 && newer(posts[1]!.id, posts[0]!.id)) posts.shift();
-      let newestId: string | null = null;
+      const posts = all.filter((p) => !accountId || typeof p.author !== 'string' || p.author === accountId);
+      if (all.length && !posts.length) return { items: [], newestId: null, error: `@${username} now belongs to another account. Remove it, then add the new name.` };
+      // A pinned post can lead the first page however old it is, so a first post older than the next is dropped. Later
+      // reads don't need this: sinceId drops it, and an out-of-order new post must not be lost.
+      if (!sinceId && posts.length > 1 && newer(posts[1]!.id, posts[0]!.id)) posts.shift();
+      let newestId = sinceId; // never goes back, even when a reader answers with an old page
       const items: FeedItem[] = [];
       for (const p of posts) {
         if (newer(p.id, newestId)) newestId = p.id;

@@ -450,4 +450,41 @@ describe('TwitterAPIs, the second reader', () => {
     expect(await refresh(cookie, await add('socialdata', 'soc'))).toMatchObject({ ok: true, added: 1 });
     expect(seen.at(-1)).toMatchObject({ method: 'GET' });
   });
+
+  it('does not add a stranger when an all-digits handle is read as an account id', async () => {
+    const { cookie } = await signUp();
+    vi.stubGlobal('fetch', vi.fn(async () => json({ id_str: '12345', screen_name: 'stranger', name: 'S' })));
+    const res = await addX(cookie, { provider: 'socialdata', handles: '12345', apiKey: 'sd-key-1' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toMatch(/No X account found/);
+  });
+
+  it('tries a failed check again within the hour, and at once when the admin saves a working key', async () => {
+    const { runScheduled } = await import('../src/data/queue');
+    const { wakeSharedXSources } = await import('../src/data/xread');
+    await env.DB.prepare("UPDATE workspace_source SET enabled = 0 WHERE source_id IN (SELECT id FROM source WHERE kind = 'api')").run();
+    const { cookie } = await signUp();
+    await setShared('gx-key', { provider: 'getxapi', wsDailyCap: 2, dailyCap: 2 }); // one account: every 12 hours
+    let calls = 0;
+    const down = (status: number) => vi.stubGlobal('fetch', vi.fn(async (u: any) => (String(u).includes('/user/info') ? json({ data: { id: '8001', userName: 'gx', name: 'G' } }) : (calls++, json({ tweets: [] }, status)))));
+    down(503);
+    const id = ((await (await addX(cookie, { provider: 'getxapi', handles: 'gx', useShared: true })).json()) as any).added[0].id;
+    const ticks = async () => { for (let i = 0; i < 4; i++) await runScheduled(env); };
+    const age = (h: number) => env.DB.prepare("UPDATE source SET last_fetched_at = ? WHERE api = 'getxapi'").bind(Date.now() - h * 3_600_000).run();
+    await ticks();
+    expect(calls).toBe(1);
+    down(200);
+    await age(1.1); // far less than 12 hours
+    await ticks();
+    expect(calls).toBe(2);
+    await age(1.1); // it worked: back to the slow pace
+    await ticks();
+    expect(calls).toBe(2);
+    await setShared('gx-key', { provider: 'getxapi', enabled: false });
+    expect((await refresh(cookie, id)).error).toMatch(/off/);
+    await setShared('gx-key-2', { provider: 'getxapi' });
+    await wakeSharedXSources(env, 'getxapi');
+    await ticks();
+    expect(calls).toBe(3);
+  });
 });

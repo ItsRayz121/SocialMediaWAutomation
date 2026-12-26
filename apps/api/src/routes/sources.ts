@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import {
   assertPublicUrl, discoverSource, fillTemplate, isXProvider, maskSecret, matchesKeywords, parseKeywords, parseXHandles, parseXUser,
-  redact, searchCatalog, seedsFor, topTerms, UnsafeUrlError, X_CATALOG_ID, X_MAX_HANDLES, X_PROVIDERS, xAccountId, xErrorMessage, xProvider, xProviderName, xTimelineBase,
+  redact, searchCatalog, seedsFor, topTerms, UnsafeUrlError, X_CATALOG_ID, X_MAX_HANDLES, xAccountId, xErrorMessage, xProvider, xProviderName, xTimelineBase,
   xUserLookupRequest, type CatalogSource, type XProviderId,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
@@ -11,7 +11,7 @@ import { FetchError, safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { fetchSource, recordResult, type SourceRow } from '../data/sources';
 import { seal, unseal } from '../data/vault';
-import { errorUnbilled, sharedXReadRow, takeReadQuota } from '../data/xread';
+import { errorUnbilled, sharedXProviders, sharedXReadRow, takeReadQuota } from '../data/xread';
 import { newId, now } from '../ids';
 
 export const sources = new Hono<AppEnv>();
@@ -97,8 +97,7 @@ sources.get('/catalog', async (c) => {
 sources.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(`${SELECT_WS} WHERE ws.workspace_id = ? ORDER BY ws.created_at DESC`).bind(c.var.workspaceId).all<WsSourceRow>();
   // Providers whose shared token (set by the admin) is on, so "Add X accounts" can default to one instead of asking for a token.
-  const on = await Promise.all(X_PROVIDERS.map(async (p) => ((await sharedXReadRow(c.env, p.id))?.enabled ? p.id : null)));
-  const xShared = on.filter((p) => p !== null);
+  const xShared = await sharedXProviders(c.env);
   return c.json({ sources: results.map(toPublic), xShared });
 });
 
@@ -263,7 +262,9 @@ sources.post('/sources/x', async (c) => {
     try {
       const res = await safeFetch(req.url, { ...req, allowHttp: false, redirects: false });
       const answer = JSON.parse(res.body);
-      const user = parseXUser(provider, answer);
+      const match = parseXUser(provider, answer);
+      // SocialData reads an all-digits name as an account id: only the account asked for counts.
+      const user = match?.username.toLowerCase() === h.toLowerCase() ? match : null;
       if (!user) {
         notFound.push(h);
         if (rel && provider === 'x' && !answer?.data) await rel();

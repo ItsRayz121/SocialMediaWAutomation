@@ -1,6 +1,6 @@
 import {
   buildApiRequest, clip, FeedParseError, itemHash, MAX_ITEMS, MAX_SUMMARY, MAX_TITLE, parseApiResponse, parseFeed,
-  isXProvider, parseSitemap, parseXTimeline, redact, safeHttpUrl, toPlainText, xErrorMessage, xProviderName, xTimelineRequest, type FeedItem,
+  isXProvider, parseSitemap, parseXTimeline, redact, safeHttpUrl, toPlainText, xAccountId, xErrorMessage, xProviderName, xTimelineRequest, type FeedItem,
   type NewsApi, type XProviderId,
 } from '@autopilot/core';
 import type { Env } from '../env';
@@ -186,9 +186,9 @@ async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise
   try {
     json = JSON.parse(res.body);
   } catch {
-    return { ok: false, error: 'X sent something unexpected.', items: [] };
+    return { ok: false, error: `${xProviderName(provider)} sent something unexpected.`, items: [] };
   }
-  const { items, newestId, error } = parseXTimeline(provider, json, xHandle(s), s.etag);
+  const { items, newestId, error } = parseXTimeline(provider, json, xHandle(s), s.etag, xAccountId(s.url));
   // The unofficial readers can bill every answer, empty ones too.
   const unbilled = provider === 'x' && !(Array.isArray(json?.data) && json.data.length);
   if (error) return { ok: false, error, unbilled, items: [] };
