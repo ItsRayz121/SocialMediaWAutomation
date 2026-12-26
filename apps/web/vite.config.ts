@@ -39,6 +39,9 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // The plugin only sets this for its own register code, not for injectRegister 'script'. Without it a new version
+        // waits until every window is closed, which a phone app rarely is. lib/update.ts then reloads the screen.
+        skipWaiting: true,
         // App shell only. API responses are never cached.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         globIgnores: ['landing.html'],

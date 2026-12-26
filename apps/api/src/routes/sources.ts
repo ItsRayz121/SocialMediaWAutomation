@@ -202,7 +202,7 @@ async function savedXKey(env: Env, workspaceId: string, provider: XProviderId) {
  */
 sources.post('/sources/x', async (c) => {
   const ws = c.var.workspaceId;
-  if (!(await allow(c.env, `xadd:${ws}`, 10, 10 * 60_000))) return c.json({ error: 'Too many tries. Wait a few minutes.' }, 429);
+  if (!(await allow(c.env, `xadd:${ws}`, 30, 10 * 60_000))) return c.json({ error: 'Too many tries. Wait a few minutes.' }, 429);
   const body: any = await c.req.json().catch(() => null);
   const provider = body?.provider ?? 'x';
   if (!isXProvider(provider)) return c.json({ error: 'Unknown provider.' }, 400);

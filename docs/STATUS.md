@@ -31,6 +31,11 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
 - Pre-commit Gitleaks hook is on (`git config core.hooksPath .githooks`)
 
 ## Decisions (rulings) so far
+X accounts and app updates (2026-12-26):
+- X accounts are added one at a time (paste, Add, paste the next); the sheet stays open and starts on a reader that already has a key.
+- The service worker now sets `skipWaiting` and `lib/update.ts` reloads an untouched screen, or shows "New version ready" when someone has typed. Before, the installed app stayed on the old version until every window was closed.
+- Push ("tell me when they post") is not built. Prices Dec 2026: TwitterAPIs 1 account free, then $15/mo for 6; SocialData about $4.99/mo an account, limited release; official X Activity API $0.005 an event, reposts and replies included. Polling 4 accounts hourly through TwitterAPIs is about $2.30/mo.
+
 Phase 0–1: npm workspaces (not pnpm); same-Worker static assets (not Pages); `@cloudflare/vitest-plugin`; custom origin check; grey-green + pine + highlighter palette; moderate build-only npm audit findings accepted.
 
 Phase 2:

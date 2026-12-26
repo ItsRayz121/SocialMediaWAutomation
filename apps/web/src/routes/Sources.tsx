@@ -1,4 +1,4 @@
-import { isXProvider, SKIP_WORDS, topTerms, X_MAX_HANDLES, X_OWN_HOURS, X_PROVIDERS, xProvider, type XProviderId } from '@autopilot/core';
+import { isXProvider, SKIP_WORDS, topTerms, X_OWN_HOURS, X_PROVIDERS, xProvider, type XProviderId } from '@autopilot/core';
 import { AtSign, Check, Globe, Newspaper, Pencil, Plus, RotateCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CostChip } from '../components/CostChip';
@@ -79,7 +79,7 @@ export function Sources() {
           <HelpTip label="About sources">News sites, blogs, feeds, search alerts and X accounts. New items land in your Inbox. Most sources are checked every hour.</HelpTip>
         </h1>
         <div className="row">
-          <button className="btn btn-quiet" onClick={() => setAddingX(true)}><AtSign aria-hidden />X accounts</button>
+          <button className="btn btn-quiet" onClick={() => setAddingX(true)} disabled={!mine}><AtSign aria-hidden />X accounts</button>
           <button className="btn btn-quiet" onClick={() => setAdding(true)}><Plus aria-hidden />Add URL</button>
         </div>
       </div>
@@ -123,7 +123,7 @@ export function Sources() {
         <AddUrl onDone={() => done('Source added.')} />
       </Sheet>
       <Sheet open={addingX} onClose={() => setAddingX(false)} title="Add X accounts">
-        <AddX mine={mine ?? []} xShared={xShared} onDone={(msg) => done(msg)} />
+        <AddX mine={mine ?? []} xShared={xShared} reload={async () => { setTab('mine'); await load(); }} onClose={() => setAddingX(false)} />
       </Sheet>
       <Sheet open={!!connecting} onClose={() => setConnecting(null)} title={connecting?.name ?? 'Connect'}>
         {connecting && <Connect src={connecting} onDone={() => done('Source connected.')} />}
@@ -391,15 +391,20 @@ function Edit({ s, xShared, onDone }: { s: MySource; xShared: XProviderId[]; onD
   );
 }
 
-function AddX({ mine, xShared: sharedWith, onDone }: { mine: MySource[]; xShared: XProviderId[]; onDone: (msg: string) => void }) {
-  const [provider, setProvider] = useState<XProviderId>(sharedWith[0] ?? X_PROVIDERS[0]!.id);
-  const p = xProvider(provider);
+/** One account at a time: paste, Add, paste the next. Each Add saves right away and the sheet stays open. */
+function AddX({ mine, xShared: sharedWith, reload, onClose }: { mine: MySource[]; xShared: XProviderId[]; reload: () => Promise<void>; onClose: () => void }) {
+  const toast = useToast();
   const savedFor = (id: XProviderId) => mine.find((s) => s.api === id && s.masked)?.masked;
+  // Starts on one that already has a key, so nobody is asked for a key they don't need.
+  const [provider, setProvider] = useState<XProviderId>(() => sharedWith[0] ?? X_PROVIDERS.find((x) => savedFor(x.id))?.id ?? X_PROVIDERS[0]!.id);
+  const [handles, setHandles] = useState('');
+  const p = xProvider(provider);
   const saved = savedFor(provider);
   const xShared = sharedWith.includes(provider);
   // 'shared' uses Quilark's token (admin-provided, no token needed); otherwise the user's saved or typed own token.
   const [useShared, setUseShared] = useState(xShared && !saved);
   const [newKey, setNewKey] = useState(!saved);
+  const accounts = mine.filter((s) => isXProvider(s.api));
   function pick(id: XProviderId) {
     setProvider(id);
     setUseShared(sharedWith.includes(id) && !savedFor(id));
@@ -408,40 +413,37 @@ function AddX({ mine, xShared: sharedWith, onDone }: { mine: MySource[]; xShared
   const { error, busy, onSubmit } = useSubmit(async (f) => {
     const r = await api<{ added: MySource[]; notFound: string[]; already: string[]; notDone: string[]; error?: string }>('/api/sources/x', {
       method: 'POST',
-      json: { provider, handles: f.handles, ...(useShared ? { useShared: true } : newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
+      json: { provider, handles, ...(useShared ? { useShared: true } : newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
     });
+    // What wasn't added stays in the box, ready to fix or retry.
+    setHandles([...r.notFound, ...r.notDone].map((h) => `@${h}`).join(' '));
+    if (!useShared) setNewKey(false); // the server saved it with the account
     const skipped = [...r.notFound.map((h) => `@${h} not found`), ...r.already.map((h) => `@${h} already added`)];
     if (r.notDone.length) skipped.push(`${r.error ?? 'X stopped'} Not added yet: ${r.notDone.map((h) => `@${h}`).join(', ')}`);
-    onDone(`${r.added.length} added.${skipped.length ? ` ${skipped.join(', ')}.` : ''}`);
+    if (skipped.length) toast(`${r.added.length} added. ${skipped.join(', ')}.`, true); // the list below shows what was added
+    await reload().catch(() => undefined); // it is saved either way
   });
   return (
     <form className="stack" onSubmit={onSubmit}>
-      {X_PROVIDERS.length > 1 && (
-        <Field label="Read with">
-          <select className="select" value={provider} onChange={(e) => pick(e.target.value as XProviderId)}>
-            {X_PROVIDERS.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          </select>
-        </Field>
-      )}
-      <div className="row">
-        {!useShared && <CostChip cost="paid" />}
-        <span className="muted">Reading X</span>
-        <HelpTip label="Reading X">{useShared
-          ? 'Quilark provides the X reading, within a daily limit \u2014 no token needed. Posts become Inbox stories; rules rewrite them in your words, so add your own take rather than copying.'
-          : `${p.note}${p.callUsd ? ` Each account is checked every ${X_OWN_HOURS} hours. Not run by X, so it could close. It needs only the API key: never your X password.` : ''} Posts become Inbox stories. Rules rewrite them in your words; add your own take rather than copying.`}</HelpTip>
-      </div>
-      <Field label="Accounts" hint={`Up to ${X_MAX_HANDLES}. Separate with spaces or commas.`}>
-        <textarea className="textarea" name="handles" required placeholder="@name, x.com/other" autoCapitalize="off" autoComplete="off" spellCheck={false} />
+      <Field
+        label="Read with"
+        help={useShared
+          ? 'Uses the key saved in Admin, within its daily limit. Posts become Inbox stories, and rules rewrite them in your words.'
+          : `${p.note}${p.callUsd ? ` Each account is checked every ${X_OWN_HOURS} hours. Not run by X, so it could close. It needs only the API key: never your X password.` : ''} Posts become Inbox stories, and rules rewrite them in your words.`}
+      >
+        <select className="select" value={provider} onChange={(e) => pick(e.target.value as XProviderId)}>
+          {X_PROVIDERS.map((x) => <option key={x.id} value={x.id}>{x.name}{sharedWith.includes(x.id) || savedFor(x.id) ? ' \u2013 ready' : ' \u2013 needs a key'}</option>)}
+        </select>
       </Field>
       {useShared ? (
-        <div className="row">
-          <span className="muted">Using Quilark&rsquo;s shared X access.</span>
+        <div className="row row-wrap">
+          <span className="muted">No key needed.</span>
           <span className="spacer" />
-          <button type="button" className="btn btn-ghost" onClick={() => { setUseShared(false); setNewKey(!saved); }}>Use my own token</button>
+          <button type="button" className="btn btn-ghost" onClick={() => { setUseShared(false); setNewKey(!saved); }}>Use my own key</button>
         </div>
       ) : saved && !newKey ? (
         <div className="row row-wrap">
-          <span className="muted">Token {saved}</span>
+          <span className="muted">Key {saved}</span>
           <span className="spacer" />
           <button type="button" className="btn btn-ghost" onClick={() => setNewKey(true)}>Use another</button>
           {xShared && <button type="button" className="btn btn-ghost" onClick={() => setUseShared(true)}>Use Quilark&rsquo;s</button>}
@@ -451,12 +453,27 @@ function AddX({ mine, xShared: sharedWith, onDone }: { mine: MySource[]; xShared
           <Field key={provider} label={p.keyLabel} help={<>From <a href={p.keyUrl} target="_blank" rel="noopener noreferrer">{new URL(p.keyUrl).hostname}</a>. Encrypted, never shown again, shared by all your X accounts.</>}>
             <input className="input" name="apiKey" type="password" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
           </Field>
-          {xShared && <button type="button" className="btn btn-ghost" onClick={() => setUseShared(true)}>Use Quilark&rsquo;s shared access instead</button>}
+          {xShared && <button type="button" className="btn btn-ghost" onClick={() => setUseShared(true)}>Use Quilark&rsquo;s key instead</button>}
         </>
       )}
-      <KeywordFields />
+      <Field label="Account link or @name" hint="Paste one, tap Add, then paste the next.">
+        <input className="input" value={handles} onChange={(e) => setHandles(e.target.value)} required placeholder="x.com/name" autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} enterKeyHint="done" />
+      </Field>
       {error && <p className="field-error" role="alert">{error}</p>}
-      <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Looking up\u2026' : 'Add accounts'}</button>
+      <button className="btn btn-primary btn-block" disabled={busy}><Plus aria-hidden />{busy ? 'Adding\u2026' : accounts.length ? 'Add another account' : 'Add account'}</button>
+      {accounts.length > 0 && (
+        <div>
+          <p className="field-label">Your X accounts <span className="num">{accounts.length}</span></p>
+          <ul className="x-added" aria-live="polite">
+            {accounts.map((s) => <li key={s.id}><Check aria-hidden /><span>{s.label.replace(/^X: /, '')}</span></li>)}
+          </ul>
+        </div>
+      )}
+      <details className="source-card">
+        <summary>Keyword filters (optional)</summary>
+        <div className="stack"><KeywordFields /></div>
+      </details>
+      {accounts.length > 0 && <button type="button" className="btn btn-quiet btn-block" onClick={onClose}>Done</button>}
     </form>
   );
 }

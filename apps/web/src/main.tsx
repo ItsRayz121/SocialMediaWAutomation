@@ -5,10 +5,13 @@ import { RouterProvider } from 'react-router/dom';
 import { ToastProvider } from './components/Toast';
 import { SessionProvider, useSession } from './lib/session';
 import { Offline } from './components/Offline';
+import { UpdateBar } from './components/UpdateBar';
 import { captureTelegram } from './lib/telegram';
+import { watchForUpdates } from './lib/update';
 import './styles/app.css';
 
 captureTelegram(); // before the router reads the URL
+watchForUpdates();
 
 // The app shell, Home and sign-in load on demand. Signed-out visitors to "/" never get here: the Worker serves
 // them the prebuilt landing page (landing.html) instead.
@@ -89,6 +92,7 @@ createRoot(document.getElementById('root')!).render(
     <SessionProvider>
       <ToastProvider>
         <RouterProvider router={router} />
+        <UpdateBar />
       </ToastProvider>
     </SessionProvider>
   </StrictMode>,

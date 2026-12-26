@@ -294,6 +294,16 @@ a.step:hover { border-color: var(--ink-3); }
 .toast { background: var(--ink); color: var(--paper); padding: var(--s3) var(--s4); border-radius: var(--r-control); font-size: var(--t-sm); display: flex; align-items: center; gap: var(--s3); animation: sheet-up 200ms var(--ease); }
 .toast-bad { background: var(--danger); color: #fff; }
 
+/* a new version of the app is waiting */
+.update-bar { position: fixed; z-index: 55; top: calc(var(--s3) + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(360px, calc(100vw - 32px)); display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s2) var(--s2) var(--s2) var(--s4); background: var(--ink); color: var(--paper); border-radius: var(--r-control); font-size: var(--t-sm); }
+
+.update-bar .btn, .update-bar .btn:hover { background: var(--paper); color: var(--ink); }
+
+/* X accounts already added, in the add sheet */
+.x-added { list-style: none; margin: var(--s2) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); font-size: var(--t-sm); }
+.x-added li { display: flex; align-items: center; gap: var(--s1); min-width: 0; overflow-wrap: anywhere; }
+.x-added svg { width: 16px; height: 16px; flex: none; color: var(--pine); }
+
 /* Auth */
 .auth { min-height: 100dvh; display: grid; place-items: center; padding: var(--s5) var(--s4) calc(var(--s5) + env(safe-area-inset-bottom)); }
 .auth-card { width: min(400px, 100%); display: flex; flex-direction: column; gap: var(--s5); }
