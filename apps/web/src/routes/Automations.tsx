@@ -226,7 +226,9 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
     const qe = fromTime(f.quietEnd ?? '');
     const body = {
       name: f.name, enabled: rule?.enabled ?? true, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), promptId: f.promptId, voiceId: f.voiceId || null,
-      channelIds: picked, sourceIds: srcs, mode, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC',
+      channelIds: picked, mode,
+      // Sources removed since have no checkbox to untick, and the server refuses them.
+      sourceIds: sources.length ? srcs.filter((id) => sources.some((s) => s.id === id)) : srcs, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC',
       quietStart: qs, quietEnd: qe, maxSlop: mode === 'auto' ? Number(f.maxSlop) : rule?.maxSlop ?? 30,
       unslop: f.unslop === 'on', image: image !== 'off', imageFrom: image === 'off' ? rule?.imageFrom ?? 'site' : image,
     };

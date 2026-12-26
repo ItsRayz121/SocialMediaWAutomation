@@ -171,6 +171,15 @@ export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<numbe
 
 // ---------- Draft ----------
 
+/**
+ * The draft already written from this story. An X post counts by its link too: an account removed and added again (say,
+ * to read it another way) brings its last days of posts back as new items, which would be posted twice.
+ */
+const draftOf = (env: Env, ws: string, itemId: string) => env.DB.prepare(
+  `SELECT id FROM draft WHERE workspace_id = ?1 AND (item_id = ?2
+     OR source_url = (SELECT url FROM item WHERE id = ?2 AND url LIKE 'https://x.com/%/status/%')) LIMIT 1`,
+).bind(ws, itemId);
+
 async function ruleChannels(env: Env, rule: RuleRow) {
   const ids = JSON.parse(rule.channel_ids_json) as string[];
   if (!ids.length) return [];
@@ -279,7 +288,7 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<Decided | 'ca
     env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(claimed.rule_id),
     env.DB.prepare('SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND drafted_at > ?').bind(claimed.rule_id, t - DAY_MS),
     env.DB.prepare('SELECT id, title, url, summary FROM item WHERE id = ?').bind(claimed.item_id),
-    env.DB.prepare('SELECT id FROM draft WHERE workspace_id = ? AND item_id = ? LIMIT 1').bind(ws, claimed.item_id),
+    draftOf(env, ws, claimed.item_id),
   ]);
   const rule = (ruleQ!.results[0] as RuleRow | undefined) ?? null;
   if (!rule || !rule.enabled) { await setRun(env, claimed.id, { status: 'skipped', reason: 'Rule is off.' }).run(); return 'skipped'; }
@@ -606,7 +615,7 @@ export async function runStory(env: Env, ws: string, rule: RuleRow, itemId: stri
     'SELECT i.title FROM item i JOIN workspace_source w ON w.source_id = i.source_id AND w.workspace_id = ?1 WHERE i.id = ?2',
   ).bind(ws, itemId).first<{ title: string }>();
   if (!item) return { ok: false, error: 'Story not found.' };
-  if (await env.DB.prepare('SELECT 1 FROM draft WHERE workspace_id = ? AND item_id = ? LIMIT 1').bind(ws, itemId).first()) return { ok: false, error: 'This story already has a draft in Studio.' };
+  if (await draftOf(env, ws, itemId).first()) return { ok: false, error: 'This story already has a draft in Studio.' };
   const t = now();
   const used = await env.DB.prepare("SELECT COUNT(*) AS n FROM automation_run WHERE rule_id = ? AND (drafted_at > ? OR (status = 'pending' AND draft_id IS NULL))")
     .bind(rule.id, t - 86_400_000).first<{ n: number }>();

@@ -415,7 +415,7 @@ describe('TwitterAPIs, the second reader', () => {
     const r: any = await (await addX(cookie, { provider: T, handles: 'aa bb cc dd ee', useShared: true })).json();
     expect(r.added).toHaveLength(5);
     const H = 3_600_000;
-    expect(await gap(T)).toBe(H); // never more often than hourly
+    expect(await gap(T)).toBe(0.75 * H); // never more often than every 45 minutes on average
     await setShared('ta-key-4', { provider: T, wsDailyCap: 40, dailyCap: 40 });
     expect(await gap(T)).toBe(3 * H);
     await setShared('ta-key-4', { provider: T, wsDailyCap: 20, dailyCap: 40 });
@@ -425,10 +425,57 @@ describe('TwitterAPIs, the second reader', () => {
     const reads = async () => { const seen = stubT(); for (let i = 0; i < 8; i++) await runScheduled(env); return seen.filter((s) => s.url.pathname === '/twitter/user/tweets').length; };
     await setShared('sd-key', { provider: 'socialdata', wsDailyCap: 1, dailyCap: 1 }); // another reader's cap changes nothing here
     expect(await gap(T)).toBe(3 * H);
-    await age(2);
+    await age(1.9); // each wait is random, 2 to 4 hours here
     expect(await reads()).toBe(0);
-    await age(3.1);
+    await age(4.1);
     expect(await reads()).toBe(5);
+  });
+
+  it('waits a random 30 to 60 minutes when the cap has room', async () => {
+    const { runScheduled } = await import('../src/data/queue');
+    await env.DB.prepare("UPDATE workspace_source SET enabled = 0 WHERE source_id IN (SELECT id FROM source WHERE kind = 'api')").run();
+    const { cookie } = await signUp();
+    await setShared('ta-key-5', { provider: T, wsDailyCap: 160, dailyCap: 160 });
+    stubT();
+    const wsId = ((await (await addX(cookie, { provider: T, handles: 'solo', useShared: true })).json()) as any).added[0].id;
+    const sid = (await env.DB.prepare('SELECT source_id AS s FROM workspace_source WHERE id = ?').bind(wsId).first<{ s: string }>())!.s;
+    // The last check's milliseconds pick the wait: 0 = 30 minutes, 500 = 45, 999 = 60.
+    const checked = async (min: number, ms: number) => {
+      const at = Math.floor((Date.now() - min * 60_000) / 1000) * 1000 + ms;
+      await env.DB.prepare('UPDATE source SET last_fetched_at = ?, fail_count = 0 WHERE id = ?').bind(at, sid).run();
+      const seen = stubT();
+      await runScheduled(env);
+      return seen.some((s) => s.url.pathname === '/twitter/user/tweets');
+    };
+    expect(await checked(29, 0)).toBe(false);
+    expect(await checked(31, 0)).toBe(true);
+    expect(await checked(43, 500)).toBe(false);
+    expect(await checked(47, 500)).toBe(true);
+    expect(await checked(58, 999)).toBe(false);
+    expect(await checked(61, 999)).toBe(true);
+  });
+
+  it('feeds new accounts to the chosen automation, and pauses one whose last source is removed', async () => {
+    const { cookie } = await signUp();
+    stubT();
+    const ws = (await env.DB.prepare('SELECT id FROM workspace ORDER BY created_at DESC, rowid DESC LIMIT 1').first<{ id: string }>())!.id;
+    const first = ((await (await addX(cookie, { provider: T, handles: 'one', apiKey: 'ta-key-6' })).json()) as any).added[0].id;
+    const mk = (id: string, ids: string[]) => env.DB.prepare(
+      "INSERT INTO rule (id, workspace_id, name, source_ids_json, prompt_id, channel_ids_json, mode, last_scan_at, created_at, updated_at) VALUES (?, ?, 'R', ?, 'news-summary', '[]', 'auto', 0, 0, 0)",
+    ).bind(id, ws, JSON.stringify(ids)).run();
+    await mk('ru_pick', [first]);
+    await mk('ru_all', []);
+    const rule = async (id: string) => (await env.DB.prepare('SELECT source_ids_json AS ids, enabled, paused_reason AS why FROM rule WHERE id = ?').bind(id).first<any>())!;
+    expect((await addX(cookie, { provider: T, handles: 'two', ruleId: 'ru_nope' })).status).toBe(400);
+    const second = ((await (await addX(cookie, { provider: T, handles: 'two', ruleId: 'ru_pick' })).json()) as any).added[0].id;
+    expect(JSON.parse((await rule('ru_pick')).ids)).toEqual([first, second]);
+    await addX(cookie, { provider: T, handles: 'three', ruleId: 'ru_all' });
+    expect((await rule('ru_all')).ids).toBe('[]'); // still every source
+    await call(`/api/sources/${first}`, { method: 'DELETE', cookie });
+    expect(await rule('ru_pick')).toMatchObject({ ids: JSON.stringify([second]), enabled: 1 });
+    await call(`/api/sources/${second}`, { method: 'DELETE', cookie });
+    expect(await rule('ru_pick')).toMatchObject({ enabled: 0, why: expect.stringMatching(/sources were removed/) });
+    expect(await rule('ru_all')).toMatchObject({ enabled: 1 });
   });
 
   it('sends a POST reader its body, and retries SocialData by account id on a refused search', async () => {

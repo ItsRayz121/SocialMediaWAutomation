@@ -226,17 +226,19 @@ export async function retryPost(env: Env, ws: string, postId: string) {
 
 /**
  * Refreshes a few private keyed sources whose last fetch is over an hour old (longer for the unofficial X readers, which bill every check). A failed
- * one is tried again hourly, up to four times, so one bad answer doesn't cost half a day. Paused ones are skipped. */
+ * one is tried again hourly, up to four times, so one bad answer doesn't cost half a day. Paused ones are skipped.
+ * On a shared reader key the wait is random, 2/3 to 4/3 of the reader's gap: the milliseconds of the last check pick it,
+ * so it holds still between ticks and differs each time. */
 async function refreshKeyedSources(env: Env, limit: number) {
   const gaps = await readerGaps(env);
   const t = now();
   const { results } = await env.DB.prepare(
     `SELECT * FROM source WHERE owner_workspace_id IS NOT NULL AND kind = 'api'
-     AND (last_fetched_at IS NULL OR last_fetched_at < CASE WHEN fail_count BETWEEN 1 AND 4 THEN ? ELSE CASE api ${gaps.map(() => 'WHEN ? THEN CASE WHEN secret_ciphertext IS NULL THEN ? ELSE ? END').join(' ')} ELSE ? END END)
+     AND (last_fetched_at IS NULL OR last_fetched_at < CASE WHEN fail_count BETWEEN 1 AND 4 THEN ? ELSE CASE api ${gaps.map(() => 'WHEN ? THEN CASE WHEN secret_ciphertext IS NULL THEN ? - ? * (last_fetched_at % 1000) / 1000 ELSE ? END').join(' ')} ELSE ? END END)
      AND (fail_count < 5 OR last_fetched_at < ?)
      AND EXISTS (SELECT 1 FROM workspace_source w WHERE w.source_id = source.id AND w.enabled = 1)
      ORDER BY last_fetched_at LIMIT ?`,
-  ).bind(t - 3_600_000, ...gaps.flatMap((g) => [g.id, t - g.shared, t - g.own]), t - 3_600_000, t - 6 * 3_600_000, limit).all<SourceRow>();
+  ).bind(t - 3_600_000, ...gaps.flatMap((g) => [g.id, t - (g.shared * 2) / 3, (g.shared * 2) / 3, t - g.own]), t - 3_600_000, t - 6 * 3_600_000, limit).all<SourceRow>();
   if (!results.length) return 0;
   // Claim them first: if Cloudflare cuts this run after X has answered, the next tick mustn't read (and bill) them again.
   await env.DB.prepare(`UPDATE source SET last_fetched_at = ? WHERE id IN (${results.map(() => '?').join(',')})`).bind(now(), ...results.map((s) => s.id)).run();

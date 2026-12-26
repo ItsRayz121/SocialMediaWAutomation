@@ -7,7 +7,7 @@ import { HelpTip } from '../components/HelpTip';
 import { Sheet } from '../components/Sheet';
 import { TagInput } from '../components/TagInput';
 import { useToast } from '../components/Toast';
-import { api, type CatalogSource, type Discovered, type MySource } from '../lib/api';
+import { api, type CatalogSource, type Discovered, type MySource, type Rule } from '../lib/api';
 import { ago, keywords } from '../lib/time';
 
 type Tab = 'mine' | 'catalogue';
@@ -405,6 +405,16 @@ function AddX({ mine, xShared: sharedWith, reload, onClose }: { mine: MySource[]
   const [useShared, setUseShared] = useState(xShared && !saved);
   const [newKey, setNewKey] = useState(!saved);
   const accounts = mine.filter((s) => isXProvider(s.api));
+  // An automation limited to picked sources would never see a new account, so it is chosen here.
+  const [rules, setRules] = useState<Rule[]>([]);
+  const [ruleId, setRuleId] = useState('');
+  useEffect(() => {
+    api<{ rules: Rule[] }>('/api/automations').then((r) => {
+      setRules(r.rules);
+      setRuleId(r.rules.find((x) => x.enabled)?.id ?? '');
+    }).catch(() => undefined);
+  }, []);
+  const rule = rules.find((r) => r.id === ruleId);
   function pick(id: XProviderId) {
     setProvider(id);
     setUseShared(sharedWith.includes(id) && !savedFor(id));
@@ -413,7 +423,7 @@ function AddX({ mine, xShared: sharedWith, reload, onClose }: { mine: MySource[]
   const { error, busy, onSubmit } = useSubmit(async (f) => {
     const r = await api<{ added: MySource[]; notFound: string[]; already: string[]; notDone: string[]; error?: string }>('/api/sources/x', {
       method: 'POST',
-      json: { provider, handles, ...(useShared ? { useShared: true } : newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
+      json: { provider, handles, ...(ruleId ? { ruleId } : {}), ...(useShared ? { useShared: true } : newKey ? { apiKey: f.apiKey } : {}), include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? '') },
     });
     // What wasn't added stays in the box, ready to fix or retry.
     setHandles([...r.notFound, ...r.notDone].map((h) => `@${h}`).join(' '));
@@ -459,6 +469,18 @@ function AddX({ mine, xShared: sharedWith, reload, onClose }: { mine: MySource[]
       <Field label="Account link or @name" hint="Paste one, tap Add, then paste the next.">
         <input className="input" value={handles} onChange={(e) => setHandles(e.target.value)} required placeholder="x.com/name" autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} enterKeyHint="done" />
       </Field>
+      {rules.length > 0 && (
+        <Field
+          label="Send posts to"
+          help="The automation that rewrites these posts and sends them to its channels. Its match words, daily limit and quiet hours apply."
+          hint={rule && !rule.enabled ? 'This automation is off.' : rule?.include.length ? 'Only posts with its match words get through.' : undefined}
+        >
+          <select className="select" value={ruleId} onChange={(e) => setRuleId(e.target.value)}>
+            {rules.map((r) => <option key={r.id} value={r.id}>{r.name}{r.enabled ? '' : ' (off)'}</option>)}
+            <option value="">{rules.some((r) => r.enabled && !r.sourceIds.length) ? 'Automations that use all sources' : 'Inbox only'}</option>
+          </select>
+        </Field>
+      )}
       {error && <p className="field-error" role="alert">{error}</p>}
       <button className="btn btn-primary btn-block" disabled={busy}><Plus aria-hidden />{busy ? 'Adding\u2026' : accounts.length ? 'Add another account' : 'Add account'}</button>
       {accounts.length > 0 && (

@@ -209,6 +209,9 @@ sources.post('/sources/x', async (c) => {
   const { handles, bad } = parseXHandles(Array.isArray(body?.handles) ? body.handles.slice(0, 50) : str(body?.handles).slice(0, 2000));
   if (bad.length) return c.json({ error: `Not an X handle: ${bad.slice(0, 3).join(', ')}` }, 400);
   if (!handles.length) return c.json({ error: 'Add at least one @handle.' }, 400);
+  // The automation the new accounts should feed. Checked first, so nothing is billed for a wrong one.
+  const ruleId = str(body?.ruleId);
+  if (ruleId && !(await c.env.DB.prepare('SELECT 1 FROM rule WHERE id = ? AND workspace_id = ?').bind(ruleId, ws).first())) return c.json({ error: 'Automation not found.' }, 400);
   if (handles.length > X_MAX_HANDLES) return c.json({ error: `Up to ${X_MAX_HANDLES} accounts at a time.` }, 400);
 
   const typed = str(body?.apiKey);
@@ -320,6 +323,12 @@ sources.post('/sources/x', async (c) => {
   stmts.push(audit(c.env, ws, c.var.userId, 'source.x', found.map((u) => u.username).join(',').slice(0, 200)));
   await c.env.DB.batch(stmts);
   const added = (await Promise.all(wsIds.map((id) => getWsSource(c.env, ws, id)))).filter((r): r is WsSourceRow => !!r);
+  // An automation limited to picked sources gets these too; one that reads all sources has them already.
+  if (ruleId) {
+    const rule = await c.env.DB.prepare('SELECT source_ids_json AS ids FROM rule WHERE id = ? AND workspace_id = ?').bind(ruleId, ws).first<{ ids: string }>();
+    const ids = rule ? (JSON.parse(rule.ids) as string[]) : [];
+    if (ids.length) await c.env.DB.prepare('UPDATE rule SET source_ids_json = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify([...new Set([...ids, ...added.map((r) => r.ws_id)])]), now(), ruleId).run();
+  }
   return c.json({ added: added.map(toPublic), notFound, already, notDone, error: stopped ?? undefined }, 201);
 });
 
@@ -377,6 +386,17 @@ sources.delete('/sources/:id', async (c) => {
     c.env.DB.prepare('DELETE FROM workspace_source WHERE id = ?').bind(row.ws_id),
     audit(c.env, c.var.workspaceId, c.var.userId, 'source.delete', row.catalog_id ?? undefined),
   ];
+  // Take it out of the automations that picked it. One left with no source is paused and keeps its list: an empty list
+  // means every source, which nobody asked for.
+  const { results: rules } = await c.env.DB.prepare('SELECT id, source_ids_json AS ids FROM rule WHERE workspace_id = ?').bind(c.var.workspaceId).all<{ id: string; ids: string }>();
+  for (const r of rules) {
+    const ids = JSON.parse(r.ids) as string[];
+    if (!ids.includes(row.ws_id)) continue;
+    const left = ids.filter((x) => x !== row.ws_id);
+    stmts.push(left.length
+      ? c.env.DB.prepare('UPDATE rule SET source_ids_json = ? WHERE id = ?').bind(JSON.stringify(left), r.id)
+      : c.env.DB.prepare("UPDATE rule SET enabled = 0, paused_reason = 'Its sources were removed. Pick others.' WHERE id = ?").bind(r.id));
+  }
   // A private source (and its sealed key) belongs to this workspace only: remove it fully.
   if (row.owner_workspace_id === c.var.workspaceId) stmts.push(c.env.DB.prepare('DELETE FROM source WHERE id = ?').bind(row.id));
   await c.env.DB.batch(stmts);

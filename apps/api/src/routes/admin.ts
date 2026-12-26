@@ -134,7 +134,8 @@ admin.delete('/apps/:platform', async (c) => {
 const XREAD_CAPS: Record<XProviderId, { ws: number; all: number }> = {
   x: { ws: 100, all: 1000 },
   // Small enough that each free trial lasts days, not hours.
-  twitterapis: { ws: 40, all: 40 }, socialdata: { ws: 40, all: 40 }, tweetapi: { ws: 20, all: 20 }, getxapi: { ws: 20, all: 20 }, twexapi: { ws: 10, all: 10 },
+  // TwitterAPIs: 5 accounts every 30 to 60 minutes, about $0.13 a day.
+  twitterapis: { ws: 160, all: 160 }, socialdata: { ws: 40, all: 40 }, tweetapi: { ws: 20, all: 20 }, getxapi: { ws: 20, all: 20 }, twexapi: { ws: 10, all: 10 },
 };
 
 admin.get('/xread', async (c) => {

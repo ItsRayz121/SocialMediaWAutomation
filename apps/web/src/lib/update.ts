@@ -32,7 +32,8 @@ export function watchForUpdates() {
   for (const e of ['input', 'pointerdown', 'keydown']) window.addEventListener(e, () => { touched = true; }, { capture: true, passive: true });
 
   // A deploy removes the old version's files: a screen not opened yet then can't load. The new version has it.
-  window.addEventListener('vite:preloadError', onNewVersion);
+  // The person is leaving their screen for it, so this reloads even after a tap.
+  window.addEventListener('vite:preloadError', (e) => { if (reloadOnce()) e.preventDefault(); });
 
   if (!('serviceWorker' in navigator)) return;
   let controlled = !!navigator.serviceWorker.controller; // the first install takes over too, and isn't an update

@@ -286,6 +286,12 @@ interface XRead {
 /** Whole days the credit lasts at least: the daily cap used in full, at the highest price a check can cost. */
 const daysLeft = (x: XRead) => (x.balanceUsd !== null && x.callUsd && x.token?.dailyCap ? Math.floor(x.balanceUsd / (x.callUsd * x.token.dailyCap)) : null);
 
+/** The random wait between checks of an account: 2/3 to 4/3 of the average. */
+function waitRange(hours: number): string {
+  const [lo, hi] = [(hours * 2) / 3, (hours * 4) / 3];
+  return hi <= 1.5 ? `${Math.round(lo * 60)}\u2013${Math.round(hi * 60)} min` : `${Math.round(lo * 10) / 10}\u2013${Math.round(hi * 10) / 10} h`;
+}
+
 /** One token per X reader that every user's X account sources read through, unless a user pastes their own. */
 function XReadPanel() {
   const [list, setList] = useState<XRead[] | null>(null);
@@ -297,7 +303,7 @@ function XReadPanel() {
     <section className="panel admin-card" aria-labelledby="h-xread">
       <h2 id="h-xread" className="row">
         X reading
-        <HelpTip label="X reading">A key saved here is shared, so users add X accounts by just pasting links. Reads bill your account there; two daily caps hold the cost. The X API is checked hourly. The unofficial ones bill empty checks too, so their checks are spread to make the daily cap last all day. They aren’t run by X and could close: add small amounts.</HelpTip>
+        <HelpTip label="X reading">A key saved here is shared, so users add X accounts by just pasting links. Reads bill your account there; two daily caps hold the cost. The X API is checked hourly. The unofficial ones bill empty checks too, so each account is checked at random, every 30–60 min at best, or slower to make the daily cap last. That takes about 32 reads a day per account. They aren’t run by X and could close: add small amounts.</HelpTip>
       </h2>
       {!list ? <p className="muted" aria-busy="true">Loading…</p> : (
         <ul className="list">
@@ -313,7 +319,7 @@ function XReadPanel() {
                         <span className="row"><span className={`dot ${x.token.enabled ? 'dot-ok' : ''}`} aria-hidden />{x.token.enabled ? 'On' : 'Off'}</span>
                         <span className="num">{x.token.masked}</span>
                         <span className="num">{x.usedToday}/{x.token.dailyCap} reads today</span>
-                        {x.checkHours !== null && x.token.enabled && <span className="num">Every {Math.round(x.checkHours * 10) / 10} h</span>}
+                        {x.checkHours !== null && x.token.enabled && <span className="num">Every {waitRange(x.checkHours)}</span>}
                         {x.callUsd !== null && x.id !== 'twexapi' && <span className="num">{x.balanceUsd === null ? 'Balance unknown' : `$${x.balanceUsd.toFixed(2)} left${days === null ? '' : `, at least ${days} ${days === 1 ? 'day' : 'days'}`}`}</span>}
                       </>
                     )}

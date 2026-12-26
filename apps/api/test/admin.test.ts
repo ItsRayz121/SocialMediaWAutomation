@@ -229,7 +229,7 @@ describe('admin X reading', () => {
     const [x, t] = JSON.parse(text).providers;
     expect(JSON.parse(text).providers).toHaveLength(6);
     expect(x).toMatchObject({ id: 'x', token: null, balanceUsd: null });
-    expect(t).toMatchObject({ id: 'twitterapis', balanceUsd: 0.48, token: { enabled: true, wsDailyCap: 40, dailyCap: 40 } });
+    expect(t).toMatchObject({ id: 'twitterapis', balanceUsd: 0.48, token: { enabled: true, wsDailyCap: 160, dailyCap: 160 } });
     expect((await req('/api/admin/xread/twitterapis', { method: 'DELETE', cookie: boss })).status).toBe(200);
     expect(((await (await req('/api/admin/xread', { cookie: boss })).json()) as any).providers[1].token).toBeNull();
   });

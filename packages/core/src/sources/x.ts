@@ -171,7 +171,8 @@ export function xPostText(p: any): string {
     const real = !isMedia && safeHttpUrl(typeof u.expanded_url === 'string' ? u.expanded_url : undefined);
     text = text.split(u.url).join(real || '');
   }
-  return toPlainText(text).replace(/[ \t]{2,}/g, ' ').trim();
+  // One at the end that isn't in the list is a quoted post, a card or a picture: useless in a rewrite.
+  return toPlainText(text).replace(/(?:\s*https:\/\/t\.co\/\w+)+\s*$/u, '').replace(/[ \t]{2,}/g, ' ').trim();
 }
 
 function toItem(id: string, text: string, username: string, imageUrl: string | undefined): FeedItem {

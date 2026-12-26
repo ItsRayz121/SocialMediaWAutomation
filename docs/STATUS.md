@@ -34,6 +34,9 @@ Branches are stacked: each phase branches from the previous one. Nothing is push
 X accounts and app updates (2026-12-26):
 - X accounts are added one at a time (paste, Add, paste the next); the sheet stays open and starts on a reader that already has a key.
 - The service worker now sets `skipWaiting` and `lib/update.ts` reloads an untouched screen, or shows "New version ready" when someone has typed. Before, the installed app stayed on the old version until every window was closed.
+- An account on a shared reader key is checked at a random 30 to 60 minutes (32 reads a day), or slower when the daily cap needs it. TwitterAPIs' default cap is now 160 a day (5 accounts, about $0.13 a day at most).
+- The add sheet picks the automation the new accounts feed: one limited to picked sources never saw them before. Removing a source takes it out of the automations; one left with none is paused.
+- An X post already written is not written again when its account is removed and added back.
 - Push ("tell me when they post") is not built. Prices Dec 2026: TwitterAPIs 1 account free, then $15/mo for 6; SocialData about $4.99/mo an account, limited release; official X Activity API $0.005 an event, reposts and replies included. Polling 4 accounts hourly through TwitterAPIs is about $2.30/mo.
 
 Phase 0–1: npm workspaces (not pnpm); same-Worker static assets (not Pages); `@cloudflare/vitest-plugin`; custom origin check; grey-green + pine + highlighter palette; moderate build-only npm audit findings accepted.

@@ -67,6 +67,8 @@ describe('X post text', () => {
       ] },
     })).toBe('Our report: https://example.com/report');
     expect(xPostText({ text: 'Plain https://t.co/zzz' })).toBe('Plain');
+    // a quoted post's link at the end isn't in the list
+    expect(xPostText({ text: 'See https://t.co/aaa https://t.co/quote', entities: { urls: [{ url: 'https://t.co/aaa', expanded_url: 'https://example.com/r' }] } })).toBe('See https://example.com/r');
   });
 });
 

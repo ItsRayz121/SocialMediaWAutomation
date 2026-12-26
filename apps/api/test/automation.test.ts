@@ -905,6 +905,31 @@ describe('posts spread over the day', () => {
     expect(kept.results.map((r) => r.title)).toEqual(['Fossas new', 'Fossas old']); // both are stored for the Inbox
   });
 
+  it('does not write an X post again when its account is removed and added back', async () => {
+    const u = await setup();
+    const ws = (await env.DB.prepare('SELECT workspace_id AS w FROM workspace_source WHERE id = ?').bind(u.wsSource).first<{ w: string }>())!.w;
+    const rule = await makeRule(u, { dailyCap: 6, include: 'kowaris' });
+    const { recordResult } = await import('../src/data/sources');
+    const add = async (api: string) => {
+      const sid = `src_${crypto.randomUUID()}`;
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO source (id, url, kind, api, catalog_id, title, owner_workspace_id, created_at) VALUES (?, ?, 'api', ?, 'x-account', '@n', ?, 0)").bind(sid, `https://x.example/${sid}`, api, ws),
+        env.DB.prepare("INSERT INTO workspace_source (id, workspace_id, source_id, label, include_json, exclude_json, created_at) VALUES (?, ?, ?, 'X: @n', '[]', '[]', 0)").bind(`ws_${sid}`, ws, sid),
+      ]);
+      await recordResult(env, sid, { ok: true, items: [{ guid: 'x:77', title: 'Kowaris rise', url: 'https://x.com/n/status/77', summary: '', publishedAt: Date.now() - 60_000 }] });
+      await env.DB.prepare('UPDATE rule SET last_scan_at = 1 WHERE id = ?').bind(rule.id).run();
+      return sid;
+    };
+    stubNet();
+    const sid = await add('getxapi');
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    await env.DB.prepare('DELETE FROM source WHERE id = ?').bind(sid).run();
+    await add('twitterapis');
+    await env.DB.prepare('UPDATE automation_run SET drafted_at = drafted_at - 20000000 WHERE rule_id = ?').bind(rule.id).run(); // past the gap
+    await runAutomation(env);
+    expect((await runs(rule.id)).map((r) => r.status).sort()).toEqual(['awaiting', 'skipped']);
+  });
+
   it('writes one story, holds the rest, and takes the next only after the gap', async () => {
     const u = await setup();
     const rule = await makeRule(u, { dailyCap: 6, include: 'bilbies' });

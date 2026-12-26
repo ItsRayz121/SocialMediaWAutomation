@@ -96,9 +96,13 @@ export async function takeReadQuota(
  */
 export const errorUnbilled = (provider: XProviderId, status: number) => status > 0 && (provider === 'x' || (status !== 403 && status !== 404));
 
+/** With room in the cap, an account is checked every 30 to 60 minutes, so 45 on average (32 a day). */
+const FASTEST = 45 * 60_000;
+
 /**
- * Time between checks of an account, per unofficial reader. They bill empty checks too, so a shared key's daily cap is
- * spread over the day (5 accounts on 40 reads a day: one check each every 3 hours) and can't be gone by the morning.
+ * Average time between checks of an account, per unofficial reader. They bill empty checks too, so a shared key's daily
+ * cap is spread over the day (5 accounts on 40 reads a day: one check each about every 3 hours) and can't be gone by the
+ * morning. Each wait on a shared key is random, from 2/3 to 4/3 of this (see refreshKeyedSources).
  */
 export async function readerGaps(env: Env): Promise<{ id: XProviderId; own: number; shared: number }[]> {
   const [rows, use] = await env.DB.batch<any>([
@@ -116,7 +120,7 @@ export async function readerGaps(env: Env): Promise<{ id: XProviderId; own: numb
     const row = rows!.results.find((r) => r.platform === slot(id));
     const n = use!.results.find((r) => r.api === id);
     if (!row) return { id, own, shared: own };
-    return { id, own, shared: Math.min(DAY, Math.max(HOUR, spread(n?.total ?? 0, row.daily_cap), spread(n?.most ?? 0, row.ws_daily_cap))) };
+    return { id, own, shared: Math.min(DAY, Math.max(FASTEST, spread(n?.total ?? 0, row.daily_cap), spread(n?.most ?? 0, row.ws_daily_cap))) };
   });
 }
 
