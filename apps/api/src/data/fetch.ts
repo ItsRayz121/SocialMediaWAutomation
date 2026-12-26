@@ -49,7 +49,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> 
  */
 export async function safeFetch(
   url: string,
-  opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number; allowHttp?: boolean; binary?: boolean; redirects?: boolean } = {},
+  opts: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number; allowHttp?: boolean; binary?: boolean; redirects?: boolean; method?: 'POST'; body?: string } = {},
 ): Promise<SafeResponse> {
   let current = url;
   let headers = opts.headers;
@@ -63,6 +63,8 @@ export async function safeFetch(
     try {
       res = await fetch(current, {
         redirect: 'manual',
+        method: opts.method,
+        body: opts.body,
         headers: { 'user-agent': UA, accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, text/html;q=0.8, */*;q=0.5', ...headers },
         signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
       });

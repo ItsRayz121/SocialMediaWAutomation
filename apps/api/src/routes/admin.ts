@@ -1,5 +1,5 @@
 import { Hono, type MiddlewareHandler } from 'hono';
-import { isOAuthPlatform, maskSecret, OAUTH_PROVIDERS, validateOAuthApp } from '@autopilot/core';
+import { isOAuthPlatform, isXProvider, maskSecret, OAUTH_PROVIDERS, validateOAuthApp, X_PROVIDERS, xProvider, type XProviderId } from '@autopilot/core';
 import type { AppEnv } from '../env';
 import { getPriorityShare, getSwitch, isAdmin, setPriorityShare, setSwitch, SWITCHES, type Switch } from '../data/admin';
 import { audit } from '../data/audit';
@@ -7,7 +7,7 @@ import { redirectUri, sharedAppRow } from '../data/oauth';
 import { PLATFORM_LIMITS } from '../data/platform-ai';
 import { isPlan, PLANS } from '../data/plan';
 import { seal } from '../data/vault';
-import { deleteSharedXRead, setSharedXRead, sharedReadsToday, sharedXReadRow, wakeSharedXSources } from '../data/xread';
+import { deleteSharedXRead, setSharedXRead, sharedReadsToday, sharedXReadRow, readerBalance, readerGaps, wakeSharedXSources } from '../data/xread';
 import { now } from '../ids';
 import { alertsToday, cloudflareUsage, cronTimes, FREE_LIMITS, usageReady } from '../data/health';
 
@@ -128,39 +128,55 @@ admin.delete('/apps/:platform', async (c) => {
 });
 
 /**
- * The one X read token everyone's X accounts use unless they paste their own. Stored sealed in platform_app under the
- * 'xread' platform. Reads through it bill Quilark's X app, so two daily caps (per user, everyone) hold the cost.
+ * One X read token per provider, used by everyone's X accounts unless they paste their own. Stored sealed in
+ * platform_app. Reads through it bill Quilark's account there, so two daily caps (per user, everyone) hold the cost.
  */
+const XREAD_CAPS: Record<XProviderId, { ws: number; all: number }> = {
+  x: { ws: 100, all: 1000 },
+  // Small enough that each free trial lasts days, not hours.
+  twitterapis: { ws: 40, all: 40 }, socialdata: { ws: 40, all: 40 }, tweetapi: { ws: 20, all: 20 }, getxapi: { ws: 20, all: 20 }, twexapi: { ws: 10, all: 10 },
+};
+
 admin.get('/xread', async (c) => {
-  const s = await sharedXReadRow(c.env);
-  return c.json({
-    keyUrl: 'https://developer.x.com/',
-    token: s ? { masked: s.masked, enabled: s.enabled, wsDailyCap: s.wsDailyCap, dailyCap: s.dailyCap } : null,
-    usedToday: await sharedReadsToday(c.env),
-  });
+  const gaps = await readerGaps(c.env);
+  const providers = await Promise.all(X_PROVIDERS.map(async (p) => {
+    const s = await sharedXReadRow(c.env, p.id);
+    return {
+      id: p.id, name: p.name, keyLabel: p.keyLabel, keyUrl: p.keyUrl, note: p.note, callUsd: p.callUsd ?? null, defaults: XREAD_CAPS[p.id],
+      token: s ? { masked: s.masked, enabled: s.enabled, wsDailyCap: s.wsDailyCap, dailyCap: s.dailyCap } : null,
+      usedToday: await sharedReadsToday(c.env, p.id),
+      balanceUsd: s ? await readerBalance(c.env, p.id, s) : null,
+      checkHours: s && p.callUsd ? gaps.find((g) => g.id === p.id)!.shared / 3_600_000 : null,
+    };
+  }));
+  return c.json({ providers });
 });
 
-admin.put('/xread', async (c) => {
+admin.put('/xread/:provider', async (c) => {
+  const provider = c.req.param('provider');
+  if (!isXProvider(provider)) return c.json({ error: 'Unknown provider.' }, 404);
   const body: any = (await c.req.json().catch(() => null)) ?? {};
-  const existing = await sharedXReadRow(c.env);
-  const wsDailyCap = cap(body.wsDailyCap, existing?.wsDailyCap ?? 100, 100_000);
-  const dailyCap = cap(body.dailyCap, existing?.dailyCap ?? 1000, 1_000_000);
+  const existing = await sharedXReadRow(c.env, provider);
+  const wsDailyCap = cap(body.wsDailyCap, existing?.wsDailyCap ?? XREAD_CAPS[provider].ws, 100_000);
+  const dailyCap = cap(body.dailyCap, existing?.dailyCap ?? XREAD_CAPS[provider].all, 1_000_000);
   if (wsDailyCap === null || dailyCap === null) return c.json({ error: 'Limits are whole numbers from 0.' }, 400);
   const enabled = typeof body.enabled === 'boolean' ? body.enabled : existing?.enabled ?? true;
   const given = typeof body.token === 'string' ? body.token.trim() : '';
-  if (!existing && !given) return c.json({ error: 'Paste your X Bearer token.' }, 400);
+  if (!existing && !given) return c.json({ error: `Paste the ${xProvider(provider).keyLabel}.` }, 400);
   if (given.length > 4000) return c.json({ error: 'Token is too long.' }, 400);
   const ciphertext = given ? await seal(c.env, given) : existing!.ciphertext;
   const masked = given ? maskSecret(given) : existing!.masked;
-  await setSharedXRead(c.env, { ciphertext, masked, enabled, wsDailyCap, dailyCap });
-  if (enabled && (given || !existing?.enabled)) await wakeSharedXSources(c.env);
-  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.save', enabled ? 'on' : 'off').run();
+  await setSharedXRead(c.env, provider, { ciphertext, masked, enabled, wsDailyCap, dailyCap });
+  if (enabled && (given || !existing?.enabled)) await wakeSharedXSources(c.env, provider);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.save', `${provider} ${enabled ? 'on' : 'off'}`).run();
   return c.json({ ok: true });
 });
 
-admin.delete('/xread', async (c) => {
-  await deleteSharedXRead(c.env);
-  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.delete').run();
+admin.delete('/xread/:provider', async (c) => {
+  const provider = c.req.param('provider');
+  if (!isXProvider(provider)) return c.json({ error: 'Unknown provider.' }, 404);
+  await deleteSharedXRead(c.env, provider);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.delete', provider).run();
   return c.json({ ok: true });
 });
 

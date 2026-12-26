@@ -213,3 +213,24 @@ describe('shared sign-in apps', () => {
     await env.DB.prepare("DELETE FROM rate_limit WHERE bucket LIKE 'shared:%'").run();
   });
 });
+
+describe('admin X reading', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('keeps one key per provider, never shows it, and reports the TwitterAPIs balance', async () => {
+    const boss = await asAdmin();
+    vi.stubGlobal('fetch', vi.fn(async (u: any) => (String(u) === 'https://api.twitterapis.com/account/me' ? json({ email: 'private@example.com', credits_remaining: 0.48 }) : json({}, 404))));
+    const put = (p: string, b: object) => req(`/api/admin/xread/${p}`, { method: 'PUT', cookie: boss, body: JSON.stringify(b) });
+    expect((await put('nope', { token: 'k' })).status).toBe(404);
+    expect((await put('twitterapis', {})).status).toBe(400);
+    expect((await put('twitterapis', { token: 'ta-secret-key-123' })).status).toBe(200);
+    const text = await (await req('/api/admin/xread', { cookie: boss })).text();
+    expect(text).not.toContain('ta-secret-key-123');
+    expect(text).not.toContain('private@example.com');
+    const [x, t] = JSON.parse(text).providers;
+    expect(JSON.parse(text).providers).toHaveLength(6);
+    expect(x).toMatchObject({ id: 'x', token: null, balanceUsd: null });
+    expect(t).toMatchObject({ id: 'twitterapis', balanceUsd: 0.48, token: { enabled: true, wsDailyCap: 40, dailyCap: 40 } });
+    expect((await req('/api/admin/xread/twitterapis', { method: 'DELETE', cookie: boss })).status).toBe(200);
+    expect(((await (await req('/api/admin/xread', { cookie: boss })).json()) as any).providers[1].token).toBeNull();
+  });
+});

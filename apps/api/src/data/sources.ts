@@ -1,13 +1,13 @@
 import {
   buildApiRequest, clip, FeedParseError, itemHash, MAX_ITEMS, MAX_SUMMARY, MAX_TITLE, parseApiResponse, parseFeed,
-  isXProvider, parseSitemap, parseXTimeline, redact, safeHttpUrl, toPlainText, xErrorMessage, xTimelineRequest, type FeedItem,
+  isXProvider, parseSitemap, parseXTimeline, redact, safeHttpUrl, toPlainText, xErrorMessage, xProviderName, xTimelineRequest, type FeedItem,
   type NewsApi, type XProviderId,
 } from '@autopilot/core';
 import type { Env } from '../env';
 import { newId, now } from '../ids';
 import { FetchError, safeFetch } from './fetch';
 import { unseal } from './vault';
-import { sharedXReadRow, takeReadQuota } from './xread';
+import { errorUnbilled, sharedXReadRow, takeReadQuota } from './xread';
 
 export interface SourceRow {
   id: string;
@@ -120,10 +120,10 @@ export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Pr
         secret = await unseal(env, s.secret_ciphertext);
       } else {
         // No own token: read through the admin's shared token, inside its daily caps.
-        const shared = await sharedXReadRow(env);
+        const shared = await sharedXReadRow(env, s.api);
         if (!shared?.enabled) return { ok: false, skipped: true, error: 'Shared X reading is off. Add your own X token in Edit.', items: [] };
         secret = await unseal(env, shared.ciphertext);
-        const q = await takeReadQuota(env, s.owner_workspace_id!, shared);
+        const q = await takeReadQuota(env, s.api, s.owner_workspace_id!, shared);
         if (!q.ok) return { ok: false, skipped: true, error: q.error, items: [] };
         releaseRead = q.refund;
       }
@@ -151,9 +151,9 @@ export async function fetchSource(env: Env, s: SourceRow, maxBytes?: number): Pr
     const items = s.kind === 'sitemap' ? parseSitemap(res.body) : parseFeed(res.body).items;
     return { ok: true, items, etag: res.etag, lastModified: res.lastModified };
   } catch (e) {
-    // An error status from X isn't billed. A timeout or a cut-off answer may be, so it keeps its slot.
-    if (releaseRead && e instanceof FetchError && e.status) await releaseRead();
-    const xMsg = s.kind === 'api' && isXProvider(s.api) ? xFetchError(e, !s.secret_ciphertext) : null;
+    // Most error answers aren't billed. A timeout or a cut-off answer may be, so it keeps its slot.
+    if (releaseRead && isXProvider(s.api) && e instanceof FetchError && errorUnbilled(s.api, e.status)) await releaseRead();
+    const xMsg = s.kind === 'api' && isXProvider(s.api) ? xFetchError(e, !s.secret_ciphertext, s.api) : null;
     const msg = xMsg ? xMsg : e instanceof FetchError ? e.message : e instanceof FeedParseError ? 'This address no longer returns a feed.' : 'Fetch failed.';
     return { ok: false, error: secret ? redact(msg, [secret]) : msg, items: [] };
   }
@@ -170,15 +170,16 @@ const xHandle = (s: SourceRow) => s.title.replace(/^@/, '');
  */
 async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise<FetchResult> {
   const tries: [string | null, boolean][] = [[s.etag, true], [s.etag, false]];
-  if (s.etag) tries.push([null, true], [null, false]);
+  if (s.etag && provider === 'x') tries.push([null, true], [null, false]);
   let res;
   for (let i = 0; ; i++) {
-    const req = xTimelineRequest(provider, s.url, key, tries[i]![0], tries[i]![1]);
+    const req = xTimelineRequest(provider, s.url, key, tries[i]![0], tries[i]![1], xHandle(s));
     try {
-      res = await safeFetch(req.url, { headers: req.headers, allowHttp: false, redirects: false });
+      if (!req) throw new FetchError(`${xProviderName(provider)} answered 400.`, 400);
+      res = await safeFetch(req.url, { ...req, allowHttp: false, redirects: false });
       break;
     } catch (e) {
-      if (!(e instanceof FetchError) || e.status !== 400 || i === tries.length - 1) throw e;
+      if (!(e instanceof FetchError) || (e.status !== 400 && !(provider !== 'x' && e.status === 422)) || i === tries.length - 1) throw e;
     }
   }
   let json: any;
@@ -187,13 +188,14 @@ async function fetchX(s: SourceRow, provider: XProviderId, key: string): Promise
   } catch {
     return { ok: false, error: 'X sent something unexpected.', items: [] };
   }
-  const { items, newestId, error } = parseXTimeline(provider, json, xHandle(s));
-  const unbilled = !(Array.isArray(json?.data) && json.data.length);
+  const { items, newestId, error } = parseXTimeline(provider, json, xHandle(s), s.etag);
+  // The unofficial readers can bill every answer, empty ones too.
+  const unbilled = provider === 'x' && !(Array.isArray(json?.data) && json.data.length);
   if (error) return { ok: false, error, unbilled, items: [] };
   return { ok: true, items, unbilled, etag: newestId ?? undefined };
 }
 
 /** FetchError text for X sources: plain words instead of "The site answered 401." */
-function xFetchError(e: unknown, shared: boolean): string | null {
-  return e instanceof FetchError && e.status ? xErrorMessage(e.status, shared) : null;
+function xFetchError(e: unknown, shared: boolean, provider: XProviderId): string | null {
+  return e instanceof FetchError && e.status ? xErrorMessage(e.status, shared, provider) : null;
 }

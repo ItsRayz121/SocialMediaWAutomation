@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { env } from 'cloudflare:test';
+import type { XProviderId } from '@autopilot/core';
 import { call, signUp } from './helpers';
 import { seal } from '../src/data/vault';
 import { setSharedXRead } from '../src/data/xread';
@@ -7,8 +8,8 @@ import { setSharedXRead } from '../src/data/xread';
 afterEach(() => vi.unstubAllGlobals());
 
 /** Sets the admin's shared X read token straight in the DB (no admin auth needed for the test). */
-async function setShared(token: string, opts: { enabled?: boolean; wsDailyCap?: number; dailyCap?: number } = {}) {
-  await setSharedXRead(env, {
+async function setShared(token: string, opts: { enabled?: boolean; wsDailyCap?: number; dailyCap?: number; provider?: XProviderId } = {}) {
+  await setSharedXRead(env, opts.provider ?? 'x', {
     ciphertext: await seal(env, token), masked: `${token.slice(0, 3)}\u2022\u2022\u2022\u2022`,
     enabled: opts.enabled ?? true, wsDailyCap: opts.wsDailyCap ?? 1000, dailyCap: opts.dailyCap ?? 10000,
   });
@@ -181,7 +182,7 @@ describe('X account sources', () => {
     // Shared sources store no token of their own; they read through the shared one.
     expect(await sourceSecret(r.added[0].id)).toMatchObject({ c: null });
     const list: any = await (await call('/api/sources', { cookie })).json();
-    expect(list.xShared).toBe(true);
+    expect(list.xShared).toEqual(['x']);
     expect(list.sources.every((s: any) => s.masked === undefined)).toBe(true);
     // A check uses the admin's token, not one the user gave.
     const refreshed: any = await (await call(`/api/sources/${r.added[0].id}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
@@ -207,7 +208,7 @@ describe('X account sources', () => {
     expect(res.status).toBe(400);
     expect(((await res.json()) as any).error).toMatch(/off/i);
     const list: any = await (await call('/api/sources', { cookie })).json();
-    expect(list.xShared).toBe(false);
+    expect(list.xShared).toEqual([]);
   });
 
   it('switches a shared X source to an own token and back', async () => {
@@ -294,7 +295,7 @@ describe('shared X reading: caps, failures and limits', () => {
     }
     expect((await row(wsId))!.fail_count).toBe(3);
     const { wakeSharedXSources } = await import('../src/data/xread');
-    await wakeSharedXSources(env);
+    await wakeSharedXSources(env, 'x');
     expect((await row(wsId))!.fail_count).toBe(0);
   });
 
@@ -329,5 +330,124 @@ describe('shared X reading: caps, failures and limits', () => {
     const error = ((await (await addX(cookie, { handles: 'ghost', apiKey: 'tok' })).json()) as any).error;
     expect(error).toMatch(/No X account found/);
     expect(error).not.toMatch(/saved/);
+  });
+});
+
+describe('TwitterAPIs, the second reader', () => {
+  const T = 'twitterapis' as const;
+  const post = (n: number, more: object = {}) => ({ id: `18660000000000000${String(n).padStart(2, '0')}`, text: `Post ${n}`, is_retweet: false, is_reply: false, ...more });
+  function stubT(timeline: (u: URL) => Response = () => json({ tweets: [] })) {
+    const seen: { url: URL; auth: string | null }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      seen.push({ url, auth: new Headers(init?.headers).get('authorization') });
+      const name = url.searchParams.get('username');
+      if (url.hostname === 'api.x.com') return json({ data: { id: '111', username: 'alice', name: 'alice' } });
+      if (url.pathname === '/twitter/user/info') return name === 'ghost' ? json({ error: 'not_found' }, 404) : json({ user: { id: name === 'alice' ? '111' : String(name!.length * 1000 + name!.charCodeAt(0)), username: name, name } });
+      if (url.pathname === '/twitter/user/tweets') return timeline(url);
+      return new Response('nope', { status: 404 });
+    }));
+    return seen;
+  }
+  const refresh = async (cookie: string, wsId: string): Promise<any> => (await call(`/api/sources/${wsId}/refresh`, { method: 'POST', cookie, body: '{}' })).json();
+  const wsOf = async (wsId: string) => (await env.DB.prepare('SELECT workspace_id AS w FROM workspace_source WHERE id = ?').bind(wsId).first<{ w: string }>())!.w;
+  const used = async (ws: string) => (await env.DB.prepare('SELECT count FROM rate_limit WHERE bucket = ?').bind(`xread:twitterapis:${ws}`).first<{ count: number }>())?.count ?? 0;
+
+  it('reads new posts only, through the shared key, and counts every answer, empty ones too', async () => {
+    const { cookie } = await signUp();
+    await setShared('ta-key-1', { provider: T });
+    let page = [post(2), post(1, { is_retweet: true })];
+    const seen = stubT(() => json({ tweets: page }));
+    const r: any = await (await addX(cookie, { provider: T, handles: 'alice', useShared: true })).json();
+    const id = r.added[0].id;
+    expect(r.added[0].api).toBe(T);
+    const ws = await wsOf(id);
+    expect(await refresh(cookie, id)).toMatchObject({ ok: true, added: 1 });
+    expect(seen.at(-1)!.url.href).toBe('https://api.twitterapis.com/twitter/user/tweets?user_id=111');
+    expect(seen.at(-1)!.auth).toBe('Bearer ta-key-1');
+    page = [post(3), post(2)];
+    expect(await refresh(cookie, id)).toMatchObject({ ok: true, added: 1 });
+    page = [];
+    await refresh(cookie, id);
+    expect(await used(ws)).toBe(4); // lookup + three checks
+    stubT(() => json({ error: 'upstream_unavailable' }, 503)); // not billed
+    expect((await refresh(cookie, id)).error).toMatch(/TwitterAPIs is having trouble/);
+    expect(await used(ws)).toBe(4);
+    stubT(() => json({ error: 'not_found' }, 404)); // the docs don't say: counted
+    await refresh(cookie, id);
+    expect(await used(ws)).toBe(5);
+  });
+
+  it('stops at its own daily cap, apart from the X API one', async () => {
+    const { cookie } = await signUp();
+    await setShared('x-tok', { wsDailyCap: 0 });
+    await setShared('ta-key-2', { provider: T, wsDailyCap: 2 });
+    const seen = stubT();
+    const id = ((await (await addX(cookie, { provider: T, handles: 'alice', useShared: true })).json()) as any).added[0].id;
+    expect((await refresh(cookie, id)).ok).toBe(true);
+    expect((await refresh(cookie, id)).error).toMatch(/today's 2 X reads/);
+    expect(seen).toHaveLength(2);
+  });
+
+  it('asks by username when user_id alone is refused', async () => {
+    const { cookie } = await signUp();
+    const seen = stubT((u) => (u.searchParams.has('user_id') ? json({ error: 'bad_request' }, 400) : json({ tweets: [post(5)] })));
+    const id = ((await (await addX(cookie, { provider: T, handles: 'alice', apiKey: 'own-key-1' })).json()) as any).added[0].id;
+    expect(await refresh(cookie, id)).toMatchObject({ ok: true, added: 1 });
+    expect(seen.at(-1)!.url.searchParams.get('username')).toBe('alice');
+  });
+
+  it('will not read one account through both providers', async () => {
+    const { cookie } = await signUp();
+    stubT();
+    expect((await addX(cookie, { handles: 'alice', apiKey: 'x-token-1' })).status).toBe(201);
+    expect((await addX(cookie, { provider: T, handles: 'alice', apiKey: 'ta-key-3' })).status).toBe(409);
+  });
+
+  it('spreads the daily cap over the day, and the cron waits that long', async () => {
+    const { readerGaps } = await import('../src/data/xread');
+    const gap = async (id: string) => (await readerGaps(env)).find((g) => g.id === id)!.shared;
+    const { runScheduled } = await import('../src/data/queue');
+    await env.DB.prepare("UPDATE workspace_source SET enabled = 0 WHERE source_id IN (SELECT id FROM source WHERE kind = 'api')").run(); // other tests' accounts
+    const { cookie } = await signUp();
+    await setShared('ta-key-4', { provider: T, wsDailyCap: 1000, dailyCap: 1000 });
+    stubT();
+    const r: any = await (await addX(cookie, { provider: T, handles: 'aa bb cc dd ee', useShared: true })).json();
+    expect(r.added).toHaveLength(5);
+    const H = 3_600_000;
+    expect(await gap(T)).toBe(H); // never more often than hourly
+    await setShared('ta-key-4', { provider: T, wsDailyCap: 40, dailyCap: 40 });
+    expect(await gap(T)).toBe(3 * H);
+    await setShared('ta-key-4', { provider: T, wsDailyCap: 20, dailyCap: 40 });
+    expect(await gap(T)).toBe(6 * H);
+    await setShared('ta-key-4', { provider: T, wsDailyCap: 40, dailyCap: 40 });
+    const age = (h: number) => env.DB.prepare("UPDATE source SET last_fetched_at = ? WHERE api = 'twitterapis'").bind(Date.now() - h * H).run();
+    const reads = async () => { const seen = stubT(); for (let i = 0; i < 8; i++) await runScheduled(env); return seen.filter((s) => s.url.pathname === '/twitter/user/tweets').length; };
+    await setShared('sd-key', { provider: 'socialdata', wsDailyCap: 1, dailyCap: 1 }); // another reader's cap changes nothing here
+    expect(await gap(T)).toBe(3 * H);
+    await age(2);
+    expect(await reads()).toBe(0);
+    await age(3.1);
+    expect(await reads()).toBe(5);
+  });
+
+  it('sends a POST reader its body, and retries SocialData by account id on a refused search', async () => {
+    const { cookie } = await signUp();
+    const seen: { url: string; method: string; body: string | null }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      seen.push({ url, method: init?.method ?? 'GET', body: (init?.body as string) ?? null });
+      if (url.endsWith('/twitter/users')) return json({ code: 200, data: [{ id: '7001', screen_name: 'twex', name: 'T' }] });
+      if (url.endsWith('/advanced_search/page')) return json({ code: 200, data: [{ tweet_id: '1866000000000000001', text: 'From Twex' }] });
+      if (url.endsWith('/twitter/user/soc')) return json({ id_str: '7002', screen_name: 'soc', name: 'S' });
+      if (url.includes('/twitter/search')) return json({ status: 'error' }, 422);
+      if (url.endsWith('/twitter/user/7002/tweets')) return json({ tweets: [{ id_str: '1866000000000000002', full_text: 'From Social' }] });
+      return new Response('nope', { status: 404 });
+    }));
+    const add = async (provider: string, handles: string) => ((await (await addX(cookie, { provider, handles, apiKey: `${provider}-key` })).json()) as any).added[0].id;
+    expect(await refresh(cookie, await add('twexapi', 'twex'))).toMatchObject({ ok: true, added: 1 });
+    expect(seen.at(-1)).toMatchObject({ method: 'POST', body: JSON.stringify({ searchTerms: ['from:twex'], sortBy: 'Latest' }) });
+    expect(await refresh(cookie, await add('socialdata', 'soc'))).toMatchObject({ ok: true, added: 1 });
+    expect(seen.at(-1)).toMatchObject({ method: 'GET' });
   });
 });

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import {
   assertPublicUrl, discoverSource, fillTemplate, isXProvider, maskSecret, matchesKeywords, parseKeywords, parseXHandles, parseXUser,
-  redact, searchCatalog, seedsFor, topTerms, UnsafeUrlError, X_CATALOG_ID, X_MAX_HANDLES, xErrorMessage, xTimelineBase,
+  redact, searchCatalog, seedsFor, topTerms, UnsafeUrlError, X_CATALOG_ID, X_MAX_HANDLES, X_PROVIDERS, xAccountId, xErrorMessage, xProvider, xProviderName, xTimelineBase,
   xUserLookupRequest, type CatalogSource, type XProviderId,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
@@ -11,7 +11,7 @@ import { FetchError, safeFetch } from '../data/fetch';
 import { allow } from '../data/rate-limit';
 import { fetchSource, recordResult, type SourceRow } from '../data/sources';
 import { seal, unseal } from '../data/vault';
-import { sharedXReadRow, takeReadQuota } from '../data/xread';
+import { errorUnbilled, sharedXReadRow, takeReadQuota } from '../data/xread';
 import { newId, now } from '../ids';
 
 export const sources = new Hono<AppEnv>();
@@ -96,8 +96,9 @@ sources.get('/catalog', async (c) => {
 
 sources.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(`${SELECT_WS} WHERE ws.workspace_id = ? ORDER BY ws.created_at DESC`).bind(c.var.workspaceId).all<WsSourceRow>();
-  // Whether the admin's shared X token is on, so "Add X accounts" can default to it instead of asking for a token.
-  const xShared = !!(await sharedXReadRow(c.env))?.enabled;
+  // Providers whose shared token (set by the admin) is on, so "Add X accounts" can default to one instead of asking for a token.
+  const on = await Promise.all(X_PROVIDERS.map(async (p) => ((await sharedXReadRow(c.env, p.id))?.enabled ? p.id : null)));
+  const xShared = on.filter((p) => p !== null);
   return c.json({ sources: results.map(toPublic), xShared });
 });
 
@@ -214,7 +215,7 @@ sources.post('/sources/x', async (c) => {
   const typed = str(body?.apiKey);
   if (typed.length > 256) return c.json({ error: 'Token is too long.' }, 400);
   const saved = typed ? null : await savedXKey(c.env, ws, provider);
-  const sharedRow = await sharedXReadRow(c.env);
+  const sharedRow = await sharedXReadRow(c.env, provider);
   const sharedOn = !!sharedRow?.enabled;
 
   // Which token reads X. 'own-typed' / 'own-saved' bill the user's own X app; 'shared' uses Quilark's token (set by
@@ -223,11 +224,11 @@ sources.post('/sources/x', async (c) => {
   let mode: Mode;
   if (typed) mode = 'own-typed';
   else if (body?.useShared === true) {
-    if (!sharedOn) return c.json({ error: 'Quilark\u2019s X reading is off. Paste your own X Bearer token.' }, 400);
+    if (!sharedOn) return c.json({ error: 'Quilark\u2019s X reading is off. Paste your own token.' }, 400);
     mode = 'shared';
   } else if (saved) mode = 'own-saved';
   else if (sharedOn) mode = 'shared';
-  else return c.json({ error: 'Paste your X Bearer token.' }, 400);
+  else return c.json({ error: provider === 'x' ? 'Paste your X Bearer token.' : `Paste your ${xProviderName(provider)} ${xProvider(provider).keyLabel}.` }, 400);
 
   let key: string;
   try {
@@ -239,8 +240,9 @@ sources.post('/sources/x', async (c) => {
   }
 
   // Duplicates are decided by account id (in the timeline URL), never by the stored @name, which goes stale on renames.
-  const { results: mine } = await c.env.DB.prepare('SELECT url FROM source WHERE owner_workspace_id = ? AND api = ?').bind(ws, provider).all<{ url: string }>();
-  const haveUrls = new Set(mine.map((r) => r.url));
+  // An account already read through another provider counts too: reading it twice would post its stories twice.
+  const { results: mine } = await c.env.DB.prepare('SELECT url, api FROM source WHERE owner_workspace_id = ? AND catalog_id = ?').bind(ws, X_CATALOG_ID).all<{ url: string; api: string }>();
+  const haveIds = new Set(mine.map((r) => xAccountId(r.url)));
   const found: { id: string; username: string }[] = [];
   const notFound: string[] = [];
   const already: string[] = [];
@@ -253,25 +255,25 @@ sources.post('/sources/x', async (c) => {
     // Shared-token lookups also draw on the daily caps; an answer X doesn't bill hands the slot back below.
     let rel: (() => Promise<void>) | null = null;
     if (mode === 'shared') {
-      const q = await takeReadQuota(c.env, ws, sharedRow!);
+      const q = await takeReadQuota(c.env, provider, ws, sharedRow!);
       if (!q.ok) { stopped = q.error; notDone = handles.slice(i); break; }
       rel = q.refund;
     }
     const req = xUserLookupRequest(provider, h, key);
     try {
-      const res = await safeFetch(req.url, { headers: req.headers, allowHttp: false, redirects: false });
+      const res = await safeFetch(req.url, { ...req, allowHttp: false, redirects: false });
       const answer = JSON.parse(res.body);
       const user = parseXUser(provider, answer);
       if (!user) {
         notFound.push(h);
-        if (rel && !answer?.data) await rel();
+        if (rel && provider === 'x' && !answer?.data) await rel();
       }
-      else if (haveUrls.has(xTimelineBase(provider, user.id)) || found.some((f) => f.id === user.id)) already.push(h);
+      else if (haveIds.has(user.id) || found.some((f) => f.id === user.id)) already.push(h);
       else found.push(user);
     } catch (e) {
-      if (rel && e instanceof FetchError && e.status) await rel();
+      if (rel && e instanceof FetchError && errorUnbilled(provider, e.status)) await rel();
       if (e instanceof FetchError && e.status === 404) { notFound.push(h); continue; }
-      const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status, mode === 'shared') : e instanceof FetchError ? e.message : 'X sent something unexpected.';
+      const msg = e instanceof FetchError && e.status ? xErrorMessage(e.status, mode === 'shared', provider) : e instanceof FetchError ? e.message : 'X sent something unexpected.';
       stopped = redact(msg, [key]);
       notDone = handles.slice(i);
       break;
@@ -290,7 +292,7 @@ sources.post('/sources/x', async (c) => {
   if (!found.length) {
     if (stmts.length) await c.env.DB.batch(stmts);
     // Tokens live on the X sources, so with none yet there was nowhere to save it.
-    const saveNote = stmts.length && mine.length ? ' Your new token is saved.' : '';
+    const saveNote = stmts.length && mine.some((r) => r.api === provider) ? ' Your new token is saved.' : '';
     if (stopped) return c.json({ error: stopped + saveNote }, 400);
     if (!notFound.length) return c.json({ error: `Already added.${saveNote}` }, 409);
     return c.json({ error: `No X account found: ${notFound.map((h) => `@${h}`).join(', ')}.${saveNote}` }, 400);
@@ -349,7 +351,7 @@ sources.patch('/sources/:id', async (c) => {
   const stmts = [c.env.DB.prepare('UPDATE workspace_source SET label = ?, include_json = ?, exclude_json = ?, enabled = ? WHERE id = ?').bind(label, include, exclude, enabled, row.ws_id)];
   // Switch every X source of the workspace back to Quilark's shared token (clears their own token).
   if (body.useShared === true && isXProvider(row.api) && row.owner_workspace_id === c.var.workspaceId) {
-    if (!(await sharedXReadRow(c.env))?.enabled) return c.json({ error: 'Quilark\u2019s X reading is off.' }, 400);
+    if (!(await sharedXReadRow(c.env, row.api))?.enabled) return c.json({ error: 'Quilark\u2019s X reading is off.' }, 400);
     stmts.push(c.env.DB.prepare('UPDATE source SET secret_ciphertext = NULL, secret_masked = NULL, fail_count = 0 WHERE owner_workspace_id = ? AND api = ?').bind(c.var.workspaceId, row.api));
     stmts.push(audit(c.env, c.var.workspaceId, c.var.userId, 'source.rotate', row.ws_id));
   }

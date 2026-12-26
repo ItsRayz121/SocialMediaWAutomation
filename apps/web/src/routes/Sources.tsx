@@ -1,4 +1,4 @@
-import { isXProvider, SKIP_WORDS, topTerms, X_MAX_HANDLES, X_PROVIDERS, type XProviderId } from '@autopilot/core';
+import { isXProvider, SKIP_WORDS, topTerms, X_MAX_HANDLES, X_OWN_HOURS, X_PROVIDERS, xProvider, type XProviderId } from '@autopilot/core';
 import { AtSign, Check, Globe, Newspaper, Pencil, Plus, RotateCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CostChip } from '../components/CostChip';
@@ -25,7 +25,7 @@ const EXCLUDE_HELP = 'Items with any of these words are hidden.';
 export function Sources() {
   const toast = useToast();
   const [mine, setMine] = useState<MySource[] | null>(null);
-  const [xShared, setXShared] = useState(false);
+  const [xShared, setXShared] = useState<XProviderId[]>([]);
   const [tab, setTab] = useState<Tab | null>(null);
   const [adding, setAdding] = useState(false);
   const [addingX, setAddingX] = useState(false);
@@ -35,9 +35,9 @@ export function Sources() {
   const [refreshing, setRefreshing] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const r = await api<{ sources: MySource[]; xShared?: boolean }>('/api/sources');
+    const r = await api<{ sources: MySource[]; xShared?: XProviderId[] }>('/api/sources');
     setMine(r.sources);
-    setXShared(!!r.xShared);
+    setXShared(Array.isArray(r.xShared) ? r.xShared : []);
     setTab((t) => t ?? (r.sources.length ? 'mine' : 'catalogue'));
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -355,9 +355,9 @@ function AddUrl({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Edit({ s, xShared, onDone }: { s: MySource; xShared: boolean; onDone: () => void }) {
+function Edit({ s, xShared, onDone }: { s: MySource; xShared: XProviderId[]; onDone: () => void }) {
   const [enabled, setEnabled] = useState(s.enabled);
-  const isX = isXProvider(s.api);
+  const reader = isXProvider(s.api) ? xProvider(s.api) : null;
   const { error, busy, onSubmit, run } = useSubmit(async (f) => {
     await api(`/api/sources/${s.id}`, { method: 'PATCH', json: { label: f.label, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), enabled, ...(f.useShared ? { useShared: true } : f.apiKey ? { apiKey: f.apiKey } : {}) } });
     onDone();
@@ -366,13 +366,13 @@ function Edit({ s, xShared, onDone }: { s: MySource; xShared: boolean; onDone: (
     <form className="stack" onSubmit={onSubmit}>
       <Field label="Name"><input className="input" name="label" defaultValue={s.label} maxLength={80} required /></Field>
       <KeywordFields include={s.include} exclude={s.exclude} query={`id=${encodeURIComponent(s.id)}`} />
-      {isX ? (
+      {reader ? (
         <>
-          <p className="muted small">{s.masked ? `Reading with your own token ${s.masked}` : 'Reading with Quilark\u2019s shared X access'}</p>
-          <Field label="Replace X token" hint="Optional. Used by all your X accounts.">
-            <input className="input" name="apiKey" type="password" placeholder={s.masked ?? 'Bearer token'} autoComplete="off" spellCheck={false} />
+          <p className="muted small">{s.masked ? `${reader.name}, your own ${reader.keyLabel} ${s.masked}` : `${reader.name}, Quilark\u2019s shared access`}</p>
+          <Field label={`Replace ${reader.keyLabel}`} hint="Optional. Used by all your accounts read this way.">
+            <input className="input" name="apiKey" type="password" placeholder={s.masked ?? reader.keyLabel} autoComplete="off" spellCheck={false} />
           </Field>
-          {s.masked && xShared && (
+          {s.masked && xShared.includes(reader.id) && (
             <button type="button" className="btn btn-ghost" disabled={busy} onClick={(e) => run(e.currentTarget.form!, { useShared: '1' })}>Use Quilark&rsquo;s shared access</button>
           )}
         </>
@@ -391,13 +391,20 @@ function Edit({ s, xShared, onDone }: { s: MySource; xShared: boolean; onDone: (
   );
 }
 
-function AddX({ mine, xShared, onDone }: { mine: MySource[]; xShared: boolean; onDone: (msg: string) => void }) {
-  const [provider, setProvider] = useState<XProviderId>(X_PROVIDERS[0]!.id);
-  const p = X_PROVIDERS.find((x) => x.id === provider)!;
-  const saved = mine.find((s) => s.api === provider && s.masked)?.masked;
+function AddX({ mine, xShared: sharedWith, onDone }: { mine: MySource[]; xShared: XProviderId[]; onDone: (msg: string) => void }) {
+  const [provider, setProvider] = useState<XProviderId>(sharedWith[0] ?? X_PROVIDERS[0]!.id);
+  const p = xProvider(provider);
+  const savedFor = (id: XProviderId) => mine.find((s) => s.api === id && s.masked)?.masked;
+  const saved = savedFor(provider);
+  const xShared = sharedWith.includes(provider);
   // 'shared' uses Quilark's token (admin-provided, no token needed); otherwise the user's saved or typed own token.
   const [useShared, setUseShared] = useState(xShared && !saved);
   const [newKey, setNewKey] = useState(!saved);
+  function pick(id: XProviderId) {
+    setProvider(id);
+    setUseShared(sharedWith.includes(id) && !savedFor(id));
+    setNewKey(!savedFor(id));
+  }
   const { error, busy, onSubmit } = useSubmit(async (f) => {
     const r = await api<{ added: MySource[]; notFound: string[]; already: string[]; notDone: string[]; error?: string }>('/api/sources/x', {
       method: 'POST',
@@ -411,17 +418,17 @@ function AddX({ mine, xShared, onDone }: { mine: MySource[]; xShared: boolean; o
     <form className="stack" onSubmit={onSubmit}>
       {X_PROVIDERS.length > 1 && (
         <Field label="Read with">
-          <select className="select" value={provider} onChange={(e) => setProvider(e.target.value as XProviderId)}>
+          <select className="select" value={provider} onChange={(e) => pick(e.target.value as XProviderId)}>
             {X_PROVIDERS.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>
         </Field>
       )}
       <div className="row">
         {!useShared && <CostChip cost="paid" />}
-        <span className="muted">{p.name}</span>
+        <span className="muted">Reading X</span>
         <HelpTip label="Reading X">{useShared
           ? 'Quilark provides the X reading, within a daily limit \u2014 no token needed. Posts become Inbox stories; rules rewrite them in your words, so add your own take rather than copying.'
-          : `${p.note} Posts become Inbox stories. Rules rewrite them in your words; add your own take rather than copying.`}</HelpTip>
+          : `${p.note}${p.callUsd ? ` Each account is checked every ${X_OWN_HOURS} hours. Not run by X, so it could close. It needs only the API key: never your X password.` : ''} Posts become Inbox stories. Rules rewrite them in your words; add your own take rather than copying.`}</HelpTip>
       </div>
       <Field label="Accounts" hint={`Up to ${X_MAX_HANDLES}. Separate with spaces or commas.`}>
         <textarea className="textarea" name="handles" required placeholder="@name, x.com/other" autoCapitalize="off" autoComplete="off" spellCheck={false} />
@@ -441,7 +448,7 @@ function AddX({ mine, xShared, onDone }: { mine: MySource[]; xShared: boolean; o
         </div>
       ) : (
         <>
-          <Field label={p.keyLabel} help={<>From your app at <a href={p.keyUrl} target="_blank" rel="noopener noreferrer">{new URL(p.keyUrl).hostname}</a>. Encrypted, never shown again, shared by all your X accounts.</>}>
+          <Field key={provider} label={p.keyLabel} help={<>From <a href={p.keyUrl} target="_blank" rel="noopener noreferrer">{new URL(p.keyUrl).hostname}</a>. Encrypted, never shown again, shared by all your X accounts.</>}>
             <input className="input" name="apiKey" type="password" required autoComplete="off" spellCheck={false} autoCapitalize="off" />
           </Field>
           {xShared && <button type="button" className="btn btn-ghost" onClick={() => setUseShared(true)}>Use Quilark&rsquo;s shared access instead</button>}

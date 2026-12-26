@@ -250,6 +250,13 @@ Phase 8 (so far):
   - Automation images: at 15 files the oldest ones whose posts are done make room (was: new posts went out without a picture for up to 3 days).
   - `GET /api/automations` gives each rule `nextAt`; Home, Automations and the bot's menu say "off", "paused" or "next post around …".
 
+- **Five unofficial X readers beside the official API (Dec 26).** Migration 0021 (unique index on X account sources).
+  - TwitterAPIs, SocialData, TweetAPI, GetXAPI, TwexAPI. None is run by X; key only, never X logins or cookies. twitterapi.io is left out: closed Dec 19. One table, `packages/core/src/sources/x-readers.ts` (requests and field names per reader, from their docs or OpenAPI specs); names and prices in `X_PROVIDERS`. **None tried with a live key yet.**
+  - SocialData bills per post, so it searches `from:… since_id:…` and pays for new posts only (an X rename makes it, and TwexAPI, find nothing: add the account again). The others send the latest ~20 posts each time; `parseXTimeline` drops seen posts, reposts, replies and an old pinned post. SocialData's docs show no picture field, and TwexAPI's balance answer isn't documented, so its balance isn't shown.
+  - Admin › X reading: one key per reader (`/api/admin/xread/:provider`, rows `xread` and `xread:<id>`), each with its own caps and counters. Default reads a day: 40 TwitterAPIs and SocialData, 20 TweetAPI and GetXAPI, 10 TwexAPI, so free trials last days. Shows the balance and the least days it lasts.
+  - `readerGaps` spreads each cap over the day (5 accounts on 40 reads: every 3 hours, never under 1 hour). With a user's own key: every 3 hours.
+  - An account read through one reader can't be added through another (its stories would post twice). To switch, remove it and add it again.
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

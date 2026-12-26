@@ -270,39 +270,63 @@ function AppForm({ a, onDone }: { a: SharedApp; onDone: () => void }) {
 }
 
 interface XRead {
+  id: string;
+  name: string;
+  keyLabel: string;
   keyUrl: string;
+  note: string;
+  callUsd: number | null; // the most one check costs; null when only posts are billed
+  defaults: { ws: number; all: number };
   token: { masked: string; enabled: boolean; wsDailyCap: number; dailyCap: number } | null;
   usedToday: number;
+  balanceUsd: number | null;
+  checkHours: number | null;
 }
 
-/** The one X API token every user's X account sources read through, unless a user pastes their own. */
+/** Whole days the credit lasts at least: the daily cap used in full, at the highest price a check can cost. */
+const daysLeft = (x: XRead) => (x.balanceUsd !== null && x.callUsd && x.token?.dailyCap ? Math.floor(x.balanceUsd / (x.callUsd * x.token.dailyCap)) : null);
+
+/** One token per X reader that every user's X account sources read through, unless a user pastes their own. */
 function XReadPanel() {
-  const [x, setX] = useState<XRead | null>(null);
-  const [editing, setEditing] = useState(false);
-  const load = useCallback(() => api<XRead>('/api/admin/xread').then(setX), []);
+  const [list, setList] = useState<XRead[] | null>(null);
+  const [editing, setEditing] = useState<XRead | null>(null);
+  const load = useCallback(() => api<{ providers: XRead[] }>('/api/admin/xread').then((r) => setList(r.providers)), []);
   useEffect(() => { void load(); }, [load]);
 
   return (
     <section className="panel admin-card" aria-labelledby="h-xread">
       <h2 id="h-xread" className="row">
         X reading
-        <HelpTip label="X reading">One X API Bearer token, shared so users add X accounts by just pasting their links. Reads bill this token&rsquo;s X developer app (about $0.005 a post read, docs.x.com Dec 2026), so two daily caps hold the cost. A user who pastes their own token bills their own app instead. Each account is checked about hourly; an empty check costs nothing.</HelpTip>
+        <HelpTip label="X reading">A key saved here is shared, so users add X accounts by just pasting links. Reads bill your account there; two daily caps hold the cost. The X API is checked hourly. The unofficial ones bill empty checks too, so their checks are spread to make the daily cap last all day. They aren’t run by X and could close: add small amounts.</HelpTip>
       </h2>
-      {!x ? <p className="muted" aria-busy="true">Loading…</p> : (
-        <div className="list-sub">
-          {!x.token ? <span>Not set</span> : (
-            <>
-              <span className="row"><span className={`dot ${x.token.enabled ? 'dot-ok' : ''}`} aria-hidden />{x.token.enabled ? 'On' : 'Off'}</span>
-              <span className="num">{x.token.masked}</span>
-              <span className="num">{x.usedToday}/{x.token.dailyCap} reads today</span>
-            </>
-          )}
-          <span className="spacer" />
-          <button className="btn btn-ghost btn-icon" onClick={() => setEditing(true)} aria-label="Edit X reading token"><Pencil aria-hidden /></button>
-        </div>
+      {!list ? <p className="muted" aria-busy="true">Loading…</p> : (
+        <ul className="list">
+          {list.map((x) => {
+            const days = daysLeft(x);
+            return (
+              <li key={x.id} className="list-row">
+                <div className="list-main">
+                  <span>{x.name}</span>
+                  <div className="list-sub">
+                    {!x.token ? <span>Not set</span> : (
+                      <>
+                        <span className="row"><span className={`dot ${x.token.enabled ? 'dot-ok' : ''}`} aria-hidden />{x.token.enabled ? 'On' : 'Off'}</span>
+                        <span className="num">{x.token.masked}</span>
+                        <span className="num">{x.usedToday}/{x.token.dailyCap} reads today</span>
+                        {x.checkHours !== null && x.token.enabled && <span className="num">Every {Math.round(x.checkHours * 10) / 10} h</span>}
+                        {x.callUsd !== null && x.id !== 'twexapi' && <span className="num">{x.balanceUsd === null ? 'Balance unknown' : `$${x.balanceUsd.toFixed(2)} left${days === null ? '' : `, at least ${days} ${days === 1 ? 'day' : 'days'}`}`}</span>}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <button className="btn btn-ghost btn-icon" onClick={() => setEditing(x)} aria-label={`Edit ${x.name}`}><Pencil aria-hidden /></button>
+              </li>
+            );
+          })}
+        </ul>
       )}
-      <Sheet open={editing} onClose={() => setEditing(false)} title="X reading token">
-        {x && <XReadForm x={x} onDone={async () => { setEditing(false); await load(); }} />}
+      <Sheet open={!!editing} onClose={() => setEditing(null)} title={editing?.name ?? ''}>
+        {editing && <XReadForm key={editing.id} x={editing} onDone={async () => { setEditing(null); await load(); }} />}
       </Sheet>
     </section>
   );
@@ -320,7 +344,7 @@ function XReadForm({ x, onDone }: { x: XRead; onDone: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await api('/api/admin/xread', {
+      await api(`/api/admin/xread/${x.id}`, {
         method: 'PUT',
         json: { token: f.get('token'), enabled: f.get('enabled') === 'on', wsDailyCap: f.get('wsDailyCap'), dailyCap: f.get('dailyCap') },
       });
@@ -335,7 +359,7 @@ function XReadForm({ x, onDone }: { x: XRead; onDone: () => void }) {
   async function remove() {
     setBusy(true);
     try {
-      await api('/api/admin/xread', { method: 'DELETE' });
+      await api(`/api/admin/xread/${x.id}`, { method: 'DELETE' });
       toast('Removed.');
       onDone();
     } catch (err) {
@@ -346,16 +370,17 @@ function XReadForm({ x, onDone }: { x: XRead; onDone: () => void }) {
 
   return (
     <form className="stack" onSubmit={save}>
-      <a className="notice" href={x.keyUrl} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open the X developer portal</a>
-      <Field label="Bearer token" hint={x.token ? `Saved: ${x.token.masked}. Leave empty to keep it.` : 'App-only Bearer token from your X app.'}>
+      <a className="notice" href={x.keyUrl} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open {new URL(x.keyUrl).hostname}</a>
+      <p className="muted small">{x.note}{x.callUsd !== null && ' Prices: Dec 2026.'}</p>
+      <Field label={x.keyLabel} hint={x.token ? `Saved: ${x.token.masked}. Leave empty to keep it.` : x.id === 'x' ? 'App-only Bearer token from your X app.' : 'Only the API key. Never your X password or cookies.'}>
         <input className="input" name="token" type="password" required={!x.token} autoComplete="off" spellCheck={false} maxLength={4000} />
       </Field>
       <div className="row row-wrap">
         <Field label="Reads a day per user" help="Per workspace, per UTC day. 0 stops shared reading for a user.">
-          <input className="input" name="wsDailyCap" type="number" min={0} max={100000} required defaultValue={x.token?.wsDailyCap ?? 100} inputMode="numeric" />
+          <input className="input" name="wsDailyCap" type="number" min={0} max={100000} required defaultValue={x.token?.wsDailyCap ?? x.defaults.ws} inputMode="numeric" />
         </Field>
-        <Field label="Reads a day, everyone" help="All users together, per UTC day. Your cost ceiling: each read is up to ~$0.10 (a check of up to 20 posts).">
-          <input className="input" name="dailyCap" type="number" min={0} max={1000000} required defaultValue={x.token?.dailyCap ?? 1000} inputMode="numeric" />
+        <Field label="Reads a day, everyone" help={x.callUsd ? `All users together, per UTC day. Your cost ceiling: ${x.defaults.all} reads a day is at most $${(x.callUsd * x.defaults.all * 30).toFixed(2)} a month. Checks are spread over the day to fit.` : 'All users together, per UTC day. Your cost ceiling: each read is up to ~$0.10 (a check of up to 20 posts).'}>
+          <input className="input" name="dailyCap" type="number" min={0} max={1000000} required defaultValue={x.token?.dailyCap ?? x.defaults.all} inputMode="numeric" />
         </Field>
       </div>
       <label className="row switch-row">
