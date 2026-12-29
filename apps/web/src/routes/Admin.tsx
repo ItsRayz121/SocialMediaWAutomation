@@ -284,6 +284,7 @@ interface XRead {
 }
 
 interface XPush { masked: string; enabled: boolean; dailyCap: number; usedToday: number; watching?: number; refused?: string[]; error?: string | null }
+interface XMonitor { accounts: { id: string; name: string }[]; chosen: string | null; on: boolean; error: string | null }
 const ALERT_USD = 0.005; // docs.x.com, Dec 2026
 
 /** Whole days the credit lasts at least: the daily cap used in full, at the highest price a check can cost. */
@@ -301,7 +302,9 @@ function XReadPanel() {
   const [editing, setEditing] = useState<XRead | null>(null);
   const [push, setPush] = useState<XPush | null>(null);
   const [pushOpen, setPushOpen] = useState(false);
-  const load = useCallback(() => api<{ providers: XRead[]; push: XPush | null }>('/api/admin/xread').then((r) => { setList(r.providers); setPush(r.push); }), []);
+  const [monitor, setMonitor] = useState<XMonitor | null>(null);
+  const [monitorOpen, setMonitorOpen] = useState(false);
+  const load = useCallback(() => api<{ providers: XRead[]; push: XPush | null; monitor: XMonitor }>('/api/admin/xread').then((r) => { setList(r.providers); setPush(r.push); setMonitor(r.monitor); }), []);
   useEffect(() => { void load(); }, [load]);
 
   return (
@@ -351,10 +354,28 @@ function XReadPanel() {
             </div>
             <button className="btn btn-ghost btn-icon" onClick={() => setPushOpen(true)} aria-label="Edit instant alerts"><Pencil aria-hidden /></button>
           </li>
+          <li className="list-row">
+            <div className="list-main">
+              <span>Free alert (TwitterAPIs)</span>
+              <div className="list-sub">
+                {!monitor?.chosen ? <span>Not set</span> : (
+                  <>
+                    <span className="row"><span className={`dot ${monitor.error ? 'dot-bad' : monitor.on ? 'dot-ok' : ''}`} aria-hidden />{monitor.error ? 'Not working' : monitor.on ? 'On' : 'Off'}</span>
+                    <span>{monitor.accounts.find((a) => a.id === monitor.chosen)?.name ?? 'Account not followed now'}</span>
+                  </>
+                )}
+              </div>
+              {monitor?.error && <p className="field-error">{monitor.error}</p>}
+            </div>
+            <button className="btn btn-ghost btn-icon" onClick={() => setMonitorOpen(true)} aria-label="Edit free alert"><Pencil aria-hidden /></button>
+          </li>
         </ul>
       )}
       <Sheet open={pushOpen} onClose={() => setPushOpen(false)} title="Instant alerts">
         <XPushForm push={push} ready={!!list?.find((x) => x.id === 'x')?.token} reload={load} onDone={() => setPushOpen(false)} />
+      </Sheet>
+      <Sheet open={monitorOpen} onClose={() => setMonitorOpen(false)} title="Free alert">
+        {monitor && <XMonitorForm monitor={monitor} reload={load} onDone={() => setMonitorOpen(false)} />}
       </Sheet>
       <Sheet open={!!editing} onClose={() => setEditing(null)} title={editing?.name ?? ''}>
         {editing && <XReadForm key={editing.id} x={editing} onDone={async () => { setEditing(null); await load(); }} />}
@@ -411,6 +432,48 @@ function XPushForm({ push, ready, reload, onDone }: { push: XPush | null; ready:
         {push && (confirmDelete
           ? <button type="button" className="btn btn-danger" disabled={busy} onClick={() => run(() => api('/api/admin/xpush', { method: 'DELETE' }), 'Removed.')}>Remove instant alerts?</button>
           : <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Remove</button>)}
+        <span className="spacer" />
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  );
+}
+
+/** TwitterAPIs watches one account for free and tells Quilark about a minute after it posts. */
+function XMonitorForm({ monitor, reload, onDone }: { monitor: XMonitor; reload: () => Promise<void>; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const accountId = String(new FormData(e.currentTarget).get('account')) || null;
+    setBusy(true);
+    setError('');
+    try {
+      await api('/api/admin/xmonitor', { method: 'PUT', json: { accountId } });
+      toast(accountId ? 'Free alert is on.' : 'Free alert is off.');
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+      await reload().catch(() => undefined);
+    }
+  }
+
+  if (!monitor.accounts.length && !monitor.chosen) return <p className="muted">First add an X account with TwitterAPIs in Sources.</p>;
+  const known = monitor.accounts.some((a) => a.id === monitor.chosen);
+  return (
+    <form className="stack" onSubmit={save}>
+      <Field label="Account" help="TwitterAPIs watches one account for free and usually alerts within about a minute, with no promised speed. Its posts are still checked the normal way too, as a backup. Turn on “Right away” in the automation, or posts are still spread over the day.">
+        <select className="select" name="account" defaultValue={known ? monitor.chosen! : ''}>
+          <option value="">None</option>
+          {monitor.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+      </Field>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row">
         <span className="spacer" />
         <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
       </div>

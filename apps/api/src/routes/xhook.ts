@@ -2,7 +2,23 @@ import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { draftInstant } from '../data/automation';
 import { unseal } from '../data/vault';
+import { monitorSigned, takeMonitorAlert } from '../data/xmonitor';
 import { syncXPush, takeXAlert, xPushRow, xSign } from '../data/xpush';
+
+/** Called by TwitterAPIs' servers (data/xmonitor.ts). Never answers 410: that switches their webhook off. */
+export const xMonitorHook = new Hono<AppEnv>();
+
+xMonitorHook.post('/', async (c) => {
+  const raw = await c.req.arrayBuffer();
+  const ok = await monitorSigned(c.env, c.req.header('x-twitterapis-signature') ?? '', raw);
+  if (ok === null) return c.json({ error: 'Not found' }, 404);
+  if (!ok) return c.json({ error: 'Forbidden' }, 403);
+  let body: unknown;
+  try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return c.json({ ok: true }); }
+  const workspaces = await takeMonitorAlert(c.env, body);
+  if (workspaces.length) await afterReply(c, draftInstant(c.env, workspaces));
+  return c.json({ ok: true });
+});
 
 /** Called by X's servers (data/xpush.ts), never by a browser. */
 export const xWebhook = new Hono<AppEnv>();

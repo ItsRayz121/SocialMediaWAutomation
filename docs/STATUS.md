@@ -282,6 +282,11 @@ Phase 8 (so far):
   - Rule option "Right away" (`instant`): no spreading. An alert is written at once after the reply to X; if Cloudflare cuts it short it gets one more try. Stories from before a source was added (less 2 hours) stay in the Inbox, and stories held before the option was turned on aren't released. One story is never written by two runs at once. The daily limit and quiet hours still apply.
   - If Bot Fight Mode is turned on, check that X's calls to `/api/x/webhook` still get through.
 
+- **Free alert through TwitterAPIs (code done Dec 29, not tried live).** TwitterAPIs watches one account per customer for free and calls `/api/x/monitor` about a minute after a post (no promised speed). Code: `data/xmonitor.ts`, `routes/xhook.ts`.
+  - Admin › X reading › Free alert: pick one account that is read through the shared TwitterAPIs key. Quilark makes the webhook and the monitor itself, sends a test message, and checks both hourly (2 free calls). The normal checks go on as the backup.
+  - Choice in `app_setting` `xmonitor`, setup in `xmonitor_state` (their signing secret sealed; they show it once, so a lost one means a new webhook). Only our own webhook and its monitor are touched.
+  - From their docs, unverified live: the paths `/twitter/monitor` and `/twitter/webhook`, the time format in the signature, and whether removing a monitor frees the free slot at once.
+
 - **Unofficial readers dropped late posts (fixed Dec 29).** TwitterAPIs can answer with only a sample of the newest posts (its docs), and a post missing from one answer was dropped as seen when it came later. Posts up to 24 h older than the newest seen one now count; repeats are dropped when stored. Live before the fix: 4 accounts reading fine, 37 reads that day, but @WatcherGuru and @CoinDesk had only 5-8 new posts in two days.
 
 ## Open items for later phases

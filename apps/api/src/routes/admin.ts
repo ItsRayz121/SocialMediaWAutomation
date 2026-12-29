@@ -8,6 +8,7 @@ import { PLATFORM_LIMITS } from '../data/platform-ai';
 import { isPlan, PLANS } from '../data/plan';
 import { seal } from '../data/vault';
 import { deleteSharedXRead, setSharedXRead, sharedReadsToday, sharedXReadRow, readerBalance, readerGaps, wakeSharedXSources } from '../data/xread';
+import { chooseMonitor, monitorable, monitorStatus, removeMonitor, syncMonitor } from '../data/xmonitor';
 import { clearXPush, removeXPush, setXPush, syncXPush, xAlertsToday, xPushRow, xPushStatus } from '../data/xpush';
 import { now } from '../ids';
 import { alertsToday, cloudflareUsage, cronTimes, FREE_LIMITS, usageReady } from '../data/health';
@@ -153,7 +154,7 @@ admin.get('/xread', async (c) => {
   }));
   const p = await xPushRow(c.env);
   const push = p ? { masked: p.masked, enabled: p.enabled, dailyCap: p.dailyCap, usedToday: await xAlertsToday(c.env), ...(await xPushStatus(c.env)) } : null;
-  return c.json({ providers, push });
+  return c.json({ providers, push, monitor: await monitorStatus(c.env) });
 });
 
 admin.put('/xread/:provider', async (c) => {
@@ -180,9 +181,10 @@ admin.put('/xread/:provider', async (c) => {
   await setSharedXRead(c.env, provider, { ciphertext, masked, enabled, wsDailyCap, dailyCap });
   if (push && given) await setXPush(c.env, { ...push, hookId: '' });
   const synced = push && (given || enabled !== existing?.enabled) ? await syncXPush(c.env) : null;
+  const freeError = provider === 'twitterapis' && (given || enabled !== existing?.enabled) ? await syncMonitor(c.env) : null;
   // The same app's new token finds its webhook again, so nothing is left behind.
   const left = cleared.warning && (await xPushRow(c.env))?.hookId !== push!.hookId ? cleared.warning : null;
-  const warning = [left, synced?.error && `Instant alerts: ${synced.error}`].filter(Boolean).join(' ') || undefined;
+  const warning = [left, synced?.error && `Instant alerts: ${synced.error}`, freeError && `Free alert: ${freeError}`].filter(Boolean).join(' ') || undefined;
   if (enabled && (given || !existing?.enabled)) await wakeSharedXSources(c.env, provider);
   await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.save', `${provider} ${enabled ? 'on' : 'off'}`).run();
   return c.json({ ok: true, warning });
@@ -194,6 +196,7 @@ admin.delete('/xread/:provider', async (c) => {
   // Alerts bill until their subscriptions are gone, and removing those needs this token.
   const gone = provider === 'x' ? await removeXPush(c.env) : {};
   if (gone.error) return c.json({ error: `Instant alerts are still on at X. ${gone.error}` }, 502);
+  if (provider === 'twitterapis') await removeMonitor(c.env);
   await deleteSharedXRead(c.env, provider);
   await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.delete', provider).run();
   return c.json({ ok: true, warning: gone.warning });
@@ -228,6 +231,17 @@ admin.delete('/xpush', async (c) => {
   if (gone.error) return c.json({ error: gone.error }, 502);
   await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xpush.delete').run();
   return c.json({ ok: true, warning: gone.warning });
+});
+
+/** The free TwitterAPIs alert: `accountId` of the one account to watch, or null for none. */
+admin.put('/xmonitor', async (c) => {
+  const body: any = (await c.req.json().catch(() => null)) ?? {};
+  const id = body.accountId ?? null;
+  if (id !== null && !(await monitorable(c.env)).some((a) => a.id === id)) return c.json({ error: 'Pick an account added with TwitterAPIs.' }, 400);
+  if (id && !(await sharedXReadRow(c.env, 'twitterapis'))?.enabled) return c.json({ error: 'Turn TwitterAPIs on first.' }, 400);
+  const error = await chooseMonitor(c.env, id);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xmonitor.save', id ? 'on' : 'off').run();
+  return error ? c.json({ error: `Saved, but not working yet. ${error}` }, 502) : c.json({ ok: true });
 });
 
 /** Crons, Cloudflare usage against the free limits, and today's alerts. */
