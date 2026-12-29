@@ -8,6 +8,7 @@ import { PLATFORM_LIMITS } from '../data/platform-ai';
 import { isPlan, PLANS } from '../data/plan';
 import { seal } from '../data/vault';
 import { deleteSharedXRead, setSharedXRead, sharedReadsToday, sharedXReadRow, readerBalance, readerGaps, wakeSharedXSources } from '../data/xread';
+import { clearXPush, removeXPush, setXPush, syncXPush, xAlertsToday, xPushRow, xPushStatus } from '../data/xpush';
 import { now } from '../ids';
 import { alertsToday, cloudflareUsage, cronTimes, FREE_LIMITS, usageReady } from '../data/health';
 
@@ -150,7 +151,9 @@ admin.get('/xread', async (c) => {
       checkHours: s && p.callUsd ? gaps.find((g) => g.id === p.id)!.shared / 3_600_000 : null,
     };
   }));
-  return c.json({ providers });
+  const p = await xPushRow(c.env);
+  const push = p ? { masked: p.masked, enabled: p.enabled, dailyCap: p.dailyCap, usedToday: await xAlertsToday(c.env), ...(await xPushStatus(c.env)) } : null;
+  return c.json({ providers, push });
 });
 
 admin.put('/xread/:provider', async (c) => {
@@ -167,18 +170,64 @@ admin.put('/xread/:provider', async (c) => {
   if (given.length > 4000) return c.json({ error: 'Token is too long.' }, 400);
   const ciphertext = given ? await seal(c.env, given) : existing!.ciphertext;
   const masked = given ? maskSecret(given) : existing!.masked;
+  // The new token may be from another X app, which can't remove the old app's alerts: that is done with the old token.
+  const push = provider === 'x' ? await xPushRow(c.env) : null;
+  const cleared = push && given ? await clearXPush(c.env) : {};
+  if (cleared.error) {
+    await setXPush(c.env, push!);
+    return c.json({ error: `Not saved: instant alerts couldn\u2019t be moved. ${cleared.error}` }, 502);
+  }
   await setSharedXRead(c.env, provider, { ciphertext, masked, enabled, wsDailyCap, dailyCap });
+  if (push && given) await setXPush(c.env, { ...push, hookId: '' });
+  const synced = push && (given || enabled !== existing?.enabled) ? await syncXPush(c.env) : null;
+  // The same app's new token finds its webhook again, so nothing is left behind.
+  const left = cleared.warning && (await xPushRow(c.env))?.hookId !== push!.hookId ? cleared.warning : null;
+  const warning = [left, synced?.error && `Instant alerts: ${synced.error}`].filter(Boolean).join(' ') || undefined;
   if (enabled && (given || !existing?.enabled)) await wakeSharedXSources(c.env, provider);
   await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.save', `${provider} ${enabled ? 'on' : 'off'}`).run();
-  return c.json({ ok: true });
+  return c.json({ ok: true, warning });
 });
 
 admin.delete('/xread/:provider', async (c) => {
   const provider = c.req.param('provider');
   if (!isXProvider(provider)) return c.json({ error: 'Unknown provider.' }, 404);
+  // Alerts bill until their subscriptions are gone, and removing those needs this token.
+  const gone = provider === 'x' ? await removeXPush(c.env) : {};
+  if (gone.error) return c.json({ error: `Instant alerts are still on at X. ${gone.error}` }, 502);
   await deleteSharedXRead(c.env, provider);
   await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xread.delete', provider).run();
-  return c.json({ ok: true });
+  return c.json({ ok: true, warning: gone.warning });
+});
+
+/**
+ * Instant alerts for the official X API. Saved before X is called, because X checks the webhook (which needs the
+ * secret) while it is being registered.
+ */
+const XPUSH_CAP = 50; // about $0.25 a day at most
+
+admin.put('/xpush', async (c) => {
+  const body: any = (await c.req.json().catch(() => null)) ?? {};
+  const existing = await xPushRow(c.env);
+  if (!(await sharedXReadRow(c.env, 'x'))) return c.json({ error: 'Save the X API Bearer token first.' }, 400);
+  const dailyCap = cap(body.dailyCap, existing?.dailyCap ?? XPUSH_CAP, 100_000);
+  if (dailyCap === null) return c.json({ error: 'Limits are whole numbers from 0.' }, 400);
+  const secret = typeof body.secret === 'string' ? body.secret.trim() : '';
+  if (!existing && !secret) return c.json({ error: 'Paste the app\u2019s secret.' }, 400);
+  if (secret.length > 500) return c.json({ error: 'Secret is too long.' }, 400);
+  await setXPush(c.env, {
+    ciphertext: secret ? await seal(c.env, secret) : existing!.ciphertext, masked: secret ? maskSecret(secret) : existing!.masked,
+    enabled: typeof body.enabled === 'boolean' ? body.enabled : existing?.enabled ?? true, hookId: existing?.hookId ?? '', dailyCap,
+  });
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xpush.save').run();
+  const s = await syncXPush(c.env, !!secret);
+  return s?.error ? c.json({ error: `Saved, but not working yet. ${s.error}` }, 502) : c.json({ ok: true, watching: s?.watching ?? 0 });
+});
+
+admin.delete('/xpush', async (c) => {
+  const gone = await removeXPush(c.env);
+  if (gone.error) return c.json({ error: gone.error }, 502);
+  await audit(c.env, c.var.workspaceId, c.var.userId, 'admin.xpush.delete').run();
+  return c.json({ ok: true, warning: gone.warning });
 });
 
 /** Crons, Cloudflare usage against the free limits, and today's alerts. */

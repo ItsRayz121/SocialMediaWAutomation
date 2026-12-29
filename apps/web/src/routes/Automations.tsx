@@ -135,6 +135,7 @@ export function Automations() {
                   <div className="list-sub">
                     <span>{r.mode === 'auto' ? 'Autopilot' : 'Ask me'}</span>
                     <span className="num">{r.dailyCap}/day</span>
+                    {r.instant && <span>Right away</span>}
                     <span>{r.include.length ? r.include.slice(0, 3).join(', ') : 'Any item'}</span>
                   </div>
                   {r.enabled && !!r.nextAt && <p className="small muted num">Next {r.mode === 'auto' ? 'post' : 'draft'} around {clock(r.nextAt)}</p>}
@@ -228,7 +229,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       name: f.name, enabled: rule?.enabled ?? true, include: keywords(f.include ?? ''), exclude: keywords(f.exclude ?? ''), promptId: f.promptId, voiceId: f.voiceId || null,
       channelIds: picked, mode,
       // Sources removed since have no checkbox to untick, and the server refuses them.
-      sourceIds: sources.length ? srcs.filter((id) => sources.some((s) => s.id === id)) : srcs, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC',
+      sourceIds: sources.length ? srcs.filter((id) => sources.some((s) => s.id === id)) : srcs, dailyCap: Number(f.dailyCap), tz: f.tz || 'UTC', instant: f.instant === 'on',
       quietStart: qs, quietEnd: qe, maxSlop: mode === 'auto' ? Number(f.maxSlop) : rule?.maxSlop ?? 30,
       unslop: f.unslop === 'on', image: image !== 'off', imageFrom: image === 'off' ? rule?.imageFrom ?? 'site' : image,
     };
@@ -306,7 +307,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
       </div>
 
       <div className="grid-2">
-        <Field label="Posts per day" hint="You choose: 1 to 50" help="The most this rule writes in 24 hours, spread out: 6 a day is one about every 4 hours. Other stories wait, and the newest goes out next. Each post uses your AI quota: Quilark free covers 25 a day for all your rules together, and Unslop uses one more each. Add your own key for more.">
+        <Field label="Posts per day" hint="You choose: 1 to 50" help="The most this rule writes in 24 hours, spread out unless “Right away” is on: 6 a day is one about every 4 hours. Other stories wait, and the newest goes out next. Each post uses your AI quota: Quilark free covers 25 a day for all your rules together, and Unslop uses one more each. Add your own key for more.">
           <input className="input num" name="dailyCap" type="number" min={1} max={50} defaultValue={rule?.dailyCap} placeholder="e.g. 10" inputMode="numeric" required />
         </Field>
         {mode === 'auto' && (
@@ -315,6 +316,12 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
           </Field>
         )}
       </div>
+
+      <label className="check-row">
+        <input type="checkbox" name="instant" defaultChecked={rule?.instant ?? false} />
+        <span>Right away</span>
+        <HelpTip label="Right away">Writes each new story as soon as it arrives, instead of spreading posts over the day. Best for X accounts with instant alerts. The daily limit and quiet hours still apply.</HelpTip>
+      </label>
 
       <fieldset className="fieldset">
         <legend className="field-label">Before it reaches you</legend>

@@ -42,15 +42,16 @@ const WAIT_MS = 12 * 3_600_000;
 const DAY_MS = 86_400_000;
 const TURN = `${WAITING} Posts are spread over the day.`;
 
-/** A rule's posts are spread out: 6 a day means one about every 4 hours, so a busy hour can't use up the whole day. */
-const gapOf = (dailyCap: number) => (TICK.spread ? Math.floor(DAY_MS / dailyCap) : 0);
+/** A rule's posts are spread out: 6 a day means one about every 4 hours, so a busy hour can't use up the whole day. An instant rule doesn't wait. */
+const spreads = (r: Pick<RuleRow, 'instant'>) => TICK.spread && !r.instant;
+const gapOf = (r: Pick<RuleRow, 'instant' | 'daily_cap'>) => (spreads(r) ? Math.floor(DAY_MS / r.daily_cap) : 0);
 /** Runs that count for that gap: a story that failed or was dropped sent nothing, so the next one needn't wait. */
 const SPACED = "status NOT IN ('failed', 'skipped')";
 
 export interface RuleRow {
   id: string; workspace_id: string; name: string; enabled: number; source_ids_json: string; include_json: string; exclude_json: string;
   prompt_id: string; channel_ids_json: string; mode: RuleMode; daily_cap: number; quiet_start: number | null; quiet_end: number | null;
-  tz: string; max_slop: number; unslop: number; image: number; image_from: 'ai' | 'site'; voice_id: string | null; cap_noted_at: number | null; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
+  tz: string; max_slop: number; unslop: number; image: number; image_from: 'ai' | 'site'; voice_id: string | null; instant: number; cap_noted_at: number | null; fail_count: number; paused_reason: string | null; last_scan_at: number; created_at: number; updated_at: number;
 }
 export interface RunRow {
   id: string; workspace_id: string; rule_id: string; item_id: string; item_title: string; draft_id: string | null; status: string;
@@ -63,7 +64,7 @@ export const quietOf = (r: RuleRow): Quiet | null =>
 export const ruleOut = (r: RuleRow) => ({
   id: r.id, name: r.name, enabled: r.enabled === 1, sourceIds: JSON.parse(r.source_ids_json) as string[],
   include: JSON.parse(r.include_json) as string[], exclude: JSON.parse(r.exclude_json) as string[], promptId: r.prompt_id,
-  channelIds: JSON.parse(r.channel_ids_json) as string[], mode: r.mode, dailyCap: r.daily_cap, quiet: quietOf(r), tz: r.tz,
+  channelIds: JSON.parse(r.channel_ids_json) as string[], mode: r.mode, dailyCap: r.daily_cap, instant: r.instant === 1, quiet: quietOf(r), tz: r.tz,
   maxSlop: r.max_slop, unslop: r.unslop !== 0, image: r.image === 1, imageFrom: r.image_from, voiceId: r.voice_id ?? null, pausedReason: r.paused_reason, createdAt: r.created_at,
 });
 
@@ -90,7 +91,7 @@ export async function nextTimes(env: Env, ws: string, rules: RuleRow[]): Promise
   return new Map(rules.filter((r) => r.enabled).map((r) => {
     const mine = results.filter((x) => x.rule_id === r.id);
     const last = mine.find((x) => x.status !== 'failed' && x.status !== 'skipped')?.drafted_at;
-    let at = Math.max(t, last ? last + gapOf(r.daily_cap) : 0, mine.length >= r.daily_cap ? mine[r.daily_cap - 1]!.drafted_at + DAY_MS : 0);
+    let at = Math.max(t, last ? last + gapOf(r) : 0, mine.length >= r.daily_cap ? mine[r.daily_cap - 1]!.drafted_at + DAY_MS : 0);
     if (r.mode === 'auto') at = nextAllowed(at, quietOf(r), r.tz);
     return [r.id, at - t > 60_000 ? at : null];
   }));
@@ -116,15 +117,30 @@ interface Hit { id: string; title: string; summary: string; inc: string; exc: st
 
 /** A newly added X account brings its last ~20 posts, weeks old for a quiet one. Older than this they stay in the Inbox. */
 const X_BACKLOG_MS = 3 * 86_400_000;
+/** An instant rule is for news as it happens: a source's stories from before it was added (less this) stay in the Inbox,
+ * or its first check would send them all at once. Later ones count however late a slow reader finds them. */
+const INSTANT_BACKLOG_MS = 2 * 3_600_000;
+/** Instant rules read this far back again, so a post stored while another scan ran isn't missed. Handled ones are left out. */
+const RECHECK_MS = 2 * 60_000;
+
+/** Stories held by an ordinary rule are old news once it becomes instant: without this they'd all go out in a row. */
+export const dropHeld = (env: Env, ruleId: string) => env.DB.prepare(
+  `UPDATE automation_run SET reason = 'Held before “Right away” was on.', updated_at = ? WHERE rule_id = ? AND status = 'capped' AND draft_id IS NULL AND reason LIKE '${WAITING}%'`,
+).bind(now(), ruleId);
 
 /** Turns new items into runs for the rules due a scan. Matches past the rule's daily limit are held right here, so they
- * never take a tick: the newest that fit become pending, the rest wait (claimNext picks them up when there's room). */
-export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<number> {
+ * never take a tick: the newest that fit become pending, the rest wait (claimNext picks them up when there's room).
+ * With `instantOf`, only the instant rules of those workspaces, due or not. */
+export async function scanRules(env: Env, limit = RULES_PER_TICK, instantOf?: string[]): Promise<number> {
   const t = now();
-  const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE enabled = 1 AND last_scan_at < ? ORDER BY (SELECT priority FROM workspace WHERE workspace.id = rule.workspace_id) DESC, last_scan_at LIMIT ?')
-    .bind(t - SCAN_EVERY_MS, limit).all<RuleRow>();
+  const { results: rules } = await env.DB.prepare('SELECT * FROM rule WHERE enabled = 1 AND ' +
+    (instantOf ? `instant = 1 AND workspace_id IN (${instantOf.map(() => '?').join(',')})` : 'last_scan_at < ?') +
+    ' ORDER BY (SELECT priority FROM workspace WHERE workspace.id = rule.workspace_id) DESC, last_scan_at LIMIT ?')
+    .bind(...(instantOf ?? [t - SCAN_EVERY_MS]), limit).all<RuleRow>();
   let created = 0;
   for (const rule of rules) {
+    // Never back past the moment the rule was made or turned on (both set updated_at): what came before is backlog.
+    const since = rule.instant ? Math.max(rule.last_scan_at - RECHECK_MS, Math.min(rule.last_scan_at, rule.updated_at)) : rule.last_scan_at;
     const { results } = await env.DB.prepare(
       `SELECT i.id, i.title, i.summary, i.fetched_at, ws.include_json AS inc, ws.exclude_json AS exc, ws.id AS wsid
        FROM item i JOIN workspace_source ws ON ws.source_id = i.source_id AND ws.workspace_id = ?1 AND ws.enabled = 1
@@ -132,8 +148,10 @@ export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<numbe
        JOIN source s ON s.id = i.source_id
        WHERE i.fetched_at > ?2 AND (st.state IS NULL OR st.state = 'saved')
          AND (s.catalog_id IS NOT '${X_CATALOG_ID}' OR i.sort_at > i.fetched_at - ${X_BACKLOG_MS})
+         ${rule.instant ? `AND CASE WHEN i.published_at IS NULL THEN i.fetched_at > ws.created_at + ${INSTANT_BACKLOG_MS} ELSE i.sort_at > ws.created_at - ${INSTANT_BACKLOG_MS} END` : ''}
+         AND NOT EXISTS (SELECT 1 FROM automation_run r WHERE r.rule_id = ?3 AND r.item_id = i.id)
        ORDER BY i.fetched_at, i.sort_at, i.id LIMIT ${SCAN_WINDOW}`,
-    ).bind(rule.workspace_id, rule.last_scan_at).all<Hit>();
+    ).bind(rule.workspace_id, since, rule.id).all<Hit>();
     // Items of one ingest batch share fetched_at. On a full window, stop just before the last timestamp so its
     // remaining rows are read next time (runs are unique per rule and item, so re-reading is harmless).
     const last = results.at(-1)?.fetched_at;
@@ -152,10 +170,10 @@ export async function scanRules(env: Env, limit = RULES_PER_TICK): Promise<numbe
       : null;
     const used = now24?.n ?? 0;
     // Spread out: one at a time, and only once the gap since the last one has passed.
-    const turn = !now24?.waiting && (now24?.last ?? 0) <= t - gapOf(rule.daily_cap) ? 1 : 0;
-    const room = Math.min(Math.max(0, rule.daily_cap - used), TICK.spread ? turn : Infinity);
+    const turn = !now24?.waiting && (now24?.last ?? 0) <= t - gapOf(rule) ? 1 : 0;
+    const room = Math.min(Math.max(0, rule.daily_cap - used), spreads(rule) ? turn : Infinity);
     const held = hits.length - Math.min(room, hits.length); // hits run oldest first: the newest get the room
-    const full = !TICK.spread || used >= rule.daily_cap;
+    const full = !spreads(rule) || used >= rule.daily_cap;
     const capReason = full ? `${WAITING} Daily limit of ${rule.daily_cap} reached.` : TURN;
     await env.DB.batch([
       ...hits.map((h, i) => env.DB.prepare(
@@ -333,10 +351,11 @@ export async function draftRun(env: Env, claimed: RunRow): Promise<Decided | 'ca
     env.DB.prepare('UPDATE rule SET fail_count = 0 WHERE id = ?').bind(rule.id),
     // With images on, the run goes back to "pending" with its draft attached and the next tick makes the image, so
     // drafting and drawing never share one cron run's subrequest budget (50 on the free plan).
-    setRun(env, claimed.id, { draft_id: draftId, slop: out.slop, ...(rule.image ? { status: 'pending' as const, reason: out.unslopNote } : {}) }),
+    // regen 0: a try cut short before there was a draft isn't one of autopilot's rewrites (finishWithImage reads it so).
+    setRun(env, claimed.id, { draft_id: draftId, slop: out.slop, regen: 0, ...(rule.image ? { status: 'pending' as const, reason: out.unslopNote } : {}) }),
   ]);
   if (rule.image) return 'imaging';
-  return decide(env, { run: { ...claimed, draft_id: draftId, slop: out.slop }, rule, chans, platforms, variants: out.variants, slop: out.slop, over: out.over, title: item.title, url: item.url, notes: [out.unslopNote], hasImage: false });
+  return decide(env, { run: { ...claimed, draft_id: draftId, slop: out.slop, regen: 0 }, rule, chans, platforms, variants: out.variants, slop: out.slop, over: out.over, title: item.title, url: item.url, notes: [out.unslopNote], hasImage: false });
 }
 
 /**
@@ -668,6 +687,8 @@ export async function closeRunMessage(env: Env, ws: string, run: Pick<RunRow, 't
 /** Must match the second entry of triggers.crons in wrangler.jsonc. (The Worker entry may only export handlers.) */
 export const AUTOMATION_CRON = '0-59 * * * *';
 
+/** No other run of the same story is being written now: two at once would both miss "Already drafted" and post twice. */
+const alone = (r: string) => `NOT EXISTS (SELECT 1 FROM automation_run o WHERE o.status = 'drafting' AND +o.workspace_id = ${r}.workspace_id AND o.item_id = ${r}.item_id AND o.id != ${r}.id)`;
 const notSeen = (seen: string[], col: string) => (seen.length ? `AND ${col} NOT IN (${seen.map(() => '?').join(',')})` : '');
 
 /**
@@ -682,31 +703,48 @@ function claimNext(env: Env, t: number, seen: string[], first: boolean) {
        SELECT id FROM (
          SELECT * FROM (
            SELECT p.id, 0 AS held, ${priorityOf('p.workspace_id')} AS prio FROM automation_run p
-           WHERE p.status = 'pending' ${notSeen(seen, 'p.id')} ORDER BY prio ${dir}, p.created_at LIMIT 1)
+           WHERE p.status = 'pending' AND ${alone('p')} ${notSeen(seen, 'p.id')} ORDER BY prio ${dir}, (SELECT instant FROM rule WHERE rule.id = p.rule_id) DESC, p.created_at LIMIT 1)
          UNION ALL
          SELECT * FROM (
            SELECT r.id, 1 AS held, ${priorityOf('r.workspace_id')} AS prio FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1
-           WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' ${notSeen(seen, 'r.id')}
+           WHERE r.status = 'capped' AND r.created_at > ? AND r.draft_id IS NULL AND r.reason LIKE '${WAITING}%' AND ${alone('r')} ${notSeen(seen, 'r.id')}
              AND (SELECT COUNT(*) FROM automation_run d WHERE d.rule_id = r.rule_id AND d.drafted_at > ?) < ru.daily_cap
-             ${TICK.spread ? `AND NOT EXISTS (SELECT 1 FROM automation_run g WHERE g.rule_id = r.rule_id AND g.${SPACED} AND g.drafted_at > ? - ${DAY_MS} / ru.daily_cap)` : ''}
+             ${TICK.spread ? `AND (ru.instant = 1 OR NOT EXISTS (SELECT 1 FROM automation_run g WHERE g.rule_id = r.rule_id AND g.${SPACED} AND g.drafted_at > ? - ${DAY_MS} / ru.daily_cap))` : ''}
            ORDER BY prio ${dir}, r.created_at DESC, (SELECT i.sort_at FROM item i WHERE i.id = r.item_id) DESC LIMIT 1)
        ) ORDER BY prio ${dir}, held LIMIT 1
      ) RETURNING *`,
   ).bind(t, ...seen, t - WAIT_MS, ...seen, t - DAY_MS, ...(TICK.spread ? [t] : [])).first<RunRow>();
 }
 
+/**
+ * A post just arrived by an X alert: matches it against the instant rules and writes one draft now, without waiting for
+ * the cron. The rest stay pending for the next ticks, as does this one if Cloudflare cuts it short (see `again`).
+ */
+export async function draftInstant(env: Env, workspaces: string[]): Promise<void> {
+  if (!(await scanRules(env, RULES_PER_TICK, workspaces))) return;
+  const claimed = await env.DB.prepare(
+    `UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = (
+       SELECT r.id FROM automation_run r JOIN rule ru ON ru.id = r.rule_id AND ru.enabled = 1 AND ru.instant = 1
+       WHERE r.status = 'pending' AND r.draft_id IS NULL AND ${alone('r')} AND r.workspace_id IN (${workspaces.map(() => '?').join(',')}) ORDER BY r.created_at DESC LIMIT 1
+     ) RETURNING *`,
+  ).bind(now(), ...workspaces).first<RunRow>();
+  if (claimed) await draftRun(env, claimed);
+}
+
 /** Automation cron, every minute (its own trigger, so its own budget beside the publisher). */
 export async function runAutomation(env: Env) {
   await ensureWebhook(env);
   const t = now();
-  // Interrupted runs: without a draft they failed. With one, autopilot tries again (then drops it) and other rules
-  // wait for the user, and say so on Telegram.
+  // Interrupted runs: without a draft they failed (an instant rule's gets one more try). With one, autopilot tries
+  // again (then drops it) and other rules wait for the user, and say so on Telegram.
   const auto = "(SELECT mode FROM rule WHERE rule.id = automation_run.rule_id) = 'auto'";
+  const again = 'draft_id IS NULL AND regen = 0 AND (SELECT instant FROM rule WHERE rule.id = automation_run.rule_id) = 1';
   const { results: stuck } = await env.DB.prepare(
     `UPDATE automation_run SET
-       status = CASE WHEN draft_id IS NULL THEN 'failed' WHEN ${auto} THEN CASE WHEN regen < ${AUTO_RETRIES} THEN 'pending' ELSE 'failed' END ELSE 'awaiting' END,
-       reason = CASE WHEN draft_id IS NULL THEN 'Timed out.' WHEN ${auto} THEN 'It was interrupted.' ELSE 'Check this one: it was interrupted.' END,
-       regen = regen + CASE WHEN draft_id IS NOT NULL AND ${auto} THEN 1 ELSE 0 END, updated_at = ?
+       status = CASE WHEN ${again} THEN 'pending' WHEN draft_id IS NULL THEN 'failed' WHEN ${auto} THEN CASE WHEN regen < ${AUTO_RETRIES} THEN 'pending' ELSE 'failed' END ELSE 'awaiting' END,
+       drafted_at = CASE WHEN ${again} THEN NULL ELSE drafted_at END,
+       reason = CASE WHEN ${again} THEN 'It was interrupted.' WHEN draft_id IS NULL THEN 'Timed out.' WHEN ${auto} THEN 'It was interrupted.' ELSE 'Check this one: it was interrupted.' END,
+       regen = regen + CASE WHEN (${again}) OR (draft_id IS NOT NULL AND ${auto}) THEN 1 ELSE 0 END, updated_at = ?
      WHERE status = 'drafting' AND updated_at < ? RETURNING *`,
   ).bind(t, t - STUCK_MS).all<RunRow>();
   for (const r of stuck.filter((x) => x.status === 'awaiting').slice(0, 2)) {

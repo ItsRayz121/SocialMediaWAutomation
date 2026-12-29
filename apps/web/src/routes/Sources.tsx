@@ -14,6 +14,7 @@ type Tab = 'mine' | 'catalogue';
 
 function Health({ s }: { s: MySource }) {
   const h = s.health;
+  if (s.instant && h.ok !== false) return <span className="row"><span className="dot dot-ok" aria-hidden />Instant</span>;
   if (h.ok === null) return <span className="row"><span className="dot" aria-hidden />Waiting for first check</span>;
   if (h.ok) return <span className="row"><span className="dot dot-ok" aria-hidden />Checked {ago(h.lastFetchedAt)}</span>;
   return <span className="row health-bad"><span className="dot dot-bad" aria-hidden /><span className="health-err" title={h.error ?? undefined}>{h.error ?? 'Failed'}</span></span>;

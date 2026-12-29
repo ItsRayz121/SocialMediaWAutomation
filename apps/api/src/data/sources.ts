@@ -68,8 +68,20 @@ export async function recordResult(env: Env, sourceId: string, r: FetchResult): 
         .bind(t, r.etag ?? null, r.lastModified ?? null, sourceId)
     : env.DB.prepare('UPDATE source SET last_fetched_at = ?, last_ok = 0, last_error = ?, fail_count = fail_count + ? WHERE id = ?')
         .bind(t, clip(r.error ?? 'Fetch failed', 200), r.skipped ? 0 : 1, sourceId);
-  const items = r.ok ? r.items.map(cleanItem).filter((i): i is FeedItem => !!i).slice(0, MAX_ITEMS) : [];
-  const inserts = await Promise.all(items.map(async (i) => {
+  const inserts = r.ok ? await itemInserts(env, sourceId, r.items, t) : [];
+  const results = await env.DB.batch([health, ...inserts]);
+  return results.slice(1).reduce((n, res) => n + (res.meta?.changes ?? 0), 0);
+}
+
+/** Items that came outside a check (an X alert): the source's check time, health and last seen id stay as they are. */
+export async function addItems(env: Env, sourceId: string, items: FeedItem[]): Promise<number> {
+  const inserts = await itemInserts(env, sourceId, items, now());
+  return inserts.length ? (await env.DB.batch(inserts)).reduce((n, res) => n + (res.meta?.changes ?? 0), 0) : 0;
+}
+
+function itemInserts(env: Env, sourceId: string, raw: FeedItem[], t: number) {
+  const items = raw.map(cleanItem).filter((i): i is FeedItem => !!i).slice(0, MAX_ITEMS);
+  return Promise.all(items.map(async (i) => {
     const published = i.publishedAt;
     const sortAt = published && published < t ? published : t;
     return env.DB.prepare(
@@ -77,8 +89,6 @@ export async function recordResult(env: Env, sourceId: string, r: FetchResult): 
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(newId('it'), sourceId, await itemHash(i), i.title, i.url, i.summary, i.imageUrl ?? null, i.author ?? null, published ?? null, sortAt, t);
   }));
-  const results = await env.DB.batch([health, ...inserts]);
-  return results.slice(1).reduce((n, res) => n + (res.meta?.changes ?? 0), 0);
 }
 
 export function pruneOldItems(env: Env) {

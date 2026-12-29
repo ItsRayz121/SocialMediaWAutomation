@@ -56,6 +56,8 @@ export interface RuleInput {
   channelIds: string[];
   mode: RuleMode;
   dailyCap: number;
+  /** Write each story as soon as it arrives, instead of spreading the posts over the day. */
+  instant: boolean;
   quiet: Quiet | null;
   tz: string;
   /** Autopilot posts only when every version scores at or under this. */
@@ -110,7 +112,7 @@ export function validateRule(b: any): { ok: true; rule: RuleInput } | { ok: fals
     ok: true,
     rule: {
       name, enabled: b?.enabled !== false, sourceIds, include: parseKeywords(b?.include), exclude: parseKeywords(b?.exclude),
-      promptId, channelIds, mode, dailyCap, quiet, tz, maxSlop, unslop: b?.unslop !== false, image: b?.image === true, imageFrom: b?.imageFrom === 'site' ? 'site' : 'ai', voiceId,
+      promptId, channelIds, mode, dailyCap, instant: b?.instant === true, quiet, tz, maxSlop, unslop: b?.unslop !== false, image: b?.image === true, imageFrom: b?.imageFrom === 'site' ? 'site' : 'ai', voiceId,
     },
   };
 }

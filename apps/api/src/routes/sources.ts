@@ -12,7 +12,9 @@ import { allow } from '../data/rate-limit';
 import { fetchSource, recordResult, type SourceRow } from '../data/sources';
 import { seal, unseal } from '../data/vault';
 import { errorUnbilled, sharedXProviders, sharedXReadRow, takeReadQuota } from '../data/xread';
+import { instantIds, syncXPush } from '../data/xpush';
 import { newId, now } from '../ids';
+import { afterReply } from './xhook';
 
 export const sources = new Hono<AppEnv>();
 
@@ -98,7 +100,10 @@ sources.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(`${SELECT_WS} WHERE ws.workspace_id = ? ORDER BY ws.created_at DESC`).bind(c.var.workspaceId).all<WsSourceRow>();
   // Providers whose shared token (set by the admin) is on, so "Add X accounts" can default to one instead of asking for a token.
   const xShared = await sharedXProviders(c.env);
-  return c.json({ sources: results.map(toPublic), xShared });
+  // X tells Quilark at once when a shared official-API account posts (data/xpush.ts).
+  const alerted = results.some((r) => r.api === 'x') ? await instantIds(c.env) : new Set<string>();
+  const isInstant = (r: WsSourceRow) => r.api === 'x' && !r.secret_ciphertext && !!r.enabled && alerted.has(xAccountId(r.url) ?? '');
+  return c.json({ sources: results.map((r) => ({ ...toPublic(r), instant: isInstant(r) })), xShared });
 });
 
 /**
@@ -329,6 +334,7 @@ sources.post('/sources/x', async (c) => {
     const ids = rule ? (JSON.parse(rule.ids) as string[]) : [];
     if (ids.length) await c.env.DB.prepare('UPDATE rule SET source_ids_json = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify([...new Set([...ids, ...added.map((r) => r.ws_id)])]), now(), ruleId).run();
   }
+  if (provider === 'x') await afterReply(c, syncXPush(c.env));
   return c.json({ added: added.map(toPublic), notFound, already, notDone, error: stopped ?? undefined }, 201);
 });
 
@@ -375,6 +381,7 @@ sources.patch('/sources/:id', async (c) => {
     stmts.push(audit(c.env, c.var.workspaceId, c.var.userId, 'source.rotate', row.ws_id));
   }
   await c.env.DB.batch(stmts);
+  if (row.api === 'x' && (enabled !== row.enabled || stmts.length > 1)) await afterReply(c, syncXPush(c.env));
   return c.json(toPublic((await getWsSource(c.env, c.var.workspaceId, row.ws_id))!));
 });
 
@@ -400,6 +407,7 @@ sources.delete('/sources/:id', async (c) => {
   // A private source (and its sealed key) belongs to this workspace only: remove it fully.
   if (row.owner_workspace_id === c.var.workspaceId) stmts.push(c.env.DB.prepare('DELETE FROM source WHERE id = ?').bind(row.id));
   await c.env.DB.batch(stmts);
+  if (row.api === 'x') await afterReply(c, syncXPush(c.env)); // X bills alerts until its subscription is gone
   return c.body(null, 204);
 });
 

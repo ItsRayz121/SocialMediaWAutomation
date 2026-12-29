@@ -19,6 +19,7 @@ import { account } from './routes/account';
 import { admin } from './routes/admin';
 import { activity } from './routes/activity';
 import { deletionStatus, meta } from './routes/meta';
+import { xWebhook } from './routes/xhook';
 import { getSwitch, isAdmin } from './data/admin';
 import { emailOn } from './data/email';
 import { isPlaceholder } from './data/telegram-account';
@@ -26,6 +27,7 @@ import { botReady } from './data/telegram';
 import { AUTOMATION_CRON, runAutomation } from './data/automation';
 import { mediaKey } from './data/oauth';
 import { FEED_CRON, fillFeedGap } from './data/sources';
+import { syncXPush } from './data/xpush';
 import { heartbeat, HEALTH_CRON, runHealthCheck } from './data/health';
 import { verifyMediaPath } from '@autopilot/core';
 import { servePage } from './landing';
@@ -38,9 +40,9 @@ const ingestLimit = bodyLimit({ maxSize: 512 * 1024, onError: tooLarge });
 const uploadLimit = bodyLimit({ maxSize: 1_500_000, onError: tooLarge });
 
 app.use('/api/*', securityHeaders);
-// The fetcher (HMAC) and Telegram (secret token header) are not browsers, so they skip the origin check.
+// The fetcher (HMAC), X (HMAC) and Telegram (secret token header) are not browsers, so they skip the origin check.
 app.use('/api/*', (c, next) =>
-  c.req.path.startsWith('/api/ingest')
+  c.req.path.startsWith('/api/ingest') || c.req.path === '/api/x/webhook'
     ? ingestLimit(c, next)
     : c.req.path === '/api/telegram/webhook' || c.req.path.startsWith('/api/meta/') // Telegram and Meta servers, signed
     ? browserLimit(c, next)
@@ -52,6 +54,7 @@ app.use('/api/*', (c, next) =>
 
 app.route('/api/ingest', ingest);
 app.route('/api/telegram/webhook', telegramWebhook);
+app.route('/api/x/webhook', xWebhook);
 app.route('/api/oauth/callback', oauthCallback);
 app.route('/api/meta', meta);
 app.get('/api/public/deletion/:code', async (c) => {
@@ -131,6 +134,7 @@ app.onError((err, c) => {
 // a heartbeat, so Admin and the health cron can tell when one stops.
 const scheduled: ExportedHandlerScheduledHandler<AppEnv['Bindings']> = (event, env, ctx) => {
   if (event.cron === HEALTH_CRON) {
+    ctx.waitUntil(syncXPush(env)); // instant X alerts: nothing to do until the admin sets them up
     ctx.waitUntil(runHealthCheck(env).then((t) => { if (t.alerts) console.log('health', JSON.stringify(t)); }));
     return;
   }

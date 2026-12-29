@@ -40,6 +40,8 @@ export interface CatalogSource {
 export interface MySource {
   id: string; label: string; title: string; url?: string; kind: 'rss' | 'sitemap' | 'api'; catalogId: string | null;
   api?: string; include: string[]; exclude: string[]; enabled: boolean; masked?: string;
+  /** X alerts Quilark the moment this account posts. Only in the list of sources. */
+  instant?: boolean;
   health: { lastFetchedAt: number | null; ok: boolean | null; error: string | null };
 }
 export interface PreviewItem { title: string; url: string; summary: string; publishedAt?: number }
@@ -95,7 +97,7 @@ export interface QueuedPost {
 }
 export interface Rule {
   id: string; name: string; enabled: boolean; sourceIds: string[]; include: string[]; exclude: string[]; promptId: string;
-  channelIds: string[]; mode: 'approve' | 'auto'; dailyCap: number; quiet: { start: number; end: number } | null; tz: string;
+  channelIds: string[]; mode: 'approve' | 'auto'; dailyCap: number; instant: boolean; quiet: { start: number; end: number } | null; tz: string;
   maxSlop: number; unslop: boolean; image: boolean; imageFrom: 'ai' | 'site'; voiceId: string | null; pausedReason: string | null; createdAt: number;
   /** When it can write its next story; null = as soon as one matches. Only in the list of rules. */
   nextAt?: number | null;

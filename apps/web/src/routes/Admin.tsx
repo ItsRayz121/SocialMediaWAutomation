@@ -283,6 +283,9 @@ interface XRead {
   checkHours: number | null;
 }
 
+interface XPush { masked: string; enabled: boolean; dailyCap: number; usedToday: number; watching?: number; refused?: string[]; error?: string | null }
+const ALERT_USD = 0.005; // docs.x.com, Dec 2026
+
 /** Whole days the credit lasts at least: the daily cap used in full, at the highest price a check can cost. */
 const daysLeft = (x: XRead) => (x.balanceUsd !== null && x.callUsd && x.token?.dailyCap ? Math.floor(x.balanceUsd / (x.callUsd * x.token.dailyCap)) : null);
 
@@ -296,7 +299,9 @@ function waitRange(hours: number): string {
 function XReadPanel() {
   const [list, setList] = useState<XRead[] | null>(null);
   const [editing, setEditing] = useState<XRead | null>(null);
-  const load = useCallback(() => api<{ providers: XRead[] }>('/api/admin/xread').then((r) => setList(r.providers)), []);
+  const [push, setPush] = useState<XPush | null>(null);
+  const [pushOpen, setPushOpen] = useState(false);
+  const load = useCallback(() => api<{ providers: XRead[]; push: XPush | null }>('/api/admin/xread').then((r) => { setList(r.providers); setPush(r.push); }), []);
   useEffect(() => { void load(); }, [load]);
 
   return (
@@ -329,12 +334,87 @@ function XReadPanel() {
               </li>
             );
           })}
+          <li className="list-row">
+            <div className="list-main">
+              <span>Instant alerts (official API)</span>
+              <div className="list-sub">
+                {!push ? <span>Not set</span> : (
+                  <>
+                    <span className="row"><span className={`dot ${push.error ? 'dot-bad' : push.enabled ? 'dot-ok' : ''}`} aria-hidden />{push.error ? 'Not working' : push.enabled ? 'On' : 'Off'}</span>
+                    <span className="num">{push.watching ?? 0} {push.watching === 1 ? 'account' : 'accounts'}</span>
+                    <span className="num">{push.usedToday}/{push.dailyCap} alerts today</span>
+                  </>
+                )}
+              </div>
+              {push?.error && <p className="field-error">{push.error}</p>}
+              {!push?.error && !!push?.refused?.length && <p className="field-error">X won’t alert for {push.refused.join(', ')}. Checked hourly instead.</p>}
+            </div>
+            <button className="btn btn-ghost btn-icon" onClick={() => setPushOpen(true)} aria-label="Edit instant alerts"><Pencil aria-hidden /></button>
+          </li>
         </ul>
       )}
+      <Sheet open={pushOpen} onClose={() => setPushOpen(false)} title="Instant alerts">
+        <XPushForm push={push} ready={!!list?.find((x) => x.id === 'x')?.token} reload={load} onDone={() => setPushOpen(false)} />
+      </Sheet>
       <Sheet open={!!editing} onClose={() => setEditing(null)} title={editing?.name ?? ''}>
         {editing && <XReadForm key={editing.id} x={editing} onDone={async () => { setEditing(null); await load(); }} />}
       </Sheet>
     </section>
+  );
+}
+
+/** X tells Quilark the moment an account posts. Needs the official Bearer token above, plus the same app's secret. */
+function XPushForm({ push, ready, reload, onDone }: { push: XPush | null; ready: boolean; reload: () => Promise<void>; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [alerts, setAlerts] = useState(String(push?.dailyCap ?? 50));
+
+  async function run(work: () => Promise<unknown>, msg: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const r = (await work()) as { warning?: string };
+      toast(r?.warning ?? msg, !!r?.warning);
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    } finally {
+      setBusy(false);
+      await reload().catch(() => undefined);
+    }
+  }
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    void run(() => api('/api/admin/xpush', { method: 'PUT', json: { secret: f.get('secret'), enabled: f.get('enabled') === 'on', dailyCap: alerts } }), 'Saved.');
+  }
+
+  if (!ready) return <p className="muted">First save the Bearer token under X API (official).</p>;
+  return (
+    <form className="stack" onSubmit={save}>
+      <a className="notice" href="https://console.x.com" target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open console.x.com</a>
+      <Field label="API Key Secret or Client Secret" hint={push ? `Saved: ${push.masked}. Leave empty to keep it.` : 'From the same X app as the Bearer token.'}>
+        <input className="input" name="secret" type="password" required={!push} autoComplete="off" spellCheck={false} maxLength={500} />
+      </Field>
+      <Field label="Alerts a day, everyone" hint={`At most about $${((Number(alerts) || 0) * ALERT_USD * 30).toFixed(2)} a month`} help="X bills each alert, about $0.005 (Dec 2026), replies and reposts included. The hourly check reads each post once more, as a backup, which X may bill too. At the limit, alerts stop until 00:00 UTC and accounts are checked hourly. Also set a spending limit in the X console.">
+        <input className="input num" type="number" min={0} max={100000} required value={alerts} onChange={(e) => setAlerts(e.target.value)} inputMode="numeric" />
+      </Field>
+      <label className="row switch-row">
+        <input type="checkbox" name="enabled" defaultChecked={push?.enabled ?? true} />
+        <span>On</span>
+        <HelpTip label="Instant alerts">Works for accounts added with X API (official) through Quilark&rsquo;s shared token. Turn on &ldquo;Right away&rdquo; in the automation too, or its posts are still spread over the day.</HelpTip>
+      </label>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="row">
+        {push && (confirmDelete
+          ? <button type="button" className="btn btn-danger" disabled={busy} onClick={() => run(() => api('/api/admin/xpush', { method: 'DELETE' }), 'Removed.')}>Remove instant alerts?</button>
+          : <button type="button" className="btn btn-quiet" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden />Remove</button>)}
+        <span className="spacer" />
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
   );
 }
 
@@ -350,11 +430,11 @@ function XReadForm({ x, onDone }: { x: XRead; onDone: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await api(`/api/admin/xread/${x.id}`, {
+      const r = await api<{ warning?: string }>(`/api/admin/xread/${x.id}`, {
         method: 'PUT',
         json: { token: f.get('token'), enabled: f.get('enabled') === 'on', wsDailyCap: f.get('wsDailyCap'), dailyCap: f.get('dailyCap') },
       });
-      toast('Saved.');
+      toast(r.warning ?? 'Saved.', !!r.warning);
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save.');
@@ -365,8 +445,8 @@ function XReadForm({ x, onDone }: { x: XRead; onDone: () => void }) {
   async function remove() {
     setBusy(true);
     try {
-      await api(`/api/admin/xread/${x.id}`, { method: 'DELETE' });
-      toast('Removed.');
+      const r = await api<{ warning?: string }>(`/api/admin/xread/${x.id}`, { method: 'DELETE' });
+      toast(r.warning ?? 'Removed.', !!r.warning);
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not remove.');

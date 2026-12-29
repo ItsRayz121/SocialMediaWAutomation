@@ -273,6 +273,15 @@ Phase 8 (so far):
   - `/api/sources` reads the shared keys in one query instead of six, and `readerGaps` uses the X index.
   - Known limit: a check reads the latest ~20 posts, so an account posting more than that (reposts and replies included) between checks loses the oldest. Raise the cap for busy accounts.
 
+- **Instant X alerts, official API (Dec 29).** Migration 0022 (`rule.instant`). **Not tried with a live X app yet.**
+  - X (Activity API, `post.create`) calls `/api/x/webhook` when a watched account posts. `data/xpush.ts` keeps one webhook and one subscription per account in step with the accounts read through the shared official token (accounts on a user's own token or an unofficial reader aren't covered). It syncs after each change and in the hourly health cron.
+  - Admin › X reading › Instant alerts: the X app's API Key Secret or Client Secret (sealed, `platform_app` row `xpush`; `client_id` holds X's webhook id) and alerts a day (default 50). It needs the official Bearer token saved first, from the same app.
+  - X bills ~$0.005 an alert, replies and reposts included, and can't filter them; we drop them. At the daily cap all subscriptions are removed until 00:00 UTC (the hourly sync puts them back). Removing the shared token removes the subscriptions first, or X would go on billing.
+  - The hourly check goes on untouched as a safety net: X documents no retries. An alert doesn't move `since_id`, so a lost alert is found within the hour; the price is that X may bill a kept post twice (~$0.01).
+  - A new token or a new `APP_URL` takes the old webhook's alerts off X first. A dead token (401) can still be removed, with a warning to clean up in the X console. A new secret is proved by making X test the webhook again. An account X refuses is listed in Admin; the others go on.
+  - Rule option "Right away" (`instant`): no spreading. An alert is written at once after the reply to X; if Cloudflare cuts it short it gets one more try. Stories from before a source was added (less 2 hours) stay in the Inbox, and stories held before the option was turned on aren't released. One story is never written by two runs at once. The daily limit and quiet hours still apply.
+  - If Bot Fight Mode is turned on, check that X's calls to `/api/x/webhook` still get through.
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.
