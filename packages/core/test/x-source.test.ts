@@ -169,8 +169,12 @@ describe('unofficial readers', () => {
 
 describe('unofficial readers: found in the cross-check', () => {
   const a = '1866000000000000001', b = '1866000000000000002', c = '1866000000000000003';
-  it('never moves the newest id back when a reader answers with an old page', () => {
-    expect(parseXTimeline('getxapi', { tweets: [{ id: a, text: 'old' }] }, 'acct', c)).toEqual({ items: [], newestId: c });
+  it('keeps a post a reader left out earlier for a day, and never moves the newest id back', () => {
+    const late = parseXTimeline('getxapi', { tweets: [{ id: a, text: 'late' }, { id: c, text: 'seen' }] }, 'acct', c);
+    expect(late.items.map((i) => i.title)).toEqual(['late']);
+    expect(late.newestId).toBe(c);
+    const daysAgo = (BigInt(c) - (BigInt(25 * 3_600_000) << 22n)).toString();
+    expect(parseXTimeline('getxapi', { tweets: [{ id: daysAgo, text: 'old' }] }, 'acct', c)).toEqual({ items: [], newestId: c });
     expect(parseXTimeline('getxapi', { tweets: [] }, 'acct', c).newestId).toBe(c);
   });
   it('drops an out-of-order first post only on the first read; later on it is a new post', () => {

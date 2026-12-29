@@ -282,6 +282,8 @@ Phase 8 (so far):
   - Rule option "Right away" (`instant`): no spreading. An alert is written at once after the reply to X; if Cloudflare cuts it short it gets one more try. Stories from before a source was added (less 2 hours) stay in the Inbox, and stories held before the option was turned on aren't released. One story is never written by two runs at once. The daily limit and quiet hours still apply.
   - If Bot Fight Mode is turned on, check that X's calls to `/api/x/webhook` still get through.
 
+- **Unofficial readers dropped late posts (fixed Dec 29).** TwitterAPIs can answer with only a sample of the newest posts (its docs), and a post missing from one answer was dropped as seen when it came later. Posts up to 24 h older than the newest seen one now count; repeats are dropped when stored. Live before the fix: 4 accounts reading fine, 37 reads that day, but @WatcherGuru and @CoinDesk had only 5-8 new posts in two days.
+
 ## Open items for later phases
 - Shared sign-in apps: code done (see fifth pass). Left: create Meta, TikTok and LinkedIn apps in their consoles, get them reviewed, paste them in Admin. X: skipped for now (manual posting).
 - Admin: link Telegram in Settings so health alerts arrive.

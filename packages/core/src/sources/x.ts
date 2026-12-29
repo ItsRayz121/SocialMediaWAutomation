@@ -153,6 +153,18 @@ function newer(a: string, b: string | null): boolean {
   return a.length !== b.length ? a.length > b.length : a > b;
 }
 
+/**
+ * How far behind the newest seen post the unofficial readers' answers still count. They can send only a sample of the
+ * newest posts (TwitterAPIs' docs, Dec 2026), so a post can first show up after a newer one. Repeats are dropped when
+ * items are stored.
+ */
+const LATE_MS = 24 * 3_600_000;
+function lateFloor(sinceId: string | null): string | null {
+  if (!sinceId || !/^\d{1,19}$/.test(sinceId)) return null;
+  const id = BigInt(sinceId) - (BigInt(LATE_MS) << 22n);
+  return id > 0n ? id.toString() : '0';
+}
+
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
 /**
@@ -232,11 +244,12 @@ export function parseXTimeline(provider: XProviderId, j: any, username: string, 
       // reads don't need this: sinceId drops it, and an out-of-order new post must not be lost.
       if (!sinceId && posts.length > 1 && newer(posts[1]!.id, posts[0]!.id)) posts.shift();
       let newestId = sinceId; // never goes back, even when a reader answers with an old page
+      const floor = lateFloor(sinceId);
       const items: FeedItem[] = [];
       for (const p of posts) {
         if (newer(p.id, newestId)) newestId = p.id;
         // The flags can be missing, so the words count too.
-        if (p.skip || !newer(p.id, sinceId) || /^RT @\w+:/.test(p.text)) continue;
+        if (p.skip || p.id === sinceId || !newer(p.id, floor) || /^RT @\w+:/.test(p.text)) continue;
         // Some readers send links already expanded, the post's own picture link included.
         const text = xPostText({ text: p.text.replace(/\s*https:\/\/(?:x|twitter)\.com\/\w+\/status\/\d+\/(?:photo|video)\/\d+/g, ''), entities: { urls: p.links } });
         if (!text) continue;

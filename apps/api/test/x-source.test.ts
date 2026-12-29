@@ -353,6 +353,18 @@ describe('TwitterAPIs, the second reader', () => {
   const wsOf = async (wsId: string) => (await env.DB.prepare('SELECT workspace_id AS w FROM workspace_source WHERE id = ?').bind(wsId).first<{ w: string }>())!.w;
   const used = async (ws: string) => (await env.DB.prepare('SELECT count FROM rate_limit WHERE bucket = ?').bind(`xread:twitterapis:${ws}`).first<{ count: number }>())?.count ?? 0;
 
+  it('picks up a post the reader left out of an earlier answer, once', async () => {
+    const { cookie } = await signUp();
+    await setShared('ta-key-9', { provider: T });
+    let page = [post(4), post(2)]; // a sample: 3 is missing
+    stubT(() => json({ tweets: page }));
+    const id = ((await (await addX(cookie, { provider: T, handles: 'alice', useShared: true })).json()) as any).added[0].id;
+    expect((await refresh(cookie, id)).added).toBe(2);
+    page = [post(5), post(4), post(3), post(2)];
+    expect((await refresh(cookie, id)).added).toBe(2);
+    expect((await refresh(cookie, id)).added).toBe(0);
+  });
+
   it('reads new posts only, through the shared key, and counts every answer, empty ones too', async () => {
     const { cookie } = await signUp();
     await setShared('ta-key-1', { provider: T });
