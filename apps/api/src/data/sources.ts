@@ -1,5 +1,5 @@
 import {
-  buildApiRequest, clip, FeedParseError, itemHash, MAX_ITEMS, MAX_SUMMARY, MAX_TITLE, parseApiResponse, parseFeed,
+  buildApiRequest, clip, FeedParseError, itemHash, MAX_ITEMS, MAX_SUMMARY, MAX_TITLE, MAX_X_SUMMARY, parseApiResponse, parseFeed,
   isXProvider, parseSitemap, parseXTimeline, redact, safeHttpUrl, toPlainText, xAccountId, xErrorMessage, xProviderName, xTimelineRequest, type FeedItem,
   type NewsApi, type XProviderId,
 } from '@autopilot/core';
@@ -53,7 +53,7 @@ export function cleanItem(raw: any): FeedItem | null {
     guid: typeof raw.guid === 'string' ? raw.guid.slice(0, 500) : url,
     title,
     url,
-    summary: typeof raw.summary === 'string' ? clip(toPlainText(raw.summary), MAX_SUMMARY) : '',
+    summary: typeof raw.summary === 'string' ? clip(toPlainText(raw.summary), url.startsWith('https://x.com/') ? MAX_X_SUMMARY : MAX_SUMMARY) : '',
     imageUrl: safeHttpUrl(typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined),
     author: typeof raw.author === 'string' ? clip(toPlainText(raw.author), 120) || undefined : undefined,
     publishedAt: Number.isFinite(at) && at > 0 ? at : undefined,

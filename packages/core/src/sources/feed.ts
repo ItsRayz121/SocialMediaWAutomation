@@ -26,6 +26,8 @@ export class FeedParseError extends Error {
 export const MAX_ITEMS = 30;
 export const MAX_TITLE = 300;
 export const MAX_SUMMARY = 600;
+/** X posts are the whole story, not a teaser: keep as much as a draft request sends to the AI. */
+export const MAX_X_SUMMARY = 1500;
 
 // Small tolerant XML helpers. Feeds are messy; a strict parser rejects too many real ones.
 function unCdata(s: string): string {

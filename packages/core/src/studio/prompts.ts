@@ -30,6 +30,14 @@ export const HOUSE_RULES = [
   'Return only the post text. No preamble, no quotes around it, no notes.',
 ].join('\n');
 
+/** Sent with every draft made from a story: a summary in new words, never the source with a few words swapped. */
+export const OWN_WORDS_RULES = [
+  'Summarise the source. Work out what it says, then write that from scratch, shorter than the source.',
+  'Put the story in one short paragraph, even when the source has several. Use more only if the task asks for a set layout, such as a thread or a number of paragraphs.',
+  'Reword every sentence: new wording, new sentence structure, and your own order where it still makes sense. Never reuse five or more words in a row from the source.',
+  'Names, tickers, numbers, dates, links and direct quotes stay exact. New wording must not change the meaning or how certain the source is.',
+].join('\n');
+
 export function renderTemplate(t: string, vars: Record<string, string | undefined>): string {
   return t.replace(/\{([a-z_]+)\}/g, (_, k: string) => vars[k] ?? '');
 }
@@ -53,7 +61,7 @@ export function buildDraftRequest(o: {
     platform: pf.name, platform_limits: `${pf.limit} characters`, tone: o.tone || 'plain and direct', audience: o.audience || 'a general audience',
     source, source_title: dataSafe(o.item?.title, 300), source_summary: dataSafe(o.item?.summary, 1500), source_url: dataSafe(o.item?.url, 500),
   };
-  const system = [renderTemplate(o.prompt.system, vars), HOUSE_RULES, o.houseStyle?.trim() ? `House style from the user:\n${o.houseStyle.trim().slice(0, 2000)}` : '', voice?.system ?? '', DATA_RULE]
+  const system = [renderTemplate(o.prompt.system, vars), HOUSE_RULES, o.item ? OWN_WORDS_RULES : '', o.houseStyle?.trim() ? `House style from the user:\n${o.houseStyle.trim().slice(0, 2000)}` : '', voice?.system ?? '', DATA_RULE]
     .filter(Boolean).join('\n\n');
   let prompt = renderTemplate(o.prompt.template, vars);
   if (!o.prompt.template.includes('{source}')) prompt += `\n\n${source}`;
@@ -63,19 +71,23 @@ export function buildDraftRequest(o: {
   return { system, prompt, maxTokens: 900, temperature: 0.7 };
 }
 
-export function buildRewriteRequest(o: { text: string; lint: LintResult; platform: PlatformId; houseStyle?: string; voice?: Voice | null }): Omit<GenerateRequest, 'model'> {
+/** copied: phrases the draft still shares with its source (see copied.ts). */
+export function buildRewriteRequest(o: { text: string; copied?: string[]; lint: LintResult; platform: PlatformId; houseStyle?: string; voice?: Voice | null }): Omit<GenerateRequest, 'model'> {
   const pf = PLATFORMS[o.platform];
   const voice = voiceParts(o.voice ? { ...o.voice, examples: [] } : null, o.platform);
   const issues = o.lint.findings.length
     ? o.lint.findings.slice(0, 30).map((f) => `- ${f.rule}: ${f.excerpt ? `"${f.excerpt}" ` : ''}${f.message}`).join('\n')
-    : '- No specific issues found. Make it plainer and more specific.';
+    : o.copied?.length ? '- Too close to the original story.' : '- No specific issues found. Make it plainer and more specific.';
+  const copied = o.copied?.length
+    ? `\n\nThese phrases are copied from the original story. Say each in different words with a different sentence structure. Only names, tickers, numbers and direct quotes may stay:\n<source>\n${o.copied.slice(0, 15).map((c) => `- ${dataSafe(c, 300)}`).join('\n')}\n</source>`
+    : '';
   const system = [
-    'You rewrite social posts so they read like a knowledgeable person wrote them. Keep every fact, link and number. Do not add new claims.',
+    'You rewrite social posts so they read like a knowledgeable person wrote them. Reword every sentence, not only the flagged parts, and cut anything said twice. Keep the layout, every fact, link and number. Do not add new claims.',
     HOUSE_RULES,
     o.houseStyle?.trim() ? `House style from the user:\n${o.houseStyle.trim().slice(0, 2000)}` : '',
     voice ? `${voice.system}\nKeep the post in this style while you fix it.` : '',
     DATA_RULE,
   ].filter(Boolean).join('\n\n');
-  const prompt = `Fix these problems:\n${issues}\n\nPlatform: ${pf.name}. Hard limit: ${pf.limit} characters.\n\n<draft>\n${dataSafe(o.text, 20000)}\n</draft>\n\nReturn only the rewritten post.`;
+  const prompt = `Fix these problems:\n${issues}${copied}\n\nPlatform: ${pf.name}. Hard limit: ${pf.limit} characters.\n\n<draft>\n${dataSafe(o.text, 20000)}\n</draft>\n\nReturn only the rewritten post.`;
   return { system, prompt, maxTokens: 900, temperature: 0.5 };
 }

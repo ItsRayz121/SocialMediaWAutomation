@@ -182,10 +182,10 @@ function Unslop() {
       </section>
       <section className="help-topic">
         <h2>What Unslop does</h2>
-        <p>Unslop sends the draft and the exact problems found back to an AI, with the rule to keep every fact, link and number and add nothing new. You see the score before and after.</p>
+        <p>Unslop sends the draft and the exact problems found back to an AI, with the rule to reword every sentence, keep every fact, link and number, and add nothing new. Phrases copied from the original story (five or more words in a row) are listed for rewording too. You see the score before and after.</p>
         <ul>
           <li><b>In Studio:</b> tap Unslop on any version.</li>
-          <li><b>In automations:</b> on by default (“Unslop the text” in the rule). It runs only when the score is above 0, keeps the rewrite only if it scores no worse and still fits the network, and does at most three networks per story. If it fails, the original draft goes on and the message says so.</li>
+          <li><b>In automations:</b> on by default (“Unslop the text” in the rule). It runs when the score is above 0 or the draft copies phrases from the story, keeps the rewrite only if it is no worse and still fits the network, and does at most three networks per story. If it fails, the original draft goes on and the message says so.</li>
         </ul>
       </section>
       <section className="help-topic">
@@ -246,7 +246,7 @@ function AutomationFlow() {
           <li><b>New stories arrive.</b> Your sources are checked about once an hour. Stories land in the Inbox.</li>
           <li><b>A rule matches.</b> Each rule watches its sources for its match words and skips its skip words. It only reacts to stories that arrive after you create it or turn it back on. To use any other story, open <b>My flow</b> › Words match and tap <b>Write it</b>.</li>
           <li><b>Write.</b> About once a minute, one matched story is drafted for each network in the rule, with the rule’s prompt and your Write models.</li>
-          <li><b>Unslop</b> (if on). Drafts that score above 0 are rewritten and kept only if they get better and still fit.</li>
+          <li><b>Unslop</b> (if on). Drafts that score above 0 or copy the story’s wording are rewritten and kept only if they get better and still fit.</li>
           <li><b>Image</b> (if on). A minute or so later, the story’s own picture is attached (or a card with its headline when it has none), or one is drawn with your image model.</li>
           <li><b>Ask me or Autopilot.</b>
             <ul>

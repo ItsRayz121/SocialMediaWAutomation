@@ -178,6 +178,17 @@ describe('Telegram buttons', () => {
     expect((await flow(u)).runs[0].status).toBe('awaiting');
   });
 
+  it('the Unslop button also rewords a clean draft that copies the story', async () => {
+    const u = await setup({ unslop: false });
+    const { run } = await drafted(u, 'placeholder');
+    const copy = 'Robots finish the second bridge today.';
+    await env.DB.prepare('UPDATE draft SET source_title = ?, variants_json = json_object(json_extract(platforms_json, \'$[0]\'), ?) WHERE id = ?').bind(copy, copy, run.draftId).run();
+    const net = stub(['A second crossing is done, built by machines.']);
+    await tap(u, `un:${run.id}`);
+    expect(net.ai()).toBe(1);
+    expect(net.of('sendMessage').at(-1)!.body.text).toContain('A second crossing is done');
+  });
+
   it('puts the buttons under posts in the inbox, and regenerates in place', async () => {
     const u = await setup({ unslop: false });
     const { net, p } = await drafted(u, 'First version.', true);

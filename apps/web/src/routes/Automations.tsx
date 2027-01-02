@@ -328,7 +328,7 @@ function RuleForm({ rule, channels, sources, prompts, onDone }: {
         <label className="check-row">
           <input type="checkbox" name="unslop" defaultChecked={rule?.unslop ?? true} />
           <span>Unslop the text</span>
-          <HelpTip label="Unslop">Rewrites drafts that read like AI, with your Unslop models. Uses one more AI call per post.</HelpTip>
+          <HelpTip label="Unslop">Rewrites drafts that read like AI or copy the original’s wording, with your Unslop models. Can use one more AI call per network.</HelpTip>
         </label>
       </fieldset>
 

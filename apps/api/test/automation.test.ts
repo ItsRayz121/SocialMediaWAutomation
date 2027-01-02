@@ -381,6 +381,22 @@ describe('unslop and image switches', () => {
     expect(net.calls.filter((c) => c.url.includes('api.groq.com')).length).toBe(2);
   });
 
+  const COPY = 'Otters build a new bridge in Leeds.';
+  it.each([
+    ['keeps a rewrite that copies less', 'Leeds has a footbridge made by machines.', true],
+    ['drops a rewrite that copies as much and reads worse', `${COPY} Let’s delve in.`, false],
+  ])('sends a draft with no slop that copies the story to Unslop: %s', async (_, aiRewrite, kept) => {
+    const u = await setup();
+    await makeRule(u, { include: 'otters' }); // its own word: every test here shares one source
+    await ingestItems(u.sourceId, [story(COPY)]);
+    const net = stubNet({ ai: COPY, aiRewrite });
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    const ai = net.calls.filter((c) => c.url.includes('api.groq.com'));
+    expect(ai).toHaveLength(2);
+    expect(JSON.stringify(ai[1]!.body)).toContain('copied from the original story');
+    expect(await draftText(u.cookie)).toBe(kept ? aiRewrite : COPY);
+  });
+
   it('keeps the draft as written when Unslop is off', async () => {
     const u = await setup();
     await makeRule(u, { unslop: false });

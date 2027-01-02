@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import {
-  buildDraftRequest, buildRewriteRequest, isPlatform, lintText, parseKeywords, ProviderError, runWithFallback, voiceUsesEmoji,
+  buildDraftRequest, buildRewriteRequest, copiedPhrases, isPlatform, lintText, parseKeywords, ProviderError, runWithFallback, voiceUsesEmoji,
   type PlatformId, type PromptTemplate,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
@@ -274,7 +274,7 @@ studio.post('/drafts/:id/rewrite', async (c) => {
   const before = lintText(text, opts);
   const chain = await loadChain(c.env, c.var.workspaceId, 'unslop'); // falls back to Write's chain
   try {
-    const out = await runWithFallback(chain, buildRewriteRequest({ text, lint: before, platform: body.platform, houseStyle: style.houseStyle, voice }));
+    const out = await runWithFallback(chain, buildRewriteRequest({ text, lint: before, copied: copiedPhrases(text, { title: d.source_title, summary: d.source_summary }), platform: body.platform, houseStyle: style.houseStyle, voice }));
     await recordUsage(c.env, c.var.workspaceId, out.used.keyId, out.usage);
     const rewritten = out.text.trim();
     const after = lintText(rewritten, opts);

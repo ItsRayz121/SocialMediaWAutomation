@@ -1,4 +1,4 @@
-import { MAX_ITEMS, MAX_SUMMARY, MAX_TITLE, type FeedItem } from './feed';
+import { MAX_ITEMS, MAX_TITLE, MAX_X_SUMMARY, type FeedItem } from './feed';
 import { clip, safeHttpUrl, toPlainText } from './text';
 import { X_READERS, type XReaderId, type XRequest } from './x-readers';
 
@@ -193,7 +193,7 @@ function toItem(id: string, text: string, username: string, imageUrl: string | u
     guid: `x:${id}`,
     title,
     url: `https://x.com/${encodeURIComponent(username)}/status/${id}`,
-    summary: title.length < text.length ? clip(text, MAX_SUMMARY) : '',
+    summary: title.length < text.length ? clip(text, MAX_X_SUMMARY) : '',
     imageUrl,
     author: `@${username}`,
     publishedAt: xIdTime(id),

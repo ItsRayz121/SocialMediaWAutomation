@@ -1,4 +1,4 @@
-import { chatText, countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, tgCall, voiceUsesEmoji, type PlatformId } from '@autopilot/core';
+import { chatText, copiedPhrases, countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, rewriteCost, tgCall, voiceUsesEmoji, type PlatformId } from '@autopilot/core';
 import type { Env } from '../env';
 import { now } from '../ids';
 import { getStyle } from '../routes/studio';
@@ -41,8 +41,10 @@ export async function rewritePost(
       const current = publishText(platform, variants, JSON.parse(d.platforms_json) as PlatformId[])?.text;
       if (!current) return 'Its text was deleted.';
       const voice = await getVoice(env, ws, voiceId);
-      if (lintText(current, { platform, banned: (await getStyle(env, ws)).banned, allowEmoji: voiceUsesEmoji(voice) }).score === 0) return ALREADY_CLEAN;
-      const r = await unslopOnce(env, ws, platform, current, voice);
+      const source = { title: d.source_title, summary: d.source_summary };
+      const { score } = lintText(current, { platform, banned: (await getStyle(env, ws)).banned, allowEmoji: voiceUsesEmoji(voice) });
+      if (rewriteCost(score, copiedPhrases(current, source)) === 0) return ALREADY_CLEAN;
+      const r = await unslopOnce(env, ws, platform, current, source, voice);
       if (!r) return NO_BETTER;
       text = r.text;
     }
