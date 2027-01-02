@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import {
-  buildDraftRequest, buildRewriteRequest, copiedPhrases, isPlatform, lintText, parseKeywords, ProviderError, runWithFallback, voiceUsesEmoji,
+  buildDraftRequest, buildRewriteRequest, copiedPhrases, isPlatform, linkOnOwnLine, lintText, parseKeywords, ProviderError, runWithFallback, voiceUsesEmoji,
   type PlatformId, type PromptTemplate,
 } from '@autopilot/core';
 import type { AppEnv, Env } from '../env';
@@ -253,7 +253,7 @@ studio.post('/drafts/:id/generate', async (c) => {
   try {
     const out = await runWithFallback(await loadChain(c.env, c.var.workspaceId, 'draft'), req);
     await recordUsage(c.env, c.var.workspaceId, out.used.keyId, out.usage);
-    return c.json({ text: out.text.trim(), used: out.used, failures: out.failures.map(({ provider, model, status, error }) => ({ provider, model, status, error })) });
+    return c.json({ text: linkOnOwnLine(body.platform, out.text), used: out.used, failures: out.failures.map(({ provider, model, status, error }) => ({ provider, model, status, error })) });
   } catch (e) {
     const r = aiError(e);
     return c.json(r.body, r.status);
@@ -276,7 +276,7 @@ studio.post('/drafts/:id/rewrite', async (c) => {
   try {
     const out = await runWithFallback(chain, buildRewriteRequest({ text, lint: before, copied: copiedPhrases(text, { title: d.source_title, summary: d.source_summary }), platform: body.platform, houseStyle: style.houseStyle, voice }));
     await recordUsage(c.env, c.var.workspaceId, out.used.keyId, out.usage);
-    const rewritten = out.text.trim();
+    const rewritten = linkOnOwnLine(body.platform, out.text);
     const after = lintText(rewritten, opts);
     return c.json({ text: rewritten, used: out.used, before: before.score, after: after.score });
   } catch (e) {

@@ -1,9 +1,9 @@
-import { chatText, copiedPhrases, countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, rewriteCost, tgCall, voiceUsesEmoji, type PlatformId } from '@autopilot/core';
+import { chatText, countFor, lintText, PLATFORMS, postKeyboard, ProviderError, publishText, tgCall, voiceUsesEmoji, wordLimit, type PlatformId } from '@autopilot/core';
 import type { Env } from '../env';
 import { now } from '../ids';
 import { getStyle } from '../routes/studio';
 import { getVoice } from '../routes/voices';
-import { ALREADY_CLEAN, NO_BETTER, unslopOnce, writeVariants } from './automation';
+import { ALREADY_CLEAN, NO_BETTER, storyCost, unslopOnce, writeVariants } from './automation';
 import { isInbox, withCredits, type ChannelRow, type MediaRow, type PostRow } from './queue';
 import { appUrl } from './telegram';
 
@@ -41,9 +41,10 @@ export async function rewritePost(
       const current = publishText(platform, variants, JSON.parse(d.platforms_json) as PlatformId[])?.text;
       if (!current) return 'Its text was deleted.';
       const voice = await getVoice(env, ws, voiceId);
-      const source = { title: d.source_title, summary: d.source_summary };
+      const story = { title: d.source_title, summary: d.source_summary };
+      const source = { ...story, limit: voice || !story.title ? null : wordLimit(d.prompt_id, story) };
       const { score } = lintText(current, { platform, banned: (await getStyle(env, ws)).banned, allowEmoji: voiceUsesEmoji(voice) });
-      if (rewriteCost(score, copiedPhrases(current, source)) === 0) return ALREADY_CLEAN;
+      if (storyCost(score, current, source) === 0) return ALREADY_CLEAN;
       const r = await unslopOnce(env, ws, platform, current, source, voice);
       if (!r) return NO_BETTER;
       text = r.text;

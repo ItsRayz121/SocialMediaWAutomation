@@ -289,9 +289,10 @@ Phase 8 (so far):
 
 - **Unofficial readers dropped late posts (fixed Dec 29).** TwitterAPIs can answer with only a sample of the newest posts (its docs), and a post missing from one answer was dropped as seen when it came later. Posts up to 24 h older than the newest seen one now count; repeats are dropped when stored. Live before the fix: 4 accounts reading fine, 37 reads that day, but @WatcherGuru and @CoinDesk had only 5-8 new posts in two days.
 
-- **Posts in our own words (code done Jan 2, 2027; not deployed, not tried with a live model).** No migration.
+- **Posts in our own words (live since Jan 2, 2027).** No migration.
   - Every draft made from a story gets `OWN_WORDS_RULES`: one short paragraph, every sentence reworded; names, numbers, links and quotes stay exact. A prompt with a set layout (thread, LinkedIn) keeps it. The News summary prompt asks for one paragraph.
   - `copiedPhrases` (core `studio/copied.ts`) finds runs of five or more words shared with the source. Each counts 10 on top of the slop score when deciding whether to Unslop and whether to keep the rewrite. The slop score shown, and the autopilot limit, are unchanged. It doesn't work for languages written without spaces.
+  - Length (`studio/shorten.ts`): the first live post was reworded but longer than its tweet. The built-in summary prompts (News summary, Telegram digest, Newsletter blurb) now get a word limit: 60% of the story, 25 to 90 words. A draft more than 15% over goes to Unslop to be shortened. Other prompts, a user's own prompts and copied styles set their own length. A link after the last sentence goes on its own line.
   - More drafts go through Unslop than before, so expect up to one extra AI call per network (three per story at most, as before).
   - X posts keep 1,500 characters instead of 600, so the AI sees the whole of a long post. Posts stored earlier stay short.
 

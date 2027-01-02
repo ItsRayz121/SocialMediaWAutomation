@@ -1,5 +1,5 @@
 import {
-  CHANNEL_KINDS, appButton, approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, copiedPhrases, countFor, hhmm, lintText, localMinutes, rewriteCost, variantFor, X_CATALOG_ID, matchesKeywords, nextAllowed, PLATFORMS,
+  CHANNEL_KINDS, appButton, approvalKeyboard, approvalText, buildDraftRequest, buildRewriteRequest, copiedPhrases, countFor, hhmm, linkOnOwnLine, lintText, localMinutes, rewriteCost, wordLimit, wordsOver, variantFor, X_CATALOG_ID, matchesKeywords, nextAllowed, PLATFORMS,
   ProviderError, runWithFallback, voiceUsesEmoji, type PlatformId, type Quiet, type RuleMode, type Voice,
 } from '@autopilot/core';
 import type { Env } from '../env';
@@ -231,27 +231,29 @@ export async function writeVariants(env: Env, ws: string, rule: Pick<RuleRow, 'p
   try {
     // 1) Every draft first, so a rewrite can never take the last free call a later draft needed.
     const lints: Partial<Record<PlatformId, ReturnType<typeof lintText>>> = {};
-    const costOf = (p: PlatformId) => rewriteCost(lints[p]?.score ?? 0, copiedPhrases(variants[p] ?? '', item));
+    const limit = voice ? null : wordLimit(rule.prompt_id, item);
+    const cost = (score: number, text: string) => rewriteCost(score, copiedPhrases(text, item), wordsOver(text, limit));
+    const costOf = (p: PlatformId) => cost(lints[p]?.score ?? 0, variants[p] ?? '');
     for (const platform of platforms) {
       const req = buildDraftRequest({ prompt, platform, tone: style.tone, audience: style.audience, houseStyle: style.houseStyle, item, voice });
       const out = await runWithFallback(chain, req);
       count(out);
-      variants[platform] = out.text.trim();
+      variants[platform] = linkOnOwnLine(platform, out.text);
       lints[platform] = lintText(variants[platform]!, lintOpts(platform));
     }
-    // 2) Unslop the worst three, by slop and by wording copied from the story (each AI call costs subrequests, and with the free model D1 queries too). A rewrite is
-    // kept only if it is no worse on both together and still fits the platform; a failed one keeps the draft and is noted.
+    // 2) Unslop the worst three, by slop, wording copied from the story and length (each AI call costs subrequests, and with the free model D1 queries too). A rewrite is
+    // kept only if it is no worse on all three together and still fits the platform; a failed one keeps the draft and is noted.
     const worst = platforms.filter((p) => costOf(p) > 0).sort((a, b) => costOf(b) - costOf(a)).slice(0, unslopChain.length ? 3 : 0);
     for (const platform of worst) {
       const text = variants[platform]!;
       const lint = lints[platform]!;
       try {
-        const re = await runWithFallback(unslopChain, buildRewriteRequest({ text, lint, copied: copiedPhrases(text, item), platform, houseStyle: style.houseStyle, voice }));
+        const re = await runWithFallback(unslopChain, buildRewriteRequest({ text, lint, copied: copiedPhrases(text, item), maxWords: wordsOver(text, limit) ? limit : null, platform, houseStyle: style.houseStyle, voice }));
         count(re);
-        const rewritten = re.text.trim();
+        const rewritten = linkOnOwnLine(platform, re.text);
         const after = rewritten ? lintText(rewritten, lintOpts(platform)) : null;
         const fits = countFor(platform, rewritten) <= PLATFORMS[platform].limit || countFor(platform, text) > PLATFORMS[platform].limit;
-        if (after && rewriteCost(after.score, copiedPhrases(rewritten, item)) <= costOf(platform) && fits) { variants[platform] = rewritten; lints[platform] = after; }
+        if (after && cost(after.score, rewritten) <= costOf(platform) && fits) { variants[platform] = rewritten; lints[platform] = after; }
       } catch (e) {
         unslopNote = `Unslop skipped: ${(e instanceof ProviderError ? e.message : 'failed').slice(0, 160)}`;
         break; // the same chain would fail again for the next platform
@@ -564,28 +566,29 @@ export async function regenerateRun(env: Env, ws: string, id: string): Promise<D
   }
 }
 
-/** The story a draft was written from; both empty for one written by hand. */
-export interface StorySource { title: string | null; summary: string | null }
+/** The story a draft was written from (both empty for one written by hand), and the most words its summary may have. */
+export interface StorySource { title: string | null; summary: string | null; limit: number | null }
+/** What Unslop would fix in a text: 0 means it's clean, in its own words and short enough. */
+export const storyCost = (score: number, text: string, s: StorySource) => rewriteCost(score, copiedPhrases(text, s), wordsOver(text, s.limit));
 
 /** One Unslop pass on one text. Returns null when the rewrite is no better or no longer fits. */
 export async function unslopOnce(env: Env, ws: string, platform: PlatformId, text: string, source: StorySource, voice: Voice | null = null): Promise<{ text: string; score: number } | null> {
   const style = await getStyle(env, ws);
   const opts = { platform, banned: style.banned, allowEmoji: voiceUsesEmoji(voice) };
   const before = lintText(text, opts);
-  const copied = copiedPhrases(text, source);
-  const out = await runWithFallback((await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS), buildRewriteRequest({ text, lint: before, copied, platform, houseStyle: style.houseStyle, voice }));
+  const out = await runWithFallback((await loadChain(env, ws, 'unslop')).slice(0, CHAIN_LINKS), buildRewriteRequest({ text, lint: before, copied: copiedPhrases(text, source), maxWords: wordsOver(text, source.limit) ? source.limit : null, platform, houseStyle: style.houseStyle, voice }));
   await recordUsage(env, ws, out.used.keyId, out.usage);
-  const next = out.text.trim();
+  const next = linkOnOwnLine(platform, out.text);
   if (!next || next === text) return null;
   const score = lintText(next, opts).score;
   const fits = countFor(platform, next) <= PLATFORMS[platform].limit || countFor(platform, text) > PLATFORMS[platform].limit;
-  return rewriteCost(score, copiedPhrases(next, source)) <= rewriteCost(before.score, copied) && fits ? { text: next, score } : null;
+  return storyCost(score, next, source) <= storyCost(before.score, text, source) && fits ? { text: next, score } : null;
 }
 
 export const ALREADY_CLEAN = 'It already reads clean. Tap Regenerate for a different version.';
 export const NO_BETTER = 'The rewrite wasn’t better, so the text stays.';
 
-/** The bot's Unslop button on a draft that waits: rewrites the versions that read like AI or copy the story, then asks again. */
+/** The bot's Unslop button on a draft that waits: rewrites the versions that read like AI, copy the story or run long, then asks again. */
 export async function unslopRun(env: Env, ws: string, id: string): Promise<Decision> {
   const run = await env.DB.prepare("UPDATE automation_run SET status = 'drafting', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'awaiting' AND draft_id IS NOT NULL RETURNING *")
     .bind(now(), id, ws).first<RunRow>();
@@ -593,16 +596,17 @@ export async function unslopRun(env: Env, ws: string, id: string): Promise<Decis
   const release = async (error: string): Promise<Decision> => { await setRun(env, id, { status: 'awaiting' }).run(); return { ok: false, error }; };
   try {
     const rule = await env.DB.prepare('SELECT * FROM rule WHERE id = ?').bind(run.rule_id).first<RuleRow>();
-    const draft = await env.DB.prepare('SELECT variants_json, platforms_json, source_title, source_url, source_summary FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
-      .first<{ variants_json: string; platforms_json: string; source_title: string | null; source_url: string | null; source_summary: string | null }>();
+    const draft = await env.DB.prepare('SELECT variants_json, platforms_json, source_title, source_url, source_summary, prompt_id FROM draft WHERE id = ? AND workspace_id = ?').bind(run.draft_id, ws)
+      .first<{ variants_json: string; platforms_json: string; prompt_id: string | null; source_title: string | null; source_url: string | null; source_summary: string | null }>();
     if (!rule || !draft) { await setRun(env, id, { status: 'skipped', reason: 'Draft was deleted.' }).run(); return { ok: false, error: 'Draft was deleted.' }; }
     const { banned } = await getStyle(env, ws);
     const voice = await getVoice(env, ws, rule.voice_id);
     const platforms = JSON.parse(draft.platforms_json) as PlatformId[];
     const variants = JSON.parse(draft.variants_json) as Record<string, string>;
     const scoreOf = (p: PlatformId) => lintText(variants[p] ?? '', { platform: p, banned, allowEmoji: voiceUsesEmoji(voice) }).score;
-    const source = { title: draft.source_title, summary: draft.source_summary };
-    const costOf = (p: PlatformId) => rewriteCost(scoreOf(p), copiedPhrases(variants[p] ?? '', source));
+    const story = { title: draft.source_title, summary: draft.source_summary };
+    const source: StorySource = { ...story, limit: voice || !story.title ? null : wordLimit(draft.prompt_id, story) };
+    const costOf = (p: PlatformId) => storyCost(scoreOf(p), variants[p] ?? '', source);
     const worst = platforms.filter((p) => variants[p] && costOf(p) > 0).sort((a, b) => costOf(b) - costOf(a)).slice(0, 3);
     if (!worst.length) return await release(ALREADY_CLEAN);
     let changed = false;

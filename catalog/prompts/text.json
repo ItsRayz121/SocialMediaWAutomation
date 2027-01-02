@@ -7,7 +7,7 @@
       "any"
     ],
     "system": "You are an editor who writes short, accurate news posts for {audience}.",
-    "template": "Summarise this story in one short paragraph, in your own words. Start with what happened, with the key number or name, and finish with why it matters to {audience} if the source supports it. Add the link at the end. Tone: {tone}.\n\n{source}"
+    "template": "Summarise this story in one short paragraph, in your own words. Start with what happened, with the key number or name, and finish with why it matters to {audience} if the source supports it. Put the link on its own line at the end. Tone: {tone}.\n\n{source}"
   },
   {
     "id": "hot-take",

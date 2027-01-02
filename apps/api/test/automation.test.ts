@@ -397,6 +397,18 @@ describe('unslop and image switches', () => {
     expect(await draftText(u.cookie)).toBe(kept ? aiRewrite : COPY);
   });
 
+  it('sends a clean draft that runs long back to be shortened, and puts the link on its own line', async () => {
+    const u = await setup();
+    await makeRule(u, { include: 'badgers' });
+    await ingestItems(u.sourceId, [story('Badgers dig a tunnel')]);
+    const net = stubNet({ ai: 'A plain sentence on the tunnel. '.repeat(8), aiRewrite: 'The tunnel is finished. https://v.example/t' });
+    expect((await runAutomation(env)).outcome).toBe('awaiting');
+    const ai = net.calls.filter((c) => c.url.includes('api.groq.com'));
+    expect(ai).toHaveLength(2);
+    expect(JSON.stringify(ai[1]!.body)).toContain('Shorten it to at most 25 words');
+    expect(await draftText(u.cookie)).toBe('The tunnel is finished.\n\nhttps://v.example/t');
+  });
+
   it('keeps the draft as written when Unslop is off', async () => {
     const u = await setup();
     await makeRule(u, { unslop: false });

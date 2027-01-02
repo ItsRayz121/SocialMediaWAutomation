@@ -32,5 +32,5 @@ export function copiedPhrases(text: string, source: { title?: string | null; sum
   return out;
 }
 
-/** What a rewrite has to bring down: the slop score plus the copied phrases. 0 means there is nothing to fix. */
-export const rewriteCost = (slop: number, copied: string[]) => slop + COPIED_WEIGHT * copied.length;
+/** What a rewrite has to bring down: the slop score, the copied phrases and the words over the limit. 0 means there is nothing to fix. */
+export const rewriteCost = (slop: number, copied: string[], over = 0) => slop + COPIED_WEIGHT * copied.length + over;

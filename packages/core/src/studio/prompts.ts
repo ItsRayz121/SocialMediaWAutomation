@@ -1,6 +1,7 @@
 import type { GenerateRequest } from '../ai/types';
 import type { LintResult } from './lint';
 import { PLATFORMS, type PlatformId } from './platforms';
+import { wordLimit } from './shorten';
 import { voiceParts, type Voice } from './voice';
 
 export interface PromptTemplate {
@@ -67,27 +68,31 @@ export function buildDraftRequest(o: {
   if (!o.prompt.template.includes('{source}')) prompt += `\n\n${source}`;
   if (voice?.prompt) prompt += `\n\n${voice.prompt}`;
   if (o.extra?.trim()) prompt += `\n\nNotes from the user:\n${o.extra.trim().slice(0, 2000)}`;
+  // A copied style sets its own length.
+  const max = o.item && !voice ? wordLimit(o.prompt.id, o.item) : null;
+  if (max) prompt += `\n\nLength: at most ${max} words, not counting the link. Keep the main news and the key numbers. Leave out smaller details.`;
   prompt += `\n\nWrite for ${pf.name}. Hard limit: ${pf.limit} characters.${pf.hashtags === 0 ? ' No hashtags.' : ''} Return only the post text.`;
   return { system, prompt, maxTokens: 900, temperature: 0.7 };
 }
 
-/** copied: phrases the draft still shares with its source (see copied.ts). */
-export function buildRewriteRequest(o: { text: string; copied?: string[]; lint: LintResult; platform: PlatformId; houseStyle?: string; voice?: Voice | null }): Omit<GenerateRequest, 'model'> {
+/** copied: phrases the draft still shares with its source (see copied.ts). maxWords: set when the draft is too long (see shorten.ts). */
+export function buildRewriteRequest(o: { text: string; copied?: string[]; maxWords?: number | null; lint: LintResult; platform: PlatformId; houseStyle?: string; voice?: Voice | null }): Omit<GenerateRequest, 'model'> {
   const pf = PLATFORMS[o.platform];
   const voice = voiceParts(o.voice ? { ...o.voice, examples: [] } : null, o.platform);
   const issues = o.lint.findings.length
     ? o.lint.findings.slice(0, 30).map((f) => `- ${f.rule}: ${f.excerpt ? `"${f.excerpt}" ` : ''}${f.message}`).join('\n')
-    : o.copied?.length ? '- Too close to the original story.' : '- No specific issues found. Make it plainer and more specific.';
+    : o.maxWords ? '- Too long.' : o.copied?.length ? '- Too close to the original story.' : '- No specific issues found. Make it plainer and more specific.';
   const copied = o.copied?.length
     ? `\n\nThese phrases are copied from the original story. Say each in different words with a different sentence structure. Only names, tickers, numbers and direct quotes may stay:\n<source>\n${o.copied.slice(0, 15).map((c) => `- ${dataSafe(c, 300)}`).join('\n')}\n</source>`
     : '';
   const system = [
-    'You rewrite social posts so they read like a knowledgeable person wrote them. Reword every sentence, not only the flagged parts, and cut anything said twice. Keep the layout, every fact, link and number. Do not add new claims.',
+    'You rewrite social posts so they read like a knowledgeable person wrote them. Reword every sentence, not only the flagged parts, and cut anything said twice. Do not add new claims.',
+    o.maxWords ? 'The post is too long. Keep the main news, the key numbers and the link, and leave out smaller details. What you keep must stay accurate.' : 'Keep the layout, every fact, link and number.',
     HOUSE_RULES,
     o.houseStyle?.trim() ? `House style from the user:\n${o.houseStyle.trim().slice(0, 2000)}` : '',
     voice ? `${voice.system}\nKeep the post in this style while you fix it.` : '',
     DATA_RULE,
   ].filter(Boolean).join('\n\n');
-  const prompt = `Fix these problems:\n${issues}${copied}\n\nPlatform: ${pf.name}. Hard limit: ${pf.limit} characters.\n\n<draft>\n${dataSafe(o.text, 20000)}\n</draft>\n\nReturn only the rewritten post.`;
+  const prompt = `Fix these problems:\n${issues}${copied}\n\n${o.maxWords ? `Shorten it to at most ${o.maxWords} words, not counting the link.\n` : ''}Platform: ${pf.name}. Hard limit: ${pf.limit} characters.\n\n<draft>\n${dataSafe(o.text, 20000)}\n</draft>\n\nReturn only the rewritten post.`;
   return { system, prompt, maxTokens: 900, temperature: 0.5 };
 }
